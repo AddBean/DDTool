@@ -32,17 +32,18 @@ class UpdateTests(unittest.TestCase):
             open_url.return_value = io.BytesIO(content)
             self.assertEqual(download_release(release, Path(directory)).read_bytes(), content)
 
-    def test_rate_limit_uses_public_release_and_verified_download_without_api_size(self):
+    def test_check_prefers_public_release_over_api(self):
         setup, portable = asset_names("win32", "AMD64", installed=True)
         content = b"release contents"
         digest = hashlib.sha256(content).hexdigest()
         page = io.BytesIO()
         page.geturl = lambda: RELEASE_PAGE.replace("latest", "tag/v1.10.0")
         manifest = f"{digest}  release-assets/{portable}\n{digest}  release-assets/{setup}\n".encode()
-        with patch("ddtool.updates._metadata", side_effect=[HTTPError(RELEASE_API, 403, "rate limit exceeded", {}, None), manifest]), \
+        with patch("ddtool.updates._metadata", side_effect=[manifest, AssertionError("不应再请求 GitHub API")]) as metadata, \
                 patch("ddtool.updates._open", return_value=page):
             release = find_release("1.9.0", (setup, portable))
         self.assertEqual(release, Release("v1.10.0", setup, None, digest))
+        metadata.assert_called_once()
         with tempfile.TemporaryDirectory() as directory, patch("ddtool.updates._open") as open_url:
             open_url.return_value = io.BytesIO(content[:-1])
             with self.assertRaisesRegex(ValueError, "完整性校验失败"):
@@ -50,10 +51,11 @@ class UpdateTests(unittest.TestCase):
             open_url.return_value = io.BytesIO(content)
             self.assertEqual(download_release(release, Path(directory)).read_bytes(), content)
 
-    def test_rate_limit_rejects_unrelated_redirect(self):
+    def test_public_release_falls_back_to_api_then_fails_clearly(self):
         page = io.BytesIO()
         page.geturl = lambda: "https://github.com/another/repo/releases/tag/v1.10.0"
-        with patch("ddtool.updates._metadata", side_effect=HTTPError(RELEASE_API, 429, "rate limit exceeded", {}, None)) as metadata, \
-                patch("ddtool.updates._open", return_value=page), self.assertRaisesRegex(ValueError, "手动下载"):
+        api_error = HTTPError(RELEASE_API, 403, "Forbidden", {}, None)
+        with patch("ddtool.updates._open", return_value=page), \
+                patch("ddtool.updates._metadata", side_effect=api_error), \
+                self.assertRaisesRegex(ValueError, "手动下载"):
             find_release("1.9.0", asset_names("win32", "AMD64"))
-        metadata.assert_called_once()

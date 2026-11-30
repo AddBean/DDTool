@@ -108,17 +108,20 @@ def check_release() -> Release | None:
 
 
 def find_release(current: str, names: tuple[str, ...]) -> Release | None:
+    # 国内等网络常对未认证 api.github.com 直接 403；优先走公开发布页 + SHA256SUMS。
     try:
-        data = json.loads(_metadata(RELEASE_API, 512 * 1024, "api.github.com"))
-    except HTTPError as error:
-        if error.code not in {403, 429}:
-            raise
-        error.close()
+        return _find_public_release(current, names)
+    except (OSError, ValueError, HTTPError) as public_error:
+        if isinstance(public_error, HTTPError):
+            public_error.close()
         try:
-            return _find_public_release(current, names)
-        except (OSError, ValueError) as fallback_error:
-            raise ValueError("GitHub API 限流或拒绝访问，备用检查也未成功；请打开发布页手动下载。") from fallback_error
-    return parse_release(data, current, names)
+            data = json.loads(_metadata(RELEASE_API, 512 * 1024, "api.github.com"))
+        except HTTPError as error:
+            if error.code not in {403, 429}:
+                raise
+            error.close()
+            raise ValueError("无法检查更新：GitHub 访问失败，请打开发布页手动下载。") from public_error
+        return parse_release(data, current, names)
 
 
 def _find_public_release(current: str, names: tuple[str, ...]) -> Release | None:
