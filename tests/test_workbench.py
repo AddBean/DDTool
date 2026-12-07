@@ -84,6 +84,17 @@ class WorkbenchTests(unittest.TestCase):
             self.bridge.runAction("preset-lock-now")
         lock_now.assert_called_once()
 
+    def test_download_update_opens_installer_after_checksum(self) -> None:
+        package = self.directory / "DDTool-macOS-arm64.pkg"
+        package.write_bytes(b"installer")
+        with patch("ddtool.workbench.QDesktopServices.openUrl", return_value=True) as open_url:
+            self.bridge._receive_update("download", package, "")
+            self.bridge.revealUpdate()
+        self.assertEqual(open_url.call_count, 2)
+        self.assertEqual(open_url.call_args.args[0], QUrl.fromLocalFile(str(package)))
+        self.assertTrue(self.bridge.updateState["downloaded"])
+        self.assertIn("已打开安装器", self.bridge.updateState["message"])
+
     def test_system_shortcut_routes_only_to_configured_destinations(self) -> None:
         destinations = []
         self.bridge.navigate.connect(destinations.append)

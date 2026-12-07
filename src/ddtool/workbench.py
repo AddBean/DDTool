@@ -400,12 +400,21 @@ class Workbench(QObject):
 
     @Slot()
     def revealUpdate(self) -> None:
-        if self._download is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._download.parent)))
+        self._open_installer()
 
     @Slot()
     def openReleasePage(self) -> None:
         QDesktopServices.openUrl(QUrl(updates.RELEASE_PAGE))
+
+    def _open_installer(self) -> bool:
+        path = self._download
+        if path is None or not Path(path).is_file():
+            self._record("error", "安装包不存在，请重新下载。")
+            return False
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self._record("error", "无法打开安装器，请手动运行下载的安装包。")
+            return False
+        return True
 
     def _start_update(self, operation: str, callback: Callable) -> None:
         if self._update_busy:
@@ -435,7 +444,11 @@ class Workbench(QObject):
                 self._record("info", f"发现 {result.tag}，可在设置中下载。")
         else:
             self._download = result
-            self._update_message = "已下载并通过 SHA-256 校验，可打开下载目录安装。"
+            if self._open_installer():
+                self._update_message = "已下载并通过校验，已打开安装器。按提示完成安装后重启应用。"
+                self._record("info", "安装包已打开，请完成安装后重启豆荚工具。")
+            else:
+                self._update_message = "已下载并通过校验，但未能自动打开安装器，可点「打开安装器」重试。"
         self.updateChanged.emit()
 
     @Property(str, notify=powerChanged)
