@@ -79,6 +79,11 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(destinations, ["power"])
         self.assertFalse(self.bridge.busy)
 
+    def test_lock_now_builtin_routes_to_immediate_lock(self) -> None:
+        with patch.object(self.bridge, "lockNow") as lock_now:
+            self.bridge.runAction("preset-lock-now")
+        lock_now.assert_called_once()
+
     def test_system_shortcut_routes_only_to_configured_destinations(self) -> None:
         destinations = []
         self.bridge.navigate.connect(destinations.append)
@@ -120,6 +125,8 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(row["parentKey"], "g:空分组/新开发/安卓")
         builtin = next(item for item in second.actionTree if item["key"] == "preset-keep-awake")
         self.assertEqual(builtin["parentKey"], "b:电源与锁屏")
+        lock_now = next(item for item in second.actionTree if item["key"] == "preset-lock-now")
+        self.assertEqual(lock_now["parentKey"], "b:电源与锁屏")
 
     def test_pinned_command_requires_confirmation_and_uses_clicked_directory(self) -> None:
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)

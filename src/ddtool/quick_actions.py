@@ -25,6 +25,7 @@ BUILTIN_TOP_MENUS = (DEFAULT_MENU_NAME, "手机操作", SYSTEM_COMMANDS_MENU, SE
 FIXED_TRAY_MENUS = ("手机操作", SYSTEM_COMMANDS_MENU, DEFAULT_MENU_NAME, SETTINGS_MENU, "退出")
 LOCKED_MENU_ROOTS = frozenset({SYSTEM_COMMANDS_MENU, "手机操作"})
 BUILTIN_COMMAND_POSTPONE_LOCK = "ddtool:postpone-lock"
+BUILTIN_COMMAND_LOCK_NOW = "ddtool:lock-now"
 BUILTIN_COMMAND_KEEP_AWAKE = "ddtool:keep-awake"
 SHELL_CMD = "cmd"
 SHELL_POWERSHELL = "powershell"
@@ -158,6 +159,7 @@ def build_action_tree(actions: list[QuickAction]) -> MenuTree:
 WINDOWS_QUICK_ACTIONS = (
     QuickAction("preset-keep-awake", "防睡眠", BUILTIN_COMMAND_KEEP_AWAKE, False, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-postpone-lock", "推迟锁屏", BUILTIN_COMMAND_POSTPONE_LOCK, False, SYSTEM_COMMANDS_MENU),
+    QuickAction("preset-lock-now", "立即锁屏", BUILTIN_COMMAND_LOCK_NOW, False, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-ipconfig", "查看 IP", "ipconfig", True, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-flushdns", "刷新 DNS", "ipconfig /flushdns", True, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-netstat", "查看端口占用", "netstat -ano", True, SYSTEM_COMMANDS_MENU),
@@ -173,6 +175,7 @@ WINDOWS_QUICK_ACTIONS = (
 MACOS_QUICK_ACTIONS = (
     QuickAction("preset-keep-awake", "防睡眠", BUILTIN_COMMAND_KEEP_AWAKE, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-postpone-lock", "推迟锁屏", BUILTIN_COMMAND_POSTPONE_LOCK, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
+    QuickAction("preset-lock-now", "立即锁屏", BUILTIN_COMMAND_LOCK_NOW, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-ifconfig", "查看 IP", "ifconfig", True, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-flushdns-macos", "刷新 DNS", "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder", True, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-netstat-macos", "查看端口占用", "lsof -nP -iTCP -sTCP:LISTEN", True, SYSTEM_COMMANDS_MENU, SHELL_ZSH),

@@ -83,6 +83,7 @@ class Desktop:
             phone.addAction(label, lambda checked=False, value=operation: self._run_device(value))
         self.menu.addAction("防睡眠", lambda: self.show("power"))
         self.menu.addAction("推迟锁屏", self.bridge.postponeLock)
+        self.menu.addAction("立即锁屏", self.bridge.lockNow)
         tree = self.bridge.tray_tree()
         if tree.has_items:
             self._add_nodes(self.menu.addMenu("快捷操作"), tree)

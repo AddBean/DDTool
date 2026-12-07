@@ -4,7 +4,7 @@ from dataclasses import replace
 def builtin_group(key: str) -> str:
     if any(word in key for word in ("config", "dns", "netstat", "ncpa", "network", "hosts")):
         return "网络与诊断"
-    if key in {"preset-keep-awake", "preset-postpone-lock"}:
+    if key in {"preset-keep-awake", "preset-postpone-lock", "preset-lock-now"}:
         return "电源与锁屏"
     return "系统与终端"
 

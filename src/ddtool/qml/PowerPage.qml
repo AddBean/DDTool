@@ -79,7 +79,11 @@ ColumnLayout {
                 Text { text: "推迟锁屏"; color: Theme.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
                 Text { text: "从现在起 1 小时后自动锁屏。再次点击重新计时。"; color: Theme.muted; font.pixelSize: 12 }
             }
-            WorkButton { text: "设为 1 小时"; onClicked: workbench.postponeLock() }
+            ColumnLayout {
+                spacing: 8
+                WorkButton { text: "立即锁屏"; primary: true; onClicked: workbench.lockNow() }
+                WorkButton { text: "设为 1 小时"; onClicked: workbench.postponeLock() }
+            }
         }
     }
     Item { Layout.fillHeight: true }

@@ -25,7 +25,7 @@ from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.platform import IS_MACOS
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
-from ddtool.system_lock import LockScreenDelayer
+from ddtool.system_lock import LockScreenDelayer, lock_workstation
 
 
 MAX_KEEP_AWAKE_MINUTES = 48 * 60
@@ -570,6 +570,8 @@ class Workbench(QObject):
             self.navigate.emit("power")
         elif action.command == actions.BUILTIN_COMMAND_POSTPONE_LOCK:
             self.postponeLock()
+        elif action.command == actions.BUILTIN_COMMAND_LOCK_NOW:
+            self.lockNow()
         else:
             def run() -> None:
                 errors: list[str] = []
@@ -603,6 +605,11 @@ class Workbench(QObject):
     @Slot()
     def postponeLock(self) -> None:
         self._attempt(self.lock_screen.postpone, "已推迟 1 小时后自动锁屏")
+
+    @Slot()
+    def lockNow(self) -> None:
+        self._attempt(self.lock_screen.cancel, "")
+        self._attempt(lock_workstation, "已立即锁屏")
 
     @Slot(int, str, bool)
     def startPower(self, minutes: int, end: str, allow_display_off: bool) -> None:
