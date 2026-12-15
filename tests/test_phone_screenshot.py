@@ -20,10 +20,11 @@ class PhoneScreenshotTests(unittest.TestCase):
             data = capture_phone_png()
         self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
 
-    def test_copy_png_to_clipboard_uses_qimage(self) -> None:
+    def test_copy_png_to_clipboard_sets_image_and_png_mime(self) -> None:
         from io import BytesIO
 
         from PIL import Image
+        from PySide6.QtGui import QImage
 
         buffer = BytesIO()
         Image.new("RGB", (1, 1), (10, 20, 30)).save(buffer, format="PNG")
@@ -31,9 +32,14 @@ class PhoneScreenshotTests(unittest.TestCase):
         clipboard = MagicMock()
         with patch("ddtool.phone_screenshot.QGuiApplication.clipboard", return_value=clipboard):
             copy_png_to_clipboard(png)
-        clipboard.setImage.assert_called_once()
-        image = clipboard.setImage.call_args.args[0]
+        clipboard.setMimeData.assert_called_once()
+        mime = clipboard.setMimeData.call_args.args[0]
+        self.assertTrue(mime.hasImage())
+        self.assertEqual(bytes(mime.data("image/png")), png)
+        image = mime.imageData()
+        self.assertIsInstance(image, QImage)
         self.assertFalse(image.isNull())
+        self.assertEqual(image.format(), QImage.Format.Format_RGB32)
 
 
 if __name__ == "__main__":

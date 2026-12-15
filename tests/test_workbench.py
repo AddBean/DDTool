@@ -95,14 +95,25 @@ class WorkbenchTests(unittest.TestCase):
         self.assertIn("重复", self.bridge.setActionHotkey(action, "Meta+Shift+1"))
         self.assertEqual(self.bridge.setActionHotkey(action, ""), "")
 
-    def test_phone_screenshot_builtin_routes(self) -> None:
-        with patch("ddtool.workbench.take_screenshot") as take:
+    def test_phone_screenshot_copies_on_gui_thread(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n" + b"x"
+        with patch("ddtool.workbench.capture_phone_png", return_value=png) as capture, patch(
+            "ddtool.workbench.copy_png_to_clipboard"
+        ) as copy:
             self.bridge.runAction("preset-phone-screenshot")
             deadline = time.monotonic() + 2
             while self.bridge.busy and time.monotonic() < deadline:
                 self.app.processEvents()
                 time.sleep(0.005)
-        take.assert_called_once()
+            for _ in range(20):
+                self.app.processEvents()
+                if copy.called:
+                    break
+                time.sleep(0.005)
+        capture.assert_called_once()
+        copy.assert_called_once_with(png)
+        self.assertFalse(self.bridge.latestError)
+        self.assertIn("剪贴板", self.bridge.latest)
 
     def test_download_update_opens_installer_after_checksum(self) -> None:
         package = self.directory / "DDTool-macOS-arm64.pkg"

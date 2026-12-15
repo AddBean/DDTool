@@ -24,7 +24,7 @@ from ddtool.hotkeys import normalize_hotkey
 from ddtool.phone_forward import ForwardController
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
-from ddtool.phone_screenshot import take_screenshot
+from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
 from ddtool.platform import IS_MACOS
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
 from ddtool.system_lock import LockScreenDelayer, lock_workstation
@@ -48,6 +48,7 @@ class Workbench(QObject):
     navigate = Signal(str)
     _reported = Signal(str, str)
     _finished = Signal()
+    _screenshotReady = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -79,6 +80,7 @@ class Workbench(QObject):
         self.lock_screen = LockScreenDelayer()
         self._reported.connect(self._record, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._finish, Qt.ConnectionType.QueuedConnection)
+        self._screenshotReady.connect(self._apply_phone_screenshot, Qt.ConnectionType.QueuedConnection)
         self._timer = QTimer(self, interval=1000, timeout=self._tick_power)
         self._power = self.keep_awake.status()
         self.refresh_actions()
@@ -647,7 +649,7 @@ class Workbench(QObject):
         elif action.command == actions.BUILTIN_COMMAND_LOCK_NOW:
             self.lockNow()
         elif action.command == actions.BUILTIN_COMMAND_PHONE_SCREENSHOT:
-            self._submit("手机快捷截屏", lambda: take_screenshot(Reporter(self._reported.emit)))
+            self._submit("手机快捷截屏", self._capture_phone_screenshot)
         else:
             def run() -> None:
                 errors: list[str] = []
@@ -669,11 +671,31 @@ class Workbench(QObject):
             "mcp": ("安装手机 MCP", self.forward.install),
             "network": ("启动网络共享", self.network.start),
             "stop-network": ("停止网络共享", self._stop_network),
-            "screenshot": ("手机快捷截屏", lambda: take_screenshot(Reporter(self._reported.emit))),
+            "screenshot": ("手机快捷截屏", self._capture_phone_screenshot),
         }
         if operation in operations:
             name, callback = operations[operation]
             self._submit(name, callback)
+
+    def _capture_phone_screenshot(self) -> None:
+        try:
+            png = capture_phone_png()
+        except RuntimeError as exc:
+            self._reported.emit("error", str(exc))
+            return
+        self._screenshotReady.emit(png)
+
+    @Slot(object)
+    def _apply_phone_screenshot(self, png: object) -> None:
+        if not isinstance(png, (bytes, bytearray)):
+            self._record("error", "截屏数据无效，请重试。")
+            return
+        try:
+            copy_png_to_clipboard(bytes(png))
+        except RuntimeError as exc:
+            self._record("error", str(exc))
+            return
+        self._record("info", "已截屏并复制到剪贴板，可直接粘贴。")
 
     def _stop_network(self) -> None:
         self.network.stop()

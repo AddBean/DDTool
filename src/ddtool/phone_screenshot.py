@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from PySide6.QtCore import QByteArray, QMimeData
 from PySide6.QtGui import QGuiApplication, QImage
 
 from ddtool.notices import Reporter
@@ -42,13 +43,19 @@ def capture_phone_png() -> bytes:
 
 
 def copy_png_to_clipboard(png: bytes) -> None:
+    """Copy screenshot to the system clipboard. Must run on the Qt GUI thread."""
     image = QImage.fromData(png, "PNG")
     if image.isNull():
         raise RuntimeError("无法解码截屏图片。")
+    # Windows paste targets (Word / QQ / 微信等) prefer a DIB-compatible RGB32 bitmap.
+    image = image.convertToFormat(QImage.Format.Format_RGB32)
     clipboard = QGuiApplication.clipboard()
     if clipboard is None:
         raise RuntimeError("无法访问系统剪贴板。")
-    clipboard.setImage(image)
+    mime = QMimeData()
+    mime.setImageData(image)
+    mime.setData("image/png", QByteArray(png))
+    clipboard.setMimeData(mime)
 
 
 def take_screenshot(reporter: Reporter | None = None) -> None:
