@@ -2,6 +2,8 @@ from dataclasses import replace
 
 
 def builtin_group(key: str) -> str:
+    if key == "preset-phone-screenshot" or "phone" in key:
+        return "手机工具"
     if any(word in key for word in ("config", "dns", "netstat", "ncpa", "network", "hosts")):
         return "网络与诊断"
     if key in {"preset-keep-awake", "preset-postpone-lock", "preset-lock-now"}:

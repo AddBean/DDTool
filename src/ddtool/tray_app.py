@@ -15,6 +15,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from ddtool.config import APP_NAME, APP_TITLE, get_config_dir
+from ddtool.hotkeys import HotkeyService
 from ddtool.local_activation import receive_activations, send_activation
 from ddtool.quick_actions import MenuTree
 from ddtool.resources import bundled_icon_png
@@ -46,10 +47,18 @@ class Desktop:
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._activate)
         self.bridge.actionsChanged.connect(self._rebuild_menu)
+        self.bridge.actionsChanged.connect(self._sync_hotkeys)
         self.bridge.navigate.connect(self.show)
         self.window.setProperty("canHide", QSystemTrayIcon.isSystemTrayAvailable())
         self.window.quitRequested.connect(app.quit)
+        self.hotkeys = None
+        try:
+            self.hotkeys = HotkeyService(app)
+            self.hotkeys.activated.connect(self.bridge.runAction)
+        except OSError:
+            self.hotkeys = None
         self._rebuild_menu()
+        self._sync_hotkeys()
         if self.window.property("canHide"):
             self.tray.show()
 
@@ -78,7 +87,8 @@ class Desktop:
         self.menu.addAction("打开工作台", lambda: self.show())
         self.menu.addSeparator()
         phone = self.menu.addMenu("手机工具")
-        for label, operation in (("手机镜像", "mirror"), ("安装手机 MCP", "mcp"),
+        for label, operation in (("手机镜像", "mirror"), ("快捷截屏", "screenshot"),
+                                 ("安装手机 MCP", "mcp"),
                                  ("启动网络共享", "network"), ("停止网络共享", "stop-network")):
             phone.addAction(label, lambda checked=False, value=operation: self._run_device(value))
         self.menu.addAction("防睡眠", lambda: self.show("power"))
@@ -89,6 +99,14 @@ class Desktop:
             self._add_nodes(self.menu.addMenu("快捷操作"), tree)
         self.menu.addSeparator()
         self.menu.addAction("退出豆荚工具", self.app.quit)
+
+    def _sync_hotkeys(self) -> None:
+        if self.hotkeys is None:
+            return
+        bindings = {item["key"]: item.get("hotkey", "") for item in self.bridge.actionItems}
+        errors = self.hotkeys.sync(bindings)
+        for message in errors:
+            self.bridge._record("error", f"全局快捷键注册失败：{message}")
 
     def _run_device(self, operation: str) -> None:
         self.show("activity")
@@ -146,6 +164,8 @@ def main() -> int:
     finally:
         server.close()
         desktop.tray.hide()
+        if desktop.hotkeys is not None:
+            desktop.hotkeys.clear()
         QMetaObject.invokeMethod(desktop.window, "persist")
         _dispose_window(desktop.engine, desktop.window)
         desktop.bridge.close()

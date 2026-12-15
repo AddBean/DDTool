@@ -27,6 +27,7 @@ LOCKED_MENU_ROOTS = frozenset({SYSTEM_COMMANDS_MENU, "手机操作"})
 BUILTIN_COMMAND_POSTPONE_LOCK = "ddtool:postpone-lock"
 BUILTIN_COMMAND_LOCK_NOW = "ddtool:lock-now"
 BUILTIN_COMMAND_KEEP_AWAKE = "ddtool:keep-awake"
+BUILTIN_COMMAND_PHONE_SCREENSHOT = "ddtool:phone-screenshot"
 SHELL_CMD = "cmd"
 SHELL_POWERSHELL = "powershell"
 SHELL_ZSH = "zsh"
@@ -52,6 +53,7 @@ class QuickAction:
     menu_path: str = ""
     shell: str = DEFAULT_SHELL
     terminal: str = TERMINAL_AUTO
+    hotkey: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "QuickAction | None":
@@ -79,6 +81,7 @@ class QuickAction:
             menu_path=menu_path,
             shell=shell,
             terminal=_normalize_terminal(data.get("terminal")),
+            hotkey=str(data.get("hotkey") or "").strip(),
         )
 
 
@@ -157,6 +160,7 @@ def build_action_tree(actions: list[QuickAction]) -> MenuTree:
 
 
 WINDOWS_QUICK_ACTIONS = (
+    QuickAction("preset-phone-screenshot", "快捷截屏", BUILTIN_COMMAND_PHONE_SCREENSHOT, False, "手机操作"),
     QuickAction("preset-keep-awake", "防睡眠", BUILTIN_COMMAND_KEEP_AWAKE, False, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-postpone-lock", "推迟锁屏", BUILTIN_COMMAND_POSTPONE_LOCK, False, SYSTEM_COMMANDS_MENU),
     QuickAction("preset-lock-now", "立即锁屏", BUILTIN_COMMAND_LOCK_NOW, False, SYSTEM_COMMANDS_MENU),
@@ -173,6 +177,7 @@ WINDOWS_QUICK_ACTIONS = (
 )
 
 MACOS_QUICK_ACTIONS = (
+    QuickAction("preset-phone-screenshot", "快捷截屏", BUILTIN_COMMAND_PHONE_SCREENSHOT, False, "手机操作", SHELL_ZSH),
     QuickAction("preset-keep-awake", "防睡眠", BUILTIN_COMMAND_KEEP_AWAKE, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-postpone-lock", "推迟锁屏", BUILTIN_COMMAND_POSTPONE_LOCK, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
     QuickAction("preset-lock-now", "立即锁屏", BUILTIN_COMMAND_LOCK_NOW, False, SYSTEM_COMMANDS_MENU, SHELL_ZSH),
@@ -297,6 +302,7 @@ def _relocate_presets(actions: list[QuickAction]) -> tuple[list[QuickAction], bo
                 menu_path=preset.menu_path,
                 shell=action.shell,
                 terminal=action.terminal,
+                hotkey=action.hotkey,
             )
             changed = True
         updated.append(action)
@@ -321,6 +327,7 @@ def _migrate_system_menu_name(actions: list[QuickAction]) -> tuple[list[QuickAct
                 menu_path=new_path,
                 shell=action.shell,
                 terminal=action.terminal,
+                hotkey=action.hotkey,
             )
             changed = True
         updated.append(action)
@@ -425,6 +432,31 @@ def update_quick_action(
             menu_path=menu_path,
             shell=_normalize_shell(shell),
             terminal=_normalize_terminal(terminal),
+            hotkey=action.hotkey,
+        )
+        actions.append(updated)
+    if updated is None:
+        return None
+    save_quick_actions(actions)
+    return updated
+
+
+def set_action_hotkey(action_id: str, hotkey: str) -> QuickAction | None:
+    updated: QuickAction | None = None
+    actions: list[QuickAction] = []
+    for action in load_quick_actions():
+        if action.id != action_id:
+            actions.append(action)
+            continue
+        updated = QuickAction(
+            id=action.id,
+            name=action.name,
+            command=action.command,
+            keep_terminal=action.keep_terminal,
+            menu_path=action.menu_path,
+            shell=action.shell,
+            terminal=action.terminal,
+            hotkey=hotkey,
         )
         actions.append(updated)
     if updated is None:
@@ -465,6 +497,7 @@ def replace_custom_order(custom: list[QuickAction]) -> None:
                 menu_path=action.menu_path,
                 shell=original.shell,
                 terminal=original.terminal,
+                hotkey=original.hotkey,
             )
         ordered.append(original)
     for action in current:

@@ -20,9 +20,11 @@ from ddtool.config import (
 )
 from ddtool.keep_awake import DURATION_PRESETS, END_ACTION_LABELS, EndAction, KeepAwakeController
 from ddtool.notices import Reporter
+from ddtool.hotkeys import normalize_hotkey
 from ddtool.phone_forward import ForwardController
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
+from ddtool.phone_screenshot import take_screenshot
 from ddtool.platform import IS_MACOS
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
 from ddtool.system_lock import LockScreenDelayer, lock_workstation
@@ -88,6 +90,7 @@ class Workbench(QObject):
                 "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
                 "location": actions.action_full_path(action), "command": action.command,
                 "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
+                "hotkey": action.hotkey,
                 "preset": action.id.startswith("preset-"), "builtin": action.command.startswith("ddtool:"),
             }
             for action in self._actions
@@ -572,6 +575,64 @@ class Workbench(QObject):
     def _editable(self, key: str) -> bool:
         return any(action.id == key and not key.startswith("preset-") for action in self._actions)
 
+    @Slot(str, result=str)
+    def setActionHotkey(self, key: str, sequence: str) -> str:
+        def save() -> str:
+            action = next((entry for entry in self._actions if entry.id == key), None)
+            if action is None:
+                raise ValueError("该操作已不存在。")
+            normalized = normalize_hotkey(sequence)
+            if normalized is None:
+                raise ValueError("请使用修饰键加主键，例如 Ctrl+Shift+S。")
+            if normalized:
+                for other in self._actions:
+                    other_key = normalize_hotkey(other.hotkey) or ""
+                    if other.id != key and other_key == normalized:
+                        raise ValueError(f"快捷键 {normalized} 已绑定到「{other.name}」，请勿重复。")
+            saved = actions.set_action_hotkey(key, normalized)
+            if saved is None:
+                raise ValueError("该操作已不存在。")
+            self.refresh_actions()
+            return ""
+        error = ""
+        try:
+            save()
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            error = str(exc)
+            self._record("error", error)
+            return error
+        self._record("info", "快捷键已更新" if sequence.strip() else "快捷键已清除")
+        return ""
+
+    @Slot(str, result=str)
+    def hotkeyLabel(self, sequence: str) -> str:
+        normalized = normalize_hotkey(sequence)
+        if normalized is None:
+            return ""
+        if IS_MACOS:
+            return (
+                normalized.replace("Meta+", "⌘")
+                .replace("Ctrl+", "⌃")
+                .replace("Alt+", "⌥")
+                .replace("Shift+", "⇧")
+            )
+        return normalized.replace("Meta+", "Win+")
+
+    @Slot(int, int, result=str)
+    def sequenceFromKeyEvent(self, key: int, modifiers: int) -> str:
+        from PySide6.QtCore import Qt
+        from ddtool.hotkeys import format_hotkey
+
+        if key in {
+            int(Qt.Key.Key_Control), int(Qt.Key.Key_Shift), int(Qt.Key.Key_Alt),
+            int(Qt.Key.Key_Meta), int(Qt.Key.Key_unknown),
+        }:
+            return ""
+        try:
+            return format_hotkey(Qt.KeyboardModifier(modifiers), key)
+        except ValueError:
+            return ""
+
     @Slot(str)
     def runAction(self, key: str) -> None:
         action = next((action for action in self._actions if action.id == key), None)
@@ -585,6 +646,8 @@ class Workbench(QObject):
             self.postponeLock()
         elif action.command == actions.BUILTIN_COMMAND_LOCK_NOW:
             self.lockNow()
+        elif action.command == actions.BUILTIN_COMMAND_PHONE_SCREENSHOT:
+            self._submit("手机快捷截屏", lambda: take_screenshot(Reporter(self._reported.emit)))
         else:
             def run() -> None:
                 errors: list[str] = []
@@ -606,6 +669,7 @@ class Workbench(QObject):
             "mcp": ("安装手机 MCP", self.forward.install),
             "network": ("启动网络共享", self.network.start),
             "stop-network": ("停止网络共享", self._stop_network),
+            "screenshot": ("手机快捷截屏", lambda: take_screenshot(Reporter(self._reported.emit))),
         }
         if operation in operations:
             name, callback = operations[operation]

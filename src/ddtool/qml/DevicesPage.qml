@@ -13,8 +13,9 @@ ColumnLayout {
     Repeater {
         model: [
             {"tag": "01 / SCRCPY", "title": "手机镜像", "description": "在电脑上显示并操作连接的 Android 手机。", "button": "启动镜像", "key": "mirror"},
-            {"tag": "02 / ADB", "title": "手机 MCP", "description": "映射手机端口，并写入 Cursor、Claude Code 和 Codex 配置。", "button": "安装 MCP", "key": "mcp"},
-            {"tag": "03 / GNIREHTET", "title": "共享网络", "description": "通过 USB 把电脑网络共享给手机。", "button": "启动共享", "key": "network"}
+            {"tag": "02 / ADB", "title": "快捷截屏", "description": "截取当前手机屏幕，并自动复制图片到剪贴板，方便直接粘贴。", "button": "截屏并复制", "key": "screenshot"},
+            {"tag": "03 / ADB", "title": "手机 MCP", "description": "映射手机端口，并写入 Cursor、Claude Code 和 Codex 配置。", "button": "安装 MCP", "key": "mcp"},
+            {"tag": "04 / GNIREHTET", "title": "共享网络", "description": "通过 USB 把电脑网络共享给手机。", "button": "启动共享", "key": "network"}
         ]
         delegate: Rectangle {
             id: device

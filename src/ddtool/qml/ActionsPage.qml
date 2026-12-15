@@ -9,6 +9,7 @@ ColumnLayout {
     property string selectedGroup: "u:"
     property var folded: ({})
     property bool showDetails: workbench.layoutValue("detailsHidden") === 0
+    property bool recordingHotkey: false
     property var items: workbench.actionItems
     readonly property var selected: items.find(item => item.key === selectedKey) || null
     readonly property bool readOnly: selected !== null && selected.preset
@@ -28,15 +29,29 @@ ColumnLayout {
 
     function setFields() {
         const item = selected
+        recordingHotkey = false
         location.text = item ? item.location : ""
         command.text = item && !item.builtin ? item.command : ""
         shell.currentIndex = workbench.mac ? 0 : item && item.shell === "powershell" ? 1 : 0
         terminal.currentIndex = item ? Math.max(0, terminal.indexOfValue(item.terminal)) : 0
         keepTerminal.checked = item ? item.keepTerminal : false
+        hotkeyField.text = item && item.hotkey ? workbench.hotkeyLabel(item.hotkey) : ""
     }
     function select(key) {
         creating = false
         selectedKey = key
+        setFields()
+    }
+    function applyHotkey(sequence) {
+        if (!selectedKey) return
+        const error = workbench.setActionHotkey(selectedKey, sequence)
+        recordingHotkey = false
+        if (error) {
+            notice.title = "无法绑定快捷键"
+            notice.message = error
+            notice.open()
+            return
+        }
         setFields()
     }
     function chooseRow(item) {
@@ -298,7 +313,17 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Text { Layout.fillWidth: true; text: row.modelData.name; textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight; font.pixelSize: 13; font.weight: row.modelData.groupRow ? Font.DemiBold : Font.Normal }
-                                Text { Layout.fillWidth: true; text: row.modelData.group; textFormat: Text.PlainText; color: Theme.muted; elide: Text.ElideRight; font.pixelSize: 11; visible: !row.modelData.groupRow && !Theme.compact }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: !row.modelData.groupRow && row.modelData.hotkey
+                                          ? workbench.hotkeyLabel(row.modelData.hotkey) + " · " + row.modelData.group
+                                          : row.modelData.group
+                                    textFormat: Text.PlainText
+                                    color: Theme.muted
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 11
+                                    visible: !row.modelData.groupRow && !Theme.compact
+                                }
                             }
                             WorkButton {
                                 visible: !row.modelData.groupRow
@@ -446,6 +471,10 @@ ColumnLayout {
                             Layout.fillWidth: true
                             text: view.selected && view.selected.command === "ddtool:keep-awake"
                                   ? "打开电源与锁屏，选择防睡眠时长、黑屏选项和到期动作。"
+                                  : view.selected && view.selected.command === "ddtool:phone-screenshot"
+                                  ? "截取当前手机屏幕，并将图片复制到系统剪贴板。"
+                                  : view.selected && view.selected.command === "ddtool:lock-now"
+                                  ? "立即锁定当前用户会话。"
                                   : "从现在起 1 小时后自动锁屏，再次运行会重新计时。"
                             color: Theme.muted
                             font.pixelSize: 13
@@ -463,6 +492,61 @@ ColumnLayout {
                     Accessible.name: "终端应用"
                     model: [{"label": "自动（优先 Ghostty）", "key": "auto"}, {"label": "Ghostty", "key": "ghostty"},
                             {"label": "Terminal", "key": "terminal"}, {"label": "iTerm2", "key": "iterm2"}]
+                }
+                Text {
+                    visible: !view.creating
+                    text: "全局快捷键"
+                    color: Theme.muted
+                    font.pixelSize: 12
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !view.creating
+                    Field {
+                        id: hotkeyField
+                        Layout.fillWidth: true
+                        readOnly: true
+                        placeholderText: view.recordingHotkey ? "请按下组合键…" : "未绑定"
+                        Accessible.name: "全局快捷键"
+                        focus: view.recordingHotkey
+                        Keys.onPressed: event => {
+                            if (!view.recordingHotkey) return
+                            event.accepted = true
+                            if (event.key === Qt.Key_Escape) {
+                                view.recordingHotkey = false
+                                view.setFields()
+                                return
+                            }
+                            const sequence = workbench.sequenceFromKeyEvent(event.key, event.modifiers)
+                            if (sequence) view.applyHotkey(sequence)
+                        }
+                    }
+                    WorkButton {
+                        text: view.recordingHotkey ? "取消" : "录制"
+                        onClicked: {
+                            if (view.recordingHotkey) {
+                                view.recordingHotkey = false
+                                view.setFields()
+                            } else {
+                                view.recordingHotkey = true
+                                hotkeyField.forceActiveFocus()
+                            }
+                        }
+                    }
+                    WorkButton {
+                        text: "清除"
+                        enabled: !!hotkeyField.text
+                        quiet: true
+                        onClicked: view.applyHotkey("")
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: !view.creating
+                    text: "即使窗口在后台，按下绑定键也会执行该操作。"
+                    color: Theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -499,7 +583,7 @@ ColumnLayout {
         const error = workbench.toggleShellPin(key)
         if (error) { notice.message = error; notice.open() }
     }
-    Prompt { id: notice; title: "无法固定"; confirmText: "知道了" }
+    Prompt { id: notice; title: "无法固定"; confirmText: "知道了"; onAccepted: notice.title = "无法固定" }
     Basic.Dialog {
         id: groupDialog
         property string operation

@@ -84,6 +84,26 @@ class WorkbenchTests(unittest.TestCase):
             self.bridge.runAction("preset-lock-now")
         lock_now.assert_called_once()
 
+    def test_action_hotkey_can_be_set_on_custom_and_preset(self) -> None:
+        action = self.bridge.saveAction("", "开发/截图测试", "echo hi", "zsh", "auto", False)
+        self.assertEqual(self.bridge.setActionHotkey(action, "Ctrl+Shift+S"), "")
+        item = next(entry for entry in self.bridge.actionItems if entry["key"] == action)
+        self.assertEqual(item["hotkey"], "Ctrl+Shift+S")
+        self.assertEqual(self.bridge.setActionHotkey("preset-phone-screenshot", "Meta+Shift+1"), "")
+        preset = next(entry for entry in self.bridge.actionItems if entry["key"] == "preset-phone-screenshot")
+        self.assertEqual(preset["hotkey"], "Meta+Shift+1")
+        self.assertIn("重复", self.bridge.setActionHotkey(action, "Meta+Shift+1"))
+        self.assertEqual(self.bridge.setActionHotkey(action, ""), "")
+
+    def test_phone_screenshot_builtin_routes(self) -> None:
+        with patch("ddtool.workbench.take_screenshot") as take:
+            self.bridge.runAction("preset-phone-screenshot")
+            deadline = time.monotonic() + 2
+            while self.bridge.busy and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.005)
+        take.assert_called_once()
+
     def test_download_update_opens_installer_after_checksum(self) -> None:
         package = self.directory / "DDTool-macOS-arm64.pkg"
         package.write_bytes(b"installer")
