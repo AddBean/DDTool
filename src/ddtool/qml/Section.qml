@@ -9,12 +9,13 @@ ColumnLayout {
         id: heading
         Layout.fillWidth: true
         textFormat: Text.PlainText
-        font.pixelSize: 27
+        font.pixelSize: 22
         font.weight: Font.DemiBold
         color: Theme.ink
     }
     Text {
         id: subheading
+        visible: text.length > 0
         Layout.fillWidth: true
         textFormat: Text.PlainText
         font.pixelSize: 13

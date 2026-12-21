@@ -27,7 +27,7 @@ Basic.CheckBox {
             visible: control.checked
             name: "check"
             size: 14
-            tint: Theme.onAccent
+            tint: Theme.accentInk
         }
     }
 }

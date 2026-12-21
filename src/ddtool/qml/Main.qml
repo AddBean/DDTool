@@ -7,7 +7,12 @@ Basic.ApplicationWindow {
     id: window
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
-    flags: Qt.Window | Qt.FramelessWindowHint
+    // Let macOS draw the traffic lights and resize edges over our toolbar.
+    flags: workbench.mac
+        ? Qt.Window | Qt.WindowTitleHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
+          | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+        : Qt.Window | Qt.FramelessWindowHint
+    topPadding: 0
     minimumWidth: 800
     minimumHeight: 535
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
@@ -97,27 +102,38 @@ Basic.ApplicationWindow {
                 anchors.leftMargin: 13
                 anchors.rightMargin: 10
                 spacing: 8
-                Rectangle {
-                    Layout.preferredWidth: 27
-                    Layout.preferredHeight: 27
-                    radius: 8
-                    color: Theme.accent
-                    Icon { anchors.centerIn: parent; name: "wrench"; tint: Theme.onAccent }
-                }
-                Text { text: "豆荚工具"; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold }
-                Text { text: "/  工作台"; color: Theme.muted; font.pixelSize: 12 }
-                Item { Layout.fillWidth: true }
+                Item { visible: workbench.mac && window.visibility !== Window.FullScreen; Layout.preferredWidth: 68 }
                 WorkButton {
-                    Layout.preferredWidth: 154
-                    text: "搜索操作  " + (workbench.mac ? "⌘ K" : "Ctrl K")
-                    iconName: "search"
+                    iconName: "panel-left"
+                    quiet: true
+                    Accessible.name: "切换侧栏"
+                    visible: window.width >= 910
+                    onClicked: { window.collapsed = !window.collapsed; window.persist() }
+                }
+                Text { text: "豆荚工具"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Item { Layout.fillWidth: true }
+                Basic.Button {
+                    id: paletteButton
+                    Layout.preferredWidth: 216
+                    Layout.preferredHeight: 31
+                    horizontalPadding: 11
+                    hoverEnabled: true
                     Accessible.name: "打开命令面板"
                     onClicked: window.openPalette()
+                    background: Rectangle {
+                        radius: 15
+                        color: paletteButton.hovered ? Theme.accentWash : Theme.hover
+                        border.color: paletteButton.visualFocus ? Theme.accent : Theme.line
+                    }
+                    contentItem: RowLayout {
+                        Icon { name: "search"; tint: Theme.muted; size: 14 }
+                        Text { Layout.fillWidth: true; text: "搜索操作"; color: Theme.muted; font.pixelSize: 13 }
+                        Text { text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 12 }
+                    }
                 }
-                Item { Layout.preferredWidth: 10 }
-                WorkButton { iconName: "minus"; quiet: true; Accessible.name: "最小化"; onClicked: window.showMinimized() }
-                WorkButton { iconName: window.visibility === Window.Maximized ? "minimize-2" : "maximize-2"; quiet: true; Accessible.name: "切换最大化"; onClicked: window.toggleMaximized() }
-                WorkButton { iconName: "x"; quiet: true; Accessible.name: window.canHide ? "关闭窗口并驻留托盘" : "关闭窗口"; onClicked: window.close() }
+                WorkButton { visible: !workbench.mac; iconName: "minus"; quiet: true; Accessible.name: "最小化"; onClicked: window.showMinimized() }
+                WorkButton { visible: !workbench.mac; iconName: window.visibility === Window.Maximized ? "minimize-2" : "maximize-2"; quiet: true; Accessible.name: "切换最大化"; onClicked: window.toggleMaximized() }
+                WorkButton { visible: !workbench.mac; iconName: "x"; quiet: true; Accessible.name: window.canHide ? "关闭窗口并驻留托盘" : "关闭窗口"; onClicked: window.close() }
             }
         }
         RowLayout {
@@ -125,7 +141,7 @@ Basic.ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: window.collapsed || window.width < 910 ? 58 : 172
+                Layout.preferredWidth: window.collapsed || window.width < 910 ? 58 : 156
                 Layout.fillHeight: true
                 color: Theme.panel
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line }
@@ -133,18 +149,14 @@ Basic.ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 9
                     spacing: 5
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text { Layout.fillWidth: true; visible: window.width >= 910 && !window.collapsed; leftPadding: 8; text: "工作区"; color: Theme.muted; font.pixelSize: 11; font.weight: Font.DemiBold }
-                        WorkButton { iconName: "panel-left"; quiet: true; Accessible.name: "切换侧栏"; enabled: window.width >= 910; onClicked: { window.collapsed = !window.collapsed; window.persist() } }
-                    }
                     Repeater {
                         model: window.pages
                         delegate: Basic.ItemDelegate {
                             id: nav
                             required property var modelData
                             Layout.fillWidth: true
-                            implicitHeight: 43
+                            implicitHeight: 37
+                            horizontalPadding: 11
                             text: modelData.label
                             Accessible.name: modelData.label
                             hoverEnabled: true
@@ -154,16 +166,11 @@ Basic.ApplicationWindow {
                                 radius: 6
                                 color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
                                 border.color: nav.visualFocus ? Theme.accent : "transparent"
-                                Rectangle {
-                                    visible: window.page === nav.modelData.key
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 2; height: 19; radius: 1; color: Theme.accent
-                                }
+                                Behavior on color { ColorAnimation { duration: 110 } }
                             }
                             contentItem: RowLayout {
                                 spacing: 7
-                                Icon { name: nav.modelData.icon; tint: Theme.accent; size: 17 }
+                                Icon { name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
                                 Text { Layout.fillWidth: true; visible: !window.collapsed && window.width >= 910; text: nav.modelData.label; color: Theme.ink; font.pixelSize: 13 }
                             }
                             Basic.ToolTip.visible: hovered && (window.collapsed || window.width < 910)
@@ -172,24 +179,26 @@ Basic.ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Text {
-                        Layout.leftMargin: 8
-                        visible: window.width >= 910 && !window.collapsed
-                        text: "DDTOOL  /  DESKTOP"
-                        font.family: Theme.mono
-                        font.pixelSize: 10
-                        color: Theme.muted
-                    }
                 }
             }
             StackLayout {
+                Layout.minimumHeight: 0
+                clip: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.margins: 20
+                Layout.margins: 16
                 currentIndex: Math.max(0, window.pages.findIndex(item => item.key === window.page))
                 ActionsPage { id: actionPage }
-                DevicesPage { onShowActivity: window.page = "activity" }
-                PowerPage { }
+                Basic.ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    DevicesPage { width: parent.width; onShowActivity: window.page = "activity" }
+                }
+                Basic.ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    PowerPage { width: parent.width; }
+                }
                 ActivityPage { }
                 ContextPage { }
                 SettingsPage { }
@@ -292,7 +301,7 @@ Basic.ApplicationWindow {
             y: topEdge ? 0 : bottomEdge ? window.height - height : thickness
             width: horizontalEdge ? thickness : window.width - thickness * 2
             height: verticalEdge ? thickness : window.height - thickness * 2
-            visible: window.visibility === Window.Windowed
+            visible: !workbench.mac && window.visibility === Window.Windowed
             cursorShape: horizontalEdge && verticalEdge ? (leftEdge === topEdge ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor)
                        : horizontalEdge ? Qt.SizeHorCursor : Qt.SizeVerCursor
             onPressed: window.startSystemResize(modelData)

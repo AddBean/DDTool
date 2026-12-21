@@ -10,7 +10,7 @@ Basic.SpinBox {
         text: control.displayText
         color: Theme.ink
         selectionColor: Theme.accent
-        selectedTextColor: Theme.onAccent
+        selectedTextColor: Theme.accentInk
         font.pixelSize: 13
         horizontalAlignment: Qt.AlignHCenter
         verticalAlignment: Qt.AlignVCenter

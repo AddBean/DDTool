@@ -9,7 +9,7 @@ Basic.TextField {
     color: Theme.ink
     placeholderTextColor: Theme.muted
     selectionColor: Theme.accent
-    selectedTextColor: Theme.onAccent
+    selectedTextColor: Theme.accentInk
     font.pixelSize: 13
     background: Rectangle {
         radius: 7

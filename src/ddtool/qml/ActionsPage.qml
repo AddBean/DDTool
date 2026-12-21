@@ -27,7 +27,14 @@ ColumnLayout {
         }
         return true
     })
-    spacing: 15
+    spacing: 10
+
+    readonly property var actionIcons: ({
+        "ddtool:phone-screenshot": "smartphone",
+        "ddtool:keep-awake": "power",
+        "ddtool:postpone-lock": "activity",
+        "ddtool:lock-now": "shield"
+    })
 
     function setFields() {
         const item = selected
@@ -138,10 +145,9 @@ ColumnLayout {
         Section {
             Layout.fillWidth: true
             title: "快捷操作"
-            description: "管理自定义操作和内置工具。"
         }
-        WorkButton { text: view.showDetails ? "隐藏详情" : "显示详情"; onClicked: view.showDetails = !view.showDetails }
-        WorkButton { text: "分组"; iconName: "folder-plus"; onClicked: view.groupEditor("create", "", "") }
+        WorkButton { quiet: true; text: view.showDetails ? "隐藏详情" : "显示详情"; onClicked: view.showDetails = !view.showDetails }
+        WorkButton { text: "新建分组"; quiet: true; iconName: "folder-plus"; onClicked: view.groupEditor("create", "", "") }
         WorkButton { text: "新建操作"; iconName: "plus"; primary: true; onClicked: view.createAction() }
     }
 
@@ -155,12 +161,10 @@ ColumnLayout {
         Rectangle {
             Basic.SplitView.fillWidth: true
             Basic.SplitView.minimumWidth: 250
-            color: Theme.panel
-            border.color: Theme.line
-            radius: 10
+            color: Theme.canvas
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 13
+                anchors.rightMargin: 6
                 spacing: 10
                 RowLayout {
                     Field { id: search; Layout.fillWidth: true; placeholderText: "搜索名称、分组或 Shell"; Accessible.name: "搜索快捷操作" }
@@ -299,45 +303,52 @@ ColumnLayout {
                         onClicked: view.chooseRow(modelData)
                         background: Rectangle {
                             radius: 6
-                            color: row.dropPosition === "inside" ? Theme.accentWash : row.modelData.groupRow ? Theme.inset : view.selectedKey === row.modelData.key ? Theme.accentWash : row.hovered ? Theme.hover : "transparent"
+                            color: row.dropPosition === "inside" ? Theme.accentWash : !row.modelData.groupRow && view.selectedKey === row.modelData.key ? Theme.accentWash : row.hovered ? Theme.hover : "transparent"
                             border.color: row.visualFocus || row.dropPosition === "inside" ? Theme.accent : "transparent"
                         }
                         contentItem: RowLayout {
                             spacing: 9
-                            Rectangle {
-                                Layout.preferredWidth: 27
-                                Layout.preferredHeight: 27
-                                radius: 6
-                                color: Theme.inset
-                                Icon { anchors.centerIn: parent; size: 15; tint: Theme.accent; name: row.modelData.groupRow ? (view.folded[row.modelData.treeKey] ? "chevron-right" : "chevron-down") : row.modelData.builtin ? "shield" : "terminal" }
+                            Icon {
+                                size: 16
+                                tint: row.modelData.groupRow ? Theme.muted : row.modelData.builtin ? Theme.accent : Theme.ink
+                                name: row.modelData.groupRow ? (view.folded[row.modelData.treeKey] ? "chevron-right" : "chevron-down")
+                                    : row.modelData.builtin ? (view.actionIcons[row.modelData.command] || "shield") : "terminal"
                             }
-                            ColumnLayout {
+                            Text {
                                 Layout.fillWidth: true
-                                spacing: 0
-                                Text { Layout.fillWidth: true; text: row.modelData.name; textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight; font.pixelSize: 13; font.weight: row.modelData.groupRow ? Font.DemiBold : Font.Normal }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: !row.modelData.groupRow && row.modelData.hotkey
-                                          ? workbench.hotkeyLabel(row.modelData.hotkey) + " · " + row.modelData.group
-                                          : row.modelData.group
-                                    textFormat: Text.PlainText
-                                    color: Theme.muted
-                                    elide: Text.ElideRight
-                                    font.pixelSize: 11
-                                    visible: !row.modelData.groupRow && !Theme.compact
-                                }
+                                text: row.modelData.name
+                                textFormat: Text.PlainText
+                                color: row.modelData.groupRow ? Theme.muted : Theme.ink
+                                elide: Text.ElideRight
+                                font.pixelSize: row.modelData.groupRow ? 12 : 14
+                                font.weight: row.modelData.groupRow ? Font.DemiBold : Font.Normal
+                            }
+                            Text {
+                                visible: text.length > 0
+                                text: row.modelData.hotkey ? workbench.hotkeyLabel(row.modelData.hotkey) : ""
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                Layout.maximumWidth: row.width * 0.32
+                                elide: Text.ElideRight
                             }
                             WorkButton {
+                                readonly property bool pinned: workbench.shellConfig.targets.includes("action:" + row.modelData.key)
                                 visible: !row.modelData.groupRow
+                                opacity: pinned || row.hovered || hovered || activeFocus || row.visualFocus ? 1 : 0
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
                                 quiet: true
-                                text: workbench.shellConfig.targets.includes("action:" + row.modelData.key) ? "取消固定" : "固定到右键"
-                                iconName: workbench.shellConfig.targets.includes("action:" + row.modelData.key) ? "pin-off" : "pin"
+                                Accessible.name: pinned ? "取消固定" : "固定到右键"
+                                Basic.ToolTip.visible: hovered
+                                Basic.ToolTip.text: Accessible.name
+                                iconName: pinned && (hovered || activeFocus) ? "pin-off" : "pin"
                                 onClicked: view.pin(row.modelData.key)
                             }
                             Rectangle {
                                 id: grip
                                 objectName: "treeDrag:" + row.modelData.treeKey
-                                Layout.preferredWidth: 36
+                                Layout.preferredWidth: 24
+                                opacity: row.hovered || dragHandle.overGrip ? 1 : 0
                                 Layout.fillHeight: true
                                 visible: !row.modelData.preset && row.modelData.treeKey !== "u:" && !search.text.trim()
                                 color: row.hovered && dragHandle.overGrip ? Theme.hover : "transparent"
@@ -392,23 +403,28 @@ ColumnLayout {
             }
         }
 
-        Rectangle {
+        Basic.ScrollView {
             id: details
+            implicitHeight: 0
             visible: view.showDetails
             Basic.SplitView.minimumWidth: 270
             Basic.SplitView.preferredWidth: Math.max(270, workbench.layoutValue("details"))
             Basic.SplitView.maximumWidth: 620
-            color: Theme.panel
-            border.color: Theme.line
-            radius: 10
+            padding: 15
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: form.height
+            Basic.SplitView.minimumHeight: 0
+            background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 12 }
             ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 15
-                spacing: 8
+                id: form
+                width: details.availableWidth
+                height: Math.max(details.availableHeight, implicitHeight)
+                spacing: 6
                 visible: view.creating || view.selected !== null
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { Layout.fillWidth: true; text: view.creating ? "配置新操作" : "操作详情"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
+                    Text { Layout.fillWidth: true; text: view.creating ? "新建操作" : view.selected ? view.selected.name : ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
                     WorkButton { text: "运行"; visible: view.selected !== null; enabled: !workbench.busy; primary: true; onClicked: workbench.runAction(view.selectedKey) }
                 }
                 Text { text: "名称 / 分组路径"; color: Theme.muted; font.pixelSize: 12 }
@@ -427,6 +443,7 @@ ColumnLayout {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    implicitHeight: 115
                     Layout.minimumHeight: 75
                     visible: !view.selected || !view.selected.builtin
                     radius: 7
@@ -443,7 +460,7 @@ ColumnLayout {
                             placeholderTextColor: Theme.muted
                             color: Theme.ink
                             selectionColor: Theme.accent
-                            selectedTextColor: Theme.onAccent
+                            selectedTextColor: Theme.accentInk
                             textFormat: TextEdit.PlainText
                             font.family: Theme.mono
                             font.pixelSize: 13
@@ -484,7 +501,6 @@ ColumnLayout {
                         }
                     }
                 }
-                Item { Layout.fillHeight: true; visible: view.selected !== null && view.selected.builtin }
                 Toggle { id: keepTerminal; text: "在外部终端中运行"; enabled: !view.readOnly; visible: !view.selected || !view.selected.builtin }
                 Choice {
                     id: terminal
@@ -542,14 +558,7 @@ ColumnLayout {
                         onClicked: view.applyHotkey("")
                     }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    visible: !view.creating
-                    text: "即使窗口在后台，按下绑定键也会执行该操作。"
-                    color: Theme.muted
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                }
+                Rectangle { visible: !view.creating; Layout.fillWidth: true; height: 1; color: Theme.line }
                 Text {
                     visible: !view.creating
                     text: "自动运行"
@@ -573,6 +582,7 @@ ColumnLayout {
                         onClicked: automation.openFor(view.selected)
                     }
                 }
+                Item { Layout.fillHeight: true; visible: view.selected !== null && view.selected.builtin }
                 RowLayout {
                     Layout.fillWidth: true
                     visible: !view.readOnly
