@@ -31,6 +31,46 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge = Workbench()
         self.addCleanup(self.bridge.close)
 
+    def test_mirror_quality_persists_and_applies_to_new_sessions(self):
+        from ddtool.mirror_session import Session
+        view = self.bridge.mirror_view
+        self.assertEqual(view.profile, 1)
+        for index, caps in enumerate(((960, 24), (1280, 30), (1920, 30))):
+            view.profile = index
+            with patch.object(view, "_launch") as launch:
+                view.start()
+                session = launch.call_args.args[0]
+                self.assertEqual((session.max_size, session.max_fps), caps)
+        view.profile = -1
+        self.assertEqual(view.profile, 2)
+        self.assertEqual(self.bridge._settings.value("mirror/profile", type=int), 2)
+        view.session = Session()
+        view.profile = 0
+        self.assertEqual(view.profile, 2)
+
+    def test_mirror_live_controls_and_stats(self):
+        from PySide6.QtGui import QImage
+        from ddtool.mirror_session import Session
+        view = self.bridge.mirror_view
+        view.session = Session()
+        image = QImage(120, 240, QImage.Format_RGB888)
+        image.fill(0)
+        with patch("ddtool.mirror_view.time.monotonic", side_effect=[10, 11, 12]):
+            view._receive(image)
+            view._refresh()
+            view._refresh()
+            self.assertEqual(view.elapsed, "00:02")
+        self.assertEqual(view.fps, 1)
+        self.assertEqual(view.resolution, "120 × 240")
+        view.rotate()
+        self.assertEqual(view.session.commands.get_nowait(), bytes([11]))
+        path = self.directory / "screen.png"
+        view.saveScreenshot(QUrl.fromLocalFile(str(path)))
+        self.assertEqual(QImage(str(path)).size(), image.size())
+        view._done("停止")
+        self.assertEqual(view.elapsed, "00:00")
+        self.assertFalse(view.ready)
+
     def test_draft_conflicts_do_not_commit_other_changes(self):
         draft = dict(key="", name="示例", group="工具", command="echo ok", shell="cmd",
                      terminal="auto", keep=False, startup=True, schedule="0 8 * * *", hotkey="Ctrl+Shift+9")

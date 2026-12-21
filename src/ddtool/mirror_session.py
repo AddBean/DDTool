@@ -66,8 +66,14 @@ def decode(stream, av, display):
         config = b""
 
 
+# Longest edge and frame rate caps. The encoder may produce fewer frames.
+PROFILES = ((960, 24), (1280, 30), (1920, 30))
+
+
 class Session:
-    def __init__(self, clipboard=None):
+    def __init__(self, clipboard=None, profile=1):
+        self.max_size, self.max_fps = PROFILES[profile]
+        self.serial = ""
         self.clipboard = clipboard
         self.stop = threading.Event()
         self.commands = queue.SimpleQueue()
@@ -120,7 +126,7 @@ class Session:
             proc = subprocess.Popen([str(adb), "-s", serial, "shell", "CLASSPATH=" + remote,
                 "app_process", "/", "com.genymobile.scrcpy.Server", "4.1", "scid=" + scid,
                 "audio=false", "tunnel_forward=true", "send_device_meta=false",
-                "clipboard_autosync=false", "max_size=1280", "max_fps=30", "cleanup=false"],
+                "clipboard_autosync=false", f"max_size={self.max_size}", f"max_fps={self.max_fps}", "cleanup=false"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
             cleanup.callback(proc.wait, 3)
             cleanup.callback(proc.kill)

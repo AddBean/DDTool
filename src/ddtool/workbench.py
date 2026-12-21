@@ -931,6 +931,14 @@ class Workbench(QObject):
     def phoneStatus(self):
         return self._phone
 
+    @Property(str, notify=phoneChanged)
+    def phoneTransport(self):
+        if self._serial.startswith("emulator-"):
+            return "模拟器"
+        if ":" in self._serial or "._adb-tls-connect." in self._serial:
+            return "无线"
+        return "设备"
+
     @Property(bool, notify=phoneChanged)
     def connected(self):
         return self._connected

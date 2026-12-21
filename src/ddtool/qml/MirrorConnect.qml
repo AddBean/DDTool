@@ -1,0 +1,214 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as Basic
+
+Basic.ScrollView {
+    id: root
+    objectName: "mirrorConnect"
+    property int mode: 0
+    readonly property bool apple: mode === 2
+    readonly property bool available: !workbench.busy && !workbench.mirroring && !mirrorView.recording
+    clip: true
+    contentWidth: availableWidth
+    Timer {
+        interval: 5000; repeat: true; triggeredOnStart: true
+        running: root.visible && root.Window.window && root.Window.window.visible && !root.apple
+        onTriggered: workbench.checkPhone()
+    }
+    Prompt {
+        id: remove
+        title: "移除下载的组件？"
+        message: "仅删除豆荚工具下载的解码器和 ADB。下次连接时将重新下载。"
+        confirmText: "移除"
+        onAccepted: mirrorView.uninstall()
+    }
+    component Note: Text {
+        Layout.fillWidth: true
+        color: Theme.muted; font.pixelSize: 13; wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
+    component Heading: Note {
+        color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+    }
+    ColumnLayout {
+        width: root.availableWidth
+        spacing: 14
+        RowLayout {
+            spacing: 6
+            Repeater {
+                model: ["USB 连接", "无线连接", "iPhone"]
+                WorkButton {
+                    required property int index
+                    required property string modelData
+                    text: modelData
+                    iconName: ["usb","wifi","smartphone"][index]
+                    primary: root.mode === index
+                    quiet: !primary
+                    onClicked: root.mode = index
+                }
+            }
+            Item { Layout.fillWidth: true }
+            WorkButton {
+                visible: !root.apple
+                iconName: "refresh"; text: "刷新设备"; quiet: true
+                onClicked: workbench.checkPhone()
+            }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: Math.max(178, info.implicitHeight + 42)
+            radius: 14; color: Theme.accentWash; clip: true
+            Item {
+                width: 210; height: parent.height; anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                Repeater {
+                    model: 4
+                    Rectangle {
+                        required property int index
+                        anchors.centerIn: parent
+                        width: 112 + index * 46; height: width; radius: width / 2
+                        color: "transparent"; border.color: Theme.accent; opacity: .26 - index * .05
+                    }
+                }
+                Rectangle {
+                    width: 134; height: 88; radius: 9
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: 6
+                    color: Theme.surface; border.color: Theme.accent; border.width: 2
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: 7
+                        radius: 5; color: Theme.accentWash
+                        Icon { anchors.centerIn: parent; name: root.apple || root.mode === 1 ? "wifi" : "usb"; size: 28; tint: Theme.accent }
+                    }
+                    Rectangle { y: parent.height + 5; anchors.horizontalCenter: parent.horizontalCenter; width: 62; height: 4; radius: 2; color: Theme.accent }
+                }
+                Rectangle {
+                    width: 48; height: 89; radius: 10
+                    x: 24; y: parent.height / 2 - 21
+                    color: Theme.accent; border.width: 3; border.color: Theme.panel
+                    Rectangle { anchors.centerIn: parent; width: 14; height: 3; radius: 2; color: Theme.accentInk; anchors.verticalCenterOffset: -35 }
+                    Icon { anchors.centerIn: parent; size: 21; tint: Theme.accentInk; name: !root.apple && workbench.connected ? "check" : "arrow-up-right" }
+                }
+            }
+            ColumnLayout {
+                id: info
+                anchors.left: parent.left; anchors.leftMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 246; spacing: 10
+                RowLayout {
+                    Rectangle { width: 8; height: 8; radius: 4; color: !root.apple && workbench.connected ? Theme.accent : Theme.muted }
+                    Text {
+                        color: Theme.accent; font.pixelSize: 12; font.weight: Font.DemiBold
+                        text: root.apple ? "AirPlay  ·  测试版" : workbench.connected ? "Android  ·  " + workbench.phoneTransport + "已连接" : "Android  ·  等待连接"
+                    }
+                }
+                Heading {
+                    font.pixelSize: 22; maximumLineCount: 2; elide: Text.ElideRight
+                    text: root.apple ? "iPhone 屏幕镜像" : workbench.connected ? workbench.phoneStatus.split(" · ")[0] : root.mode ? "无线连接手机" : "通过 USB 连接手机"
+                }
+                Note {
+                    text: root.apple ? "AirPlay 仅支持观看，需安装 UxPlay 和 GStreamer。" :
+                          workbench.connected ? "支持鼠标操作、键盘输入和文件传输。" :
+                          root.mode ? "在同一网络下，使用手机的无线调试功能。" : workbench.phoneStatus
+                }
+                RowLayout {
+                    Layout.topMargin: 5
+                    enabled: root.available
+                    WorkButton {
+                        primary: true; iconName: "arrow-right"
+                        text: root.apple ? "启动 AirPlay" : "启动镜像"
+                        onClicked: root.apple ? mirrorView.airplay() : mirrorView.start()
+                    }
+                    WorkButton {
+                        visible: !root.apple || mirrorView.mac
+                        text: root.apple ? "系统镜像" : "备用窗口"
+                        onClicked: root.apple ? mirrorView.iphone() : workbench.runDevice("mirror")
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible: mirrorView.status !== "" || workbench.mirroring
+            Note { color: Theme.ink; text: workbench.mirroring ? "备用窗口正在运行" : mirrorView.status }
+            WorkButton { visible: workbench.mirroring; text: "关闭备用窗口"; onClicked: workbench.runDevice("stop-mirror") }
+        }
+        ColumnLayout {
+            visible: root.mode === 1
+            spacing: 8
+            Heading { text: "无线调试" }
+            Note { text: "首次使用填配对地址和六位配对码。配对成功后改填无线调试主页的连接地址，留空配对码再连接。" }
+            RowLayout {
+                Field { id: endpoint; text: mirrorView.lastAddress; Layout.fillWidth: true; placeholderText: "IP 地址:端口" }
+                Field { id: pin; Layout.preferredWidth: 106; maximumLength: 6; placeholderText: "配对码"; echoMode: TextInput.Password }
+                WorkButton {
+                    text: pin.text ? "配对" : "连接"
+                    enabled: root.available && endpoint.text !== "" && (!pin.text || pin.length === 6)
+                    onClicked: { mirrorView.wireless(endpoint.text, pin.text); pin.clear() }
+                }
+            }
+        }
+        RowLayout {
+            visible: !root.apple
+            Heading { text: "画面质量" }
+            Text { text: "最长边 · 帧率上限"; color: Theme.muted; font.pixelSize: 12 }
+        }
+        RowLayout {
+            visible: !root.apple; spacing: 10
+            Repeater {
+                model: ["流畅", "均衡", "高清"]
+                Basic.Button {
+                    id: option
+                    required property int index
+                    required property string modelData
+                    readonly property bool selected: mirrorView.profile === index
+                    Layout.fillWidth: true; Layout.preferredWidth: 1
+                    implicitHeight: 74; padding: 13
+                    Accessible.name: modelData + mirrorView.profiles[index]
+                    onClicked: mirrorView.profile = index
+                    background: Rectangle {
+                        radius: 10; color: option.hovered ? Theme.hover : Theme.panel
+                        border.width: option.selected ? 2 : 1
+                        border.color: option.selected || option.visualFocus ? Theme.accent : Theme.line
+                    }
+                    contentItem: ColumnLayout {
+                        RowLayout {
+                            Heading { text: option.modelData; color: option.selected ? Theme.accent : Theme.ink }
+                            Icon { name: "check"; visible: option.selected; tint: Theme.accent; size: 16 }
+                        }
+                        Note { text: mirrorView.profiles[option.index]; font.pixelSize: 12 }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            Layout.fillWidth: true; radius: 11; color: Theme.panel; border.color: Theme.line
+            implicitHeight: tips.implicitHeight + 32
+            ColumnLayout {
+                id: tips
+                anchors.fill: parent; anchors.margins: 16; spacing: 11
+                Heading { text: root.apple ? "如何投屏" : "连接提示" }
+                Repeater {
+                    model: root.apple ? ["让 iPhone 和电脑接入同一可信网络，启动 AirPlay。", "打开控制中心，在「屏幕镜像」中选择 DDTool，输入配对码。", mirrorView.mac ? "需要反控时，使用受支持的 Mac 自带的「系统镜像」。" : "受保护的内容可能无法显示。"] :
+                           root.mode === 1 ? ["打开开发者选项中的「无线调试」，选择使用配对码配对。", "配对和连接的端口通常不同。连接成功后点击「启动镜像」。"] :
+                           ["用支持数据传输的 USB 线连接一台 Android 手机。", "在开发者选项中打开 USB 调试，并在手机上允许这台电脑访问。", "首次启动会按需下载 ADB 和解码器，请保持电脑联网。"]
+                    RowLayout {
+                        required property string modelData
+                        required property int index
+                        spacing: 10
+                        Rectangle {
+                            width: 21; height: 21; radius: 11; color: Theme.accentWash
+                            Text { anchors.centerIn: parent; text: index + 1; color: Theme.accent; font.pixelSize: 12 }
+                        }
+                        Note { text: modelData }
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible: !root.apple
+            Icon { name: "settings"; size: 15; tint: Theme.muted }
+            Note { text: mirrorView.components; font.pixelSize: 12 }
+            WorkButton { quiet: true; text: "移除下载的组件"; enabled: root.available; onClicked: remove.open() }
+        }
+    }
+}

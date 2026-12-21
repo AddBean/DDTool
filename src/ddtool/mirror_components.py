@@ -54,7 +54,7 @@ def ensure_adb(stop, report):
     return adb
 
 
-def decoder(stop, report):
+def decoder_package():
     if sys.platform not in ("win32", "darwin"):
         raise RuntimeError("内嵌解码仅支持 Windows 与 macOS")
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
@@ -66,7 +66,12 @@ def decoder(stop, report):
     if key not in packages or (suffix.endswith("arm64") and int(platform.mac_ver()[0].split('.')[0]) < 14):
         raise RuntimeError("当前系统不支持内嵌解码，请使用备用窗口")
     target = mirror_cache() / ("av-16.1.0-" + key)
-    install(target, packages[key], stop, report)
+    return target, packages[key]
+
+
+def decoder(stop, report):
+    target, package = decoder_package()
+    install(target, package, stop, report)
     if str(target) not in sys.path:
         sys.path.insert(0, str(target))
         try:

@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import subprocess
 import threading
+import time
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication, QImage, QPainter
@@ -13,7 +14,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 from ddtool import mirror_components
 from ddtool.airplay import AirPlay
 from ddtool.mirror_record import Recording
-from ddtool.mirror_session import Session, keypress, paste, touch
+from ddtool.mirror_session import PROFILES, Session, keypress, paste, touch
 from ddtool.platform import IS_MACOS, subprocess_creation_flags
 
 
@@ -36,6 +37,9 @@ class MirrorSurface(QQuickPaintedItem):
 class MirrorView(QObject):
     changed = Signal()
     frame = Signal()
+    statsChanged = Signal()
+    profileChanged = Signal()
+    componentsChanged = Signal()
     _message = Signal(str)
     _finished = Signal(str)
     _saved = Signal(str)
@@ -43,6 +47,11 @@ class MirrorView(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
+        self._profile = parent._settings.value("mirror/profile", 1, type=int)
+        if self._profile not in range(len(PROFILES)):
+            self._profile = 1
+        self._started = self._record_start = self._sample = 0
+        self._frames, self._fps = 0, -1
         self.session = None
         self.worker = None
         self.recorder = None
@@ -54,6 +63,62 @@ class MirrorView(QObject):
         self._finished.connect(self._done)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._refresh)
+
+    @Property(str, notify=componentsChanged)
+    def components(self):
+        adb = "已就绪" if mirror_components.find_executable("adb") else "待安装"
+        try:
+            target, _ = mirror_components.decoder_package()
+            codec = "已安装" if target.is_dir() else "待下载"
+        except (OSError, RuntimeError):
+            codec = "不可用"
+        return f"ADB {adb}     ·     解码器{codec}"
+
+    @Property(int, notify=profileChanged)
+    def profile(self):
+        return self._profile
+
+    @profile.setter
+    def profile(self, value):
+        if not self.active and value in range(len(PROFILES)):
+            self._profile = value
+            self.parent()._settings.setValue("mirror/profile", value)
+            self.profileChanged.emit()
+
+    @Property("QStringList", constant=True)
+    def profiles(self):
+        return [f"{edge}px · {fps} fps" for edge, fps in PROFILES]
+
+    @Property(str, notify=changed)
+    def device(self):
+        return self.session.serial if self.android else "iPhone · AirPlay"
+
+    @Property(str, notify=changed)
+    def resolution(self):
+        return f"{self.image.width()} × {self.image.height()}" if self.ready else ""
+
+    @Property(int, notify=statsChanged)
+    def fps(self):
+        return self._fps
+
+    @Property(str, notify=statsChanged)
+    def elapsed(self):
+        if not self.ready:
+            return "00:00"
+        since = self._record_start if self.recording else self._started
+        minutes, seconds = divmod(int(time.monotonic() - since), 60)
+        return f"{minutes:02d}:{seconds:02d}"
+
+    @Slot()
+    def rotate(self):
+        if self.ready and self.android:
+            self.session.commands.put(bytes([11]))
+
+    @Slot(QUrl)
+    def saveScreenshot(self, url):
+        if self.ready and url.isLocalFile():
+            ok = self.image.save(url.toLocalFile(), "PNG")
+            self._status("截图已保存" if ok else "无法保存截图，请检查文件路径")
 
     @Property(bool, notify=changed)
     def active(self):
@@ -91,9 +156,11 @@ class MirrorView(QObject):
     @Slot(QUrl)
     def record(self, url):
         if self.ready and not self.recorder and url.isLocalFile():
+            self._record_start = time.monotonic()
             self.recorder = Recording(url.toLocalFile(), self._saved.emit)
             self.recorder.submit(self.image)
             self.changed.emit()
+            self.statsChanged.emit()
 
     @Slot()
     def finishRecording(self):
@@ -104,6 +171,7 @@ class MirrorView(QObject):
     def _recorded(self, message):
         self.recorder = None
         self._status(message)
+        self.statsChanged.emit()
 
     @Slot()
     def airplay(self):
@@ -111,7 +179,7 @@ class MirrorView(QObject):
 
     @Slot()
     def start(self):
-        self._launch(Session(self._clipboard.emit))
+        self._launch(Session(self._clipboard.emit, self.profile))
 
     def _launch(self, session):
         if self.active or self.parent().mirroring or self.parent().busy or self.recording:
@@ -138,12 +206,23 @@ class MirrorView(QObject):
         image = self.latest
         if self.recorder and not image.isNull():
             self.recorder.submit(image)
+        now = time.monotonic()
+        if self.ready and now - self._sample >= 1:
+            self._fps = round(self._frames / (now - self._sample))
+            self._frames = 0
+            self._sample = now
+            self.statsChanged.emit()
         if image is self.image:
             return
+        if not self.ready:
+            self._started = self._sample = now
+            self._frames, self._fps = 0, -1
+        self._frames += 1
         resized = image.size() != self.image.size()
         self.image = image
         if resized:
-            self._status(f"{image.width()} × {image.height()}")
+            self._status("")
+            self.statsChanged.emit()
         self.frame.emit()
 
     @Slot(str)
@@ -151,9 +230,11 @@ class MirrorView(QObject):
         self.finishRecording()
         self.timer.stop()
         self.session = None
+        self.componentsChanged.emit()
         self.image = self.latest = QImage()
         self.frame.emit()
         self._status(message)
+        self.statsChanged.emit()
 
     @Slot()
     def stop(self):
@@ -241,6 +322,7 @@ class MirrorView(QObject):
         if not self.active and not self.recording and not self.parent().busy:
             try:
                 mirror_components.uninstall()
+                self.componentsChanged.emit()
                 self._status("已移除下载的镜像组件")
             except (OSError, RuntimeError) as exc:
                 self._status(str(exc))
@@ -270,6 +352,7 @@ class MirrorView(QObject):
 
         def connect():
             adb = mirror_components.ensure_adb(threading.Event(), self._message.emit)
+            self.componentsChanged.emit()
             result = subprocess.run([str(adb), "pair" if pin else "connect", endpoint],
                                     input=(pin + "\n").encode(), capture_output=True, timeout=20,
                                     creationflags=subprocess_creation_flags())
