@@ -86,7 +86,7 @@ ColumnLayout {
             view.select(key)
             const row = view.filtered.findIndex(a => a.key === key)
             if (row >= 0) {
-                if (view.grid) tiles.positionViewAtIndex(row, GridView.Contain)
+                if (view.grid) Qt.callLater(tiles.reveal, key)
                 else list.positionViewAtIndex(row, ListView.Contain)
             }
         }
@@ -170,23 +170,60 @@ ColumnLayout {
         editor.edit(null, selectedGroup.startsWith("g:") ? selectedGroup.slice(2) : "", false)
     }
     RowLayout {
-        Repeater {
-            model: view.organizing ? [] : ["全部", "收藏", "最近使用"]
-            WorkButton {
-                required property int index
-                required property string modelData
-                text: modelData
-                quiet: view.filterMode !== index || !!view.scope
-                enabled: view.filterMode !== index || !!view.scope
-                opacity: 1
-                onClicked: { view.scope = ""; view.filterMode = index }
+        spacing: 9
+        Rectangle {
+            visible: !view.organizing
+            color: Theme.rail
+            radius: 10
+            implicitHeight: 36
+            implicitWidth: tabs.implicitWidth + 6
+            Row {
+                id: tabs
+                anchors.centerIn: parent
+                spacing: 2
+                Repeater {
+                    model: ["全部", "收藏", "最近使用"]
+                    Basic.Button {
+                        id: tab
+                        required property int index
+                        required property string modelData
+                        readonly property bool selected: !view.scope && view.filterMode === index
+                        text: modelData
+                        width: index === 2 ? 82 : 58
+                        height: 30
+                        hoverEnabled: true
+                        background: Rectangle {
+                            radius: 8
+                            color: tab.selected ? Theme.surface : tab.hovered ? Theme.hover : "transparent"
+                            border.color: tab.visualFocus ? Theme.accent : tab.selected ? Theme.line : "transparent"
+                        }
+                        contentItem: Text {
+                            text: tab.text
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            color: tab.selected ? Theme.ink : Theme.muted
+                            font.pixelSize: 13
+                            font.weight: tab.selected ? Font.DemiBold : Font.Normal
+                        }
+                        onClicked: { view.scope = ""; view.selectedGroup = "u:"; view.filterMode = index }
+                    }
+                }
             }
         }
-        Field { id: search; Layout.fillWidth: true; placeholderText: "筛选操作"; Accessible.name: "筛选操作" }
+        Item { Layout.fillWidth: true }
+        Field {
+            id: search
+            Layout.preferredWidth: 208
+            Layout.minimumWidth: 110
+            placeholderText: "筛选工具"
+            Accessible.name: "筛选工具"
+            leftPadding: 33
+            Icon { name: "search"; x: 11; size: 14; tint: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+        }
         WorkButton { visible: view.organizing && view.checkedKeys.length > 0; text: "删除选中 (" + view.checkedKeys.length + ")"; danger: true; onClicked: bulkConfirm.open() }
         WorkButton { visible: view.organizing; text: "新建分组"; quiet: true; iconName: "folder-plus"; onClicked: view.groupEditor("create", "", "") }
         WorkButton { text: view.organizing ? "完成" : "整理"; primary: view.organizing; onClicked: view.organizing = !view.organizing }
-        WorkButton { visible: !view.organizing; text: view.grid ? "列表" : "网格"; onClicked: view.grid = !view.grid }
+        WorkButton { visible: !view.organizing; iconName: view.grid ? "rows" : "library"; text: view.grid ? "列表" : "网格"; onClicked: view.grid = !view.grid }
     }
     Prompt {
         id: bulkConfirm
@@ -208,50 +245,16 @@ ColumnLayout {
         WorkButton { visible: workbench.mirroring; text: "停止镜像"; onClicked: workbench.runDevice("stop-mirror") }
         WorkButton { visible: workbench.sharing; text: "停止共享"; onClicked: workbench.runDevice("stop-network") }
     }
-    GridView {
+    GroupedGrid {
         id: tiles
         visible: view.grid && !view.organizing
         Layout.fillWidth: true
         Layout.fillHeight: true
-        clip: true
-        cellWidth: width / Math.max(1, Math.floor(width / 186))
-        cellHeight: 132
-        model: view.grid ? view.filtered : []
-        Basic.ScrollBar.vertical: Basic.ScrollBar {}
-        Text { anchors.centerIn: parent; visible: !tiles.count; text: search.text ? "未找到匹配的工具" : view.filterMode === 1 ? "在工具菜单中选择「收藏」即可添加" : "这里还没有工具"; color: Theme.muted }
-        delegate: Basic.ItemDelegate {
-            id: tile
-            required property var modelData
-            width: tiles.cellWidth - 12
-            height: tiles.cellHeight - 12
-            padding: 14
-            hoverEnabled: true
-            Accessible.name: modelData.name
-            onClicked: view.activate(modelData)
-            Keys.onReturnPressed: view.activate(modelData)
-            TapHandler { acceptedButtons: Qt.RightButton; onTapped: view.rowMenu(tile.modelData, tile) }
-            background: Rectangle {
-                color: tile.down ? Theme.accentWash : tile.hovered ? Theme.hover : Theme.panel
-                radius: 14
-                border.color: tile.visualFocus ? Theme.accent : Theme.line
-                Behavior on color { ColorAnimation { duration: 125 } }
-            }
-            contentItem: ColumnLayout {
-                RowLayout {
-                    Rectangle {
-                        width: 32; height: 32; radius: 9
-                        color: tile.modelData.builtin ? "#247655" : tile.modelData.preset ? "#4369a8" : "#946025"
-                        Icon { anchors.centerIn: parent; name: view.actionIcons[tile.modelData.command] || (tile.modelData.preset ? "wrench" : "terminal"); tint: "white"; size: 18 }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text { visible: workbench.favorites.includes(tile.modelData.key); text: "★"; color: Theme.accent }
-                    WorkButton { text: "•••"; quiet: true; Accessible.name: "更多操作"; onClicked: view.rowMenu(tile.modelData, tile) }
-                }
-                Item { Layout.fillHeight: true }
-                Text { Layout.fillWidth: true; text: tile.modelData.name; textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                Text { Layout.fillWidth: true; text: workbench.hotkeyLabel(tile.modelData.hotkey) || tile.modelData.group; textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 12; elide: Text.ElideRight }
-            }
-        }
+        rows: visible ? view.filtered : []
+        emptyLabel: search.text ? "未找到匹配的工具" : view.filterMode === 1 ? "在工具菜单中选择「收藏」即可添加" : "这里还没有工具"
+        onActivate: item => view.activate(item)
+        onShowMenu: (item, tile) => view.rowMenu(item, tile)
+        onPreview: item => { view.select(item.key); preview.open() }
     }
     Item {
         visible: !view.grid || view.organizing

@@ -30,13 +30,13 @@ Basic.ApplicationWindow {
     }
     property bool collapsed: workbench.layoutValue("collapsed") !== 0
     readonly property var pages: [
-        {"key": "actions", "label": "工具库", "icon": "terminal"},
+        {"key": "actions", "label": "工具库", "icon": "library"},
         {"key": "devices", "label": "手机工具", "icon": "smartphone"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
-        {"key": "automation", "label": "自动化", "icon": "activity"},
+        {"key": "automation", "label": "自动化", "icon": "clock"},
         {"key": "activity", "label": "运行动态", "icon": "activity"},
         {"key": "context", "label": "系统右键", "icon": "mouse-pointer-2"},
-        {"key": "shortcuts", "label": "全局快捷键", "icon": "panel-left"},
+        {"key": "shortcuts", "label": "全局快捷键", "icon": "keyboard"},
         {"key": "settings", "label": "设置", "icon": "settings"}
     ]
     signal quitRequested()
@@ -134,13 +134,13 @@ Basic.ApplicationWindow {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 53
+            Layout.preferredHeight: 56
             color: Theme.panel
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 13
-                anchors.rightMargin: 10
+                anchors.rightMargin: 18
                 spacing: 8
                 WorkButton {
                     iconName: "panel-left"
@@ -149,9 +149,9 @@ Basic.ApplicationWindow {
                     visible: window.width >= 910
                     onClicked: { window.collapsed = !window.collapsed; window.persist() }
                 }
-                WorkButton { text: "‹"; quiet: true; Accessible.name: "后退"; enabled: window.position > 0; onClicked: window.browse(-1) }
-                WorkButton { text: "›"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
-                Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
+                WorkButton { iconName: "left"; quiet: true; Accessible.name: "后退"; enabled: window.position > 0; onClicked: window.browse(-1) }
+                WorkButton { iconName: "chevron-right"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
+                Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
                 WorkButton {
                     visible: window.page === "actions"
@@ -163,15 +163,15 @@ Basic.ApplicationWindow {
                 }
                 Basic.Button {
                     id: paletteButton
-                    Layout.preferredWidth: 216
+                    Layout.preferredWidth: 194
                     Layout.preferredHeight: 31
                     horizontalPadding: 11
                     hoverEnabled: true
                     Accessible.name: "打开命令面板"
                     onClicked: window.openPalette()
                     background: Rectangle {
-                        radius: 15
-                        color: paletteButton.hovered ? Theme.accentWash : Theme.hover
+                        radius: 9
+                        color: paletteButton.hovered ? Theme.accentWash : Theme.inset
                         border.color: paletteButton.visualFocus ? Theme.accent : Theme.line
                     }
                     contentItem: RowLayout {
@@ -187,14 +187,24 @@ Basic.ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: window.collapsed || window.width < 910 ? 58 : 156
+                Layout.preferredWidth: window.collapsed || window.width < 910 ? 60 : 172
                 Layout.fillHeight: true
-                color: Theme.panel
+                color: Theme.rail
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line }
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 9
-                    spacing: 5
+                    spacing: 4
+                    Text {
+                        visible: !window.collapsed && window.width >= 910
+                        text: "工作台"
+                        color: Theme.muted
+                        leftPadding: 10
+                        topPadding: 8
+                        bottomPadding: 6
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
                     Repeater {
                         model: window.pages
                         delegate: Basic.ItemDelegate {
@@ -202,7 +212,7 @@ Basic.ApplicationWindow {
                             visible: modelData.key !== "context" && modelData.key !== "activity"
                             required property var modelData
                             Layout.fillWidth: true
-                            implicitHeight: 37
+                            implicitHeight: 39
                             horizontalPadding: 11
                             text: modelData.label
                             Accessible.name: modelData.label
@@ -210,13 +220,13 @@ Basic.ApplicationWindow {
                             activeFocusOnTab: true
                             onClicked: { if (modelData.key === "actions") actionPage.resetFilter(); window.page = modelData.key }
                             background: Rectangle {
-                                radius: 6
+                                radius: 9
                                 color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
                                 border.color: nav.visualFocus ? Theme.accent : "transparent"
                                 Behavior on color { ColorAnimation { duration: 110 } }
                             }
                             contentItem: RowLayout {
-                                spacing: 7
+                                spacing: 10
                                 Icon { name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
                                 Text { Layout.fillWidth: true; visible: !window.collapsed && window.width >= 910; text: nav.modelData.label; color: Theme.ink; font.pixelSize: 13 }
                             }
@@ -225,6 +235,7 @@ Basic.ApplicationWindow {
                             Basic.ToolTip.text: modelData.label
                         }
                     }
+                    Rectangle { Layout.fillWidth: true; Layout.margins: 6; height: 1; color: Theme.line }
                     ListView {
                         id: sidebarGroups
                         Layout.fillWidth: true
@@ -265,7 +276,7 @@ Basic.ApplicationWindow {
                 clip: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.margins: 16
+                Layout.margins: 19
                 currentIndex: Math.max(0, window.pages.findIndex(item => item.key === window.page))
                 ActionsPage {
                     id: actionPage
@@ -284,10 +295,7 @@ Basic.ApplicationWindow {
                     clip: true
                     PowerPage { width: parent.width; onRequestLock: lockPrompt.open() }
                 }
-                SchedulesPage {
-                    onManage: { actionPage.resetFilter(); window.page = "actions" }
-                    onEdit: key => actionPage.edit(key)
-                }
+                SchedulesPage { }
                 ActivityPage { }
                 ContextPage { }
                 ShortcutsPage { id: shortcuts }

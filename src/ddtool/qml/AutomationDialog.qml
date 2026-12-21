@@ -4,7 +4,15 @@ import QtQuick.Layouts
 
 Basic.Dialog {
     id: dialog
-    objectName: "automationDialog"
+    objectName: standalone ? "scheduleEditor" : "automationDialog"
+    property bool standalone: false
+    property bool adding: false
+    property bool writeCode: false
+    property var original: null
+    readonly property var available: workbench.actionItems.filter(a => !a.schedule && !a.runOnStartup)
+    readonly property bool invalidDays: scheduleToggle.checked && mode === "weekly" && !weekdays.includes(true)
+    readonly property bool invalidTime: scheduleToggle.checked && (!expression || !preview.valid || invalidDays)
+
     property string actionKey: ""
     property string actionName: ""
     property var weekdays: [false, true, false, false, false, false, false]
@@ -17,16 +25,21 @@ Basic.Dialog {
     signal saved(bool startupValue, string expressionValue)
 
     anchors.centerIn: Basic.Overlay.overlay
-    width: 460
+    implicitWidth: 540
+    width: Math.min(540, parent.width - 44)
+    height: Math.min(parent.height - 40, form.implicitHeight + header.implicitHeight + buttons.implicitHeight + 70)
+    focus: true
+    closePolicy: Basic.Popup.CloseOnEscape
     modal: true
     padding: 18
-    background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 11 }
+    background: Rectangle { color: Theme.surface; border.color: Theme.line; radius: 16 }
     Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
     header: Text {
         leftPadding: 18
         topPadding: 18
         rightPadding: 18
-        text: "自动运行 · " + dialog.actionName
+        textFormat: Text.PlainText
+        text: dialog.adding ? "添加自动化" : "自动运行 · " + dialog.actionName
         elide: Text.ElideRight
         color: Theme.ink
         font.pixelSize: 18
@@ -86,127 +99,240 @@ Basic.Dialog {
     }
 
     function openFor(item) {
-        if (!item) return
-        actionKey = item.key
-        actionName = item.name
-        startupToggle.checked = item.runOnStartup
-        scheduleToggle.checked = !!item.schedule
+        original = item || null
+        adding = standalone && !item
+        writeCode = adding ? !available.length : standalone && !item.preset && item.menuPath === "自动化"
+        actionKey = item?.key || ""
+        actionName = item?.name || ""
+        targets.currentIndex = 0
+        scriptName.text = adding ? "" : actionName
+        code.text = writeCode && item ? item.command : ""
+        shell.currentIndex = !workbench.mac && item?.shell === "powershell" ? 1 : 0
+        startupToggle.checked = !!item?.runOnStartup
+        scheduleToggle.checked = adding || !!item?.schedule
         intervalBox.value = 30
         minuteBox.value = 0
         hourBox.value = 9
         dayBox.value = 1
         weekdays = [false, true, false, false, false, false, false]
-        load(item.schedule || "0 9 * * *")
+        load(item?.schedule || "0 9 * * *")
         errorText.text = ""
+        scroll.contentItem.contentY = 0
         open()
+    }
+
+    function submit() {
+        errorText.text = ""
+        if (!standalone) {
+            saved(startupToggle.checked, expression)
+        } else if (writeCode) {
+            const result = workbench.saveDraft({
+                key: actionKey, name: scriptName.text, group: "自动化", command: code.text,
+                keep: original?.keepTerminal || false, terminal: original?.terminal || "auto",
+                shell: shell.currentValue, hotkey: original?.hotkey || "",
+                startup: startupToggle.checked, schedule: expression
+            })
+            if (result.error) { errorText.text = result.error; return }
+            if (result.warning) { errorText.text = result.warning; return }
+        } else {
+            const key = adding ? targets.currentValue : actionKey
+            if (!key) { errorText.text = "请选择要执行的指令。"; return }
+            const issue = workbench.setActionAutomation(key, startupToggle.checked, expression)
+            if (issue) { errorText.text = issue; return }
+        }
+        close()
     }
 
     contentItem: ColumnLayout {
         spacing: 10
-        Toggle { id: startupToggle; text: "应用启动时自动运行" }
-        Text {
+        Basic.ScrollView {
+            id: scroll
             Layout.fillWidth: true
-            text: "配合「设置 → 登录后启动并驻留托盘」，开机后会随应用自动执行。"
-            color: Theme.muted
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
-        }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
-        Toggle { id: scheduleToggle; text: "定时运行" }
-        GridLayout {
-            Layout.fillWidth: true
-            enabled: scheduleToggle.checked
-            opacity: enabled ? 1 : 0.45
-            columns: 2
-            columnSpacing: 10
-            rowSpacing: 8
-            Text { text: "频率"; color: Theme.muted; font.pixelSize: 12 }
-            Choice {
-                id: modeChoice
-                Layout.fillWidth: true
-                Accessible.name: "定时频率"
-                model: [{"key": "interval", "label": "每隔 N 分钟"}, {"key": "hourly", "label": "每小时"},
-                        {"key": "daily", "label": "每天"}, {"key": "weekly", "label": "每周"},
-                        {"key": "monthly", "label": "每月"}, {"key": "custom", "label": "自定义 Cron"}]
-            }
-            Text { visible: dialog.mode === "interval"; text: "间隔"; color: Theme.muted; font.pixelSize: 12 }
-            RowLayout {
-                visible: dialog.mode === "interval"
-                NumberBox { id: intervalBox; from: 1; to: 59; value: 30 }
-                Text { text: "分钟"; color: Theme.muted }
-            }
-            Text { visible: dialog.mode === "weekly"; text: "星期"; color: Theme.muted; font.pixelSize: 12 }
-            RowLayout {
-                visible: dialog.mode === "weekly"
-                spacing: 4
-                Repeater {
-                    model: dialog.weekdayLabels
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            clip: true
+            contentWidth: availableWidth
+            ColumnLayout {
+                id: form
+                width: scroll.availableWidth
+                spacing: 11
+                RowLayout {
+                    visible: dialog.adding
                     WorkButton {
-                        required property var modelData
-                        implicitWidth: 36
-                        text: modelData.label
-                        primary: dialog.weekdays[modelData.day]
-                        onClicked: {
-                            const next = dialog.weekdays.slice()
-                            next[modelData.day] = !next[modelData.day]
-                            dialog.weekdays = next
+                        Layout.fillWidth: true
+                        text: "已有指令"
+                        iconName: "terminal"
+                        primary: !dialog.writeCode
+                        enabled: !!dialog.available.length
+                        onClicked: { dialog.writeCode = false; errorText.text = "" }
+                    }
+                    WorkButton {
+                        objectName: dialog.standalone ? "writeAutomationCode" : ""
+                        Layout.fillWidth: true
+                        text: "直接写代码"
+                        iconName: "plus"
+                        primary: dialog.writeCode
+                        onClicked: { dialog.writeCode = true; errorText.text = "" }
+                    }
+                }
+                Choice {
+                    id: targets
+                    objectName: dialog.standalone ? "scheduleTarget" : ""
+                    visible: dialog.adding && !dialog.writeCode
+                    Layout.fillWidth: true
+                    Accessible.name: "选择已有指令"
+                    model: [{key:"", label:"请选择指令…"}].concat(dialog.available.map(a => ({
+                        key:a.key, label:a.group + "  /  " + a.name
+                    })))
+                }
+                Text {
+                    visible: dialog.adding && !dialog.writeCode
+                    text: "已设自动化的指令可在任务列表中直接编辑。"
+                    font.pixelSize: 12
+                    color: Theme.muted
+                }
+                RowLayout {
+                    visible: dialog.writeCode
+                    Field { id: scriptName; objectName: dialog.standalone ? "scheduleName" : ""; Layout.fillWidth: true; placeholderText: "任务名称" }
+                    Choice {
+                        id: shell
+                        Layout.preferredWidth: 142
+                        Accessible.name: "脚本解释器"
+                        model: workbench.mac ? [{label:"zsh",key:"zsh"}] : [{label:"CMD",key:"cmd"},{label:"PowerShell",key:"powershell"}]
+                    }
+                }
+                Basic.ScrollView {
+                    visible: dialog.writeCode
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 108
+                    clip: true
+                    background: Rectangle { radius: 9; color: Theme.inset; border.color: code.activeFocus ? Theme.accent : Theme.line }
+                    Basic.TextArea {
+                        id: code
+                        objectName: dialog.standalone ? "scheduleCode" : ""
+                        placeholderText: "输入要执行的命令，支持多行"
+                        placeholderTextColor: Theme.muted
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.WrapAnywhere
+                        font.family: Theme.mono
+                        color: Theme.ink
+                        padding: 11
+                        background: null
+                    }
+                }
+                Text {
+                    visible: dialog.writeCode
+                    color: Theme.muted
+                    font.pixelSize: 12
+                    text: "代码将保存到工具库的「自动化」分组，保存时不会执行。"
+                }
+                Rectangle { visible: dialog.standalone; Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
+                RowLayout {
+                    spacing: 24
+                    Toggle { id: startupToggle; text: "应用启动时运行" }
+                    Toggle { id: scheduleToggle; text: "定时运行" }
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    visible: scheduleToggle.checked
+                    columns: 2
+                    columnSpacing: 10
+                    rowSpacing: 8
+                    Text { text: "频率"; color: Theme.muted; font.pixelSize: 12 }
+                    Choice {
+                        id: modeChoice
+                        Layout.fillWidth: true
+                        Accessible.name: "定时频率"
+                        model: [{"key": "interval", "label": "每隔 N 分钟"}, {"key": "hourly", "label": "每小时"},
+                                {"key": "daily", "label": "每天"}, {"key": "weekly", "label": "每周"},
+                                {"key": "monthly", "label": "每月"}, {"key": "custom", "label": "自定义 Cron"}]
+                    }
+                    Text { visible: dialog.mode === "interval"; text: "间隔"; color: Theme.muted; font.pixelSize: 12 }
+                    RowLayout {
+                        visible: dialog.mode === "interval"
+                        NumberBox { id: intervalBox; from: 1; to: 59; value: 30 }
+                        Text { text: "分钟"; color: Theme.muted }
+                    }
+                    Text { visible: dialog.mode === "weekly"; text: "星期"; color: Theme.muted; font.pixelSize: 12 }
+                    RowLayout {
+                        visible: dialog.mode === "weekly"
+                        spacing: 4
+                        Repeater {
+                            model: dialog.weekdayLabels
+                            WorkButton {
+                                required property var modelData
+                                implicitWidth: 36
+                                text: modelData.label
+                                primary: dialog.weekdays[modelData.day]
+                                onClicked: {
+                                    const next = dialog.weekdays.slice()
+                                    next[modelData.day] = !next[modelData.day]
+                                    dialog.weekdays = next
+                                }
+                            }
+                        }
+                    }
+                    Text { visible: dialog.mode === "monthly"; text: "日期"; color: Theme.muted; font.pixelSize: 12 }
+                    RowLayout {
+                        visible: dialog.mode === "monthly"
+                        NumberBox { id: dayBox; from: 1; to: 31; value: 1 }
+                        Text { text: "日"; color: Theme.muted }
+                    }
+                    Text {
+                        visible: ["hourly", "daily", "weekly", "monthly"].includes(dialog.mode)
+                        text: "时间"; color: Theme.muted; font.pixelSize: 12
+                    }
+                    RowLayout {
+                        visible: ["hourly", "daily", "weekly", "monthly"].includes(dialog.mode)
+                        NumberBox { id: hourBox; from: 0; to: 23; value: 9; visible: dialog.mode !== "hourly" }
+                        Text { text: "时"; color: Theme.muted; visible: dialog.mode !== "hourly" }
+                        NumberBox { id: minuteBox; from: 0; to: 59; value: 0 }
+                        Text { text: dialog.mode === "hourly" ? "分（每小时）" : "分"; color: Theme.muted }
+                    }
+                    Text { visible: dialog.mode === "custom"; text: "Cron"; color: Theme.muted; font.pixelSize: 12 }
+                    Field {
+                        id: cronField
+                        visible: dialog.mode === "custom"
+                        Layout.fillWidth: true
+                        readOnly: dialog.mode !== "custom"
+                        font.family: Theme.mono
+                        placeholderText: "分 时 日 月 周，例如 0 9 * * 1-5"
+                        Accessible.name: "Cron 表达式"
+                        Binding on text {
+                            when: dialog.mode !== "custom"
+                            value: dialog.build()
+                            restoreMode: Binding.RestoreNone
                         }
                     }
                 }
-            }
-            Text { visible: dialog.mode === "monthly"; text: "日期"; color: Theme.muted; font.pixelSize: 12 }
-            RowLayout {
-                visible: dialog.mode === "monthly"
-                NumberBox { id: dayBox; from: 1; to: 31; value: 1 }
-                Text { text: "日"; color: Theme.muted }
-            }
-            Text {
-                visible: ["hourly", "daily", "weekly", "monthly"].includes(dialog.mode)
-                text: "时间"; color: Theme.muted; font.pixelSize: 12
-            }
-            RowLayout {
-                visible: ["hourly", "daily", "weekly", "monthly"].includes(dialog.mode)
-                NumberBox { id: hourBox; from: 0; to: 23; value: 9; visible: dialog.mode !== "hourly" }
-                Text { text: "时"; color: Theme.muted; visible: dialog.mode !== "hourly" }
-                NumberBox { id: minuteBox; from: 0; to: 59; value: 0 }
-                Text { text: dialog.mode === "hourly" ? "分（每小时）" : "分"; color: Theme.muted }
-            }
-            Text { text: "Cron"; color: Theme.muted; font.pixelSize: 12 }
-            Field {
-                id: cronField
-                Layout.fillWidth: true
-                readOnly: dialog.mode !== "custom"
-                font.family: Theme.mono
-                placeholderText: "分 时 日 月 周，例如 0 9 * * 1-5"
-                Accessible.name: "Cron 表达式"
-                Binding on text {
-                    when: dialog.mode !== "custom"
-                    value: dialog.build()
-                    restoreMode: Binding.RestoreNone
+                Text {
+                    Layout.fillWidth: true
+                    visible: scheduleToggle.checked
+                    text: dialog.invalidDays ? "请选择至少一天" : !dialog.expression ? "请输入 Cron 表达式" : dialog.preview.message
+                    color: dialog.invalidTime ? Theme.error : Theme.muted
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    visible: !scheduleToggle.checked && !startupToggle.checked
+                    text: dialog.adding ? "请至少选择一种触发方式" : "保存后将关闭自动运行，保留原指令。"
+                    color: Theme.muted
+                    font.pixelSize: 12
                 }
             }
         }
-        Text {
-            Layout.fillWidth: true
-            visible: scheduleToggle.checked
-            text: dialog.preview.message
-            color: dialog.preview.valid ? Theme.muted : Theme.error
-            font.pixelSize: 12
-            wrapMode: Text.Wrap
-        }
-        Text { id: errorText; Layout.fillWidth: true; visible: text !== ""; color: Theme.error; font.pixelSize: 12; wrapMode: Text.Wrap }
+        Text { id: errorText; Layout.fillWidth: true; visible: !!text; textFormat: Text.PlainText; color: Theme.error; font.pixelSize: 12; wrapMode: Text.Wrap }
         RowLayout {
+            id: buttons
             Layout.alignment: Qt.AlignRight
-            WorkButton { text: "取消"; onClicked: dialog.close() }
+            WorkButton { text: "取消"; quiet: true; onClicked: dialog.close() }
             WorkButton {
-                objectName: "saveAutomation"
-                text: "完成"
+                objectName: dialog.standalone ? "commitSchedule" : "saveAutomation"
+                text: dialog.adding ? "添加任务" : dialog.standalone ? "保存" : "完成"
                 primary: true
-                enabled: !scheduleToggle.checked || dialog.preview.valid
-                onClicked: {
-                    dialog.close()
-                    dialog.saved(startupToggle.checked, dialog.expression)
-                }
+                enabled: !dialog.invalidTime && (!dialog.adding || (startupToggle.checked || scheduleToggle.checked)
+                    && (dialog.writeCode ? !!scriptName.text.trim() && !!code.text.trim() : !!targets.currentValue))
+                onClicked: dialog.submit()
             }
         }
     }

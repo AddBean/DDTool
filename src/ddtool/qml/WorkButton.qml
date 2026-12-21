@@ -8,7 +8,7 @@ Basic.Button {
     property bool danger: false
     property string iconName: ""
     readonly property color foreground: primary ? Theme.accentInk : danger ? Theme.error : Theme.ink
-    implicitHeight: Theme.compact ? 32 : 36
+    implicitHeight: Theme.compact ? 30 : 34
     implicitWidth: Math.max(36, contents.implicitWidth + 24)
     opacity: enabled ? 1 : 0.48
     hoverEnabled: true
@@ -31,10 +31,11 @@ Basic.Button {
         }
     }
     background: Rectangle {
-        radius: 7
+        radius: 9
         color: control.primary ? (control.down ? Qt.darker(Theme.accent, 1.12) : Theme.accent)
               : control.down || control.hovered ? Theme.hover : control.quiet ? "transparent" : Theme.panel
         border.color: control.visualFocus ? Theme.accent : control.primary || control.quiet ? "transparent" : Theme.line
         border.width: control.visualFocus ? 2 : 1
+        Behavior on color { ColorAnimation { duration: 100 } }
     }
 }

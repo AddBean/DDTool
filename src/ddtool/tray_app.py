@@ -399,6 +399,37 @@ def ui_smoke_test() -> int:
             bridge.deleteAction(saved["key"])
         if sys.platform == "win32":
             service.clear()
+        # Add both kinds of automation without leaving the schedule page.
+        window.setProperty("page", "automation")
+        app.processEvents()
+        click_control("addSchedule")
+        schedule_editor = window.findChild(QObject, "scheduleEditor")
+        if not schedule_editor.property("visible") or window.property("page") != "automation":
+            warnings.append("Adding automation did not open an in-place editor.")
+        choices = [item for item in bridge.actionItems if not item["schedule"] and not item["runOnStartup"]]
+        target = next(i for i, item in enumerate(choices, 1) if item["key"] == test_action)
+        schedule_editor.findChild(QObject, "scheduleTarget").setProperty("currentIndex", target)
+        click_control("commitSchedule")
+        existing = next(item for item in bridge.actionItems if item["key"] == test_action)
+        if existing["schedule"] != "0 9 * * *" or existing["command"] != "echo DDTool":
+            warnings.append("Scheduling an existing tool failed or changed its command.")
+        click_control("addSchedule")
+        click_control("writeAutomationCode")
+        schedule_editor.findChild(QObject, "scheduleName").setProperty("text", "自动化测试")
+        script = "echo first\necho second"
+        schedule_editor.findChild(QObject, "scheduleCode").setProperty("text", script)
+        click_control("commitSchedule")
+        bridge.refresh_actions()
+        created = next((item for item in bridge.actionItems if item["name"] == "自动化测试"), None)
+        if not created or created["schedule"] != "0 9 * * *" or created["command"] != script:
+            warnings.append("The inline script and its schedule did not persist together.")
+        if created:
+            window.setProperty("page", "actions")
+            QTest.qWait(150)
+            tile = visual_child(window.contentItem(), "toolTile:" + created["key"])
+            if not tile or tile.height() > 80 or not visual_child(window.contentItem(), "toolGroup:g:自动化"):
+                warnings.append("The new automation was not shown in the compact grouped grid.")
+            bridge.deleteAction(created["key"])
         if "kjjp" not in bridge.searchTerms("快捷截屏", ""):
             warnings.append("Pinyin initials were not indexed.")
         window.setProperty("page", "actions")
