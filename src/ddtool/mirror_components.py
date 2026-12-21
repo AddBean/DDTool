@@ -19,7 +19,7 @@ PLATFORM_TOOLS = (
 )
 
 
-def install(target, package, stop, report):
+def install(target, package, stop, report, *, executable_paths=(), expected_size=None):
     if target.is_dir():
         return
     url, digest = package
@@ -27,13 +27,18 @@ def install(target, package, stop, report):
     with tempfile.TemporaryDirectory(dir=target.parent) as directory:
         file = Path(directory) / "download.zip"
         checksum = hashlib.sha256()
-        with urllib.request.urlopen(url, timeout=20, context=download_context()) as response, file.open("wb") as out:
+        local = isinstance(url, Path)
+        source = url.open("rb") if local else urllib.request.urlopen(url, timeout=20, context=download_context())
+        with source as response, file.open("wb") as out:
             while data := response.read(262144):
                 if stop.is_set():
                     raise InterruptedError
                 checksum.update(data)
                 out.write(data)
-                report(f"正在下载 {target.name} · {out.tell()/1048576:.1f} MB")
+                if expected_size is not None and out.tell() > expected_size:
+                    raise ValueError("组件大小超过预期")
+                if not local:
+                    report(f"正在下载 {target.name} · {out.tell()/1048576:.1f} MB")
         if checksum.hexdigest() != digest:
             raise ValueError("下载校验失败，请重试")
         stage = Path(directory) / "files"
@@ -42,6 +47,10 @@ def install(target, package, stop, report):
         if package == PLATFORM_TOOLS:
             stage /= "platform-tools"
             (stage / "adb").chmod(0o755)
+        for name in executable_paths:
+            (stage / name).chmod(0o755)
+        if stop.is_set():
+            raise InterruptedError
         stage.rename(target)
 
 

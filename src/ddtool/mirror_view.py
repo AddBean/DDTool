@@ -11,7 +11,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter
 from PySide6.QtQml import QQmlEngine
 from PySide6.QtQuick import QQuickPaintedItem
 
-from ddtool import mirror_components
+from ddtool import airplay_runtime, mirror_components
 from ddtool.airplay import AirPlay
 from ddtool.mobile_manager import MobileManager
 from ddtool.gesture_replay import GestureReplay
@@ -71,6 +71,10 @@ class MirrorView(QObject):
         self._finished.connect(self._done)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._refresh)
+
+    @Property(str, notify=componentsChanged)
+    def airplayDescription(self):
+        return airplay_runtime.describe()
 
     @Property(str, notify=componentsChanged)
     def components(self):

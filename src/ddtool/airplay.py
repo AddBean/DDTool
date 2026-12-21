@@ -7,7 +7,7 @@ import threading
 from PySide6.QtGui import QImage
 
 from ddtool.platform import subprocess_creation_flags
-from ddtool.resources import find_executable
+from ddtool.airplay_runtime import resolve
 
 
 def receive(client, stop, display):
@@ -38,9 +38,10 @@ class AirPlay:
         self.stop.set()
 
     def run(self, report, display):
-        executable = find_executable("uxplay")
-        if not executable:
-            raise RuntimeError("未找到 UxPlay。内嵌投屏需要安装支持 -vrtp 的 UxPlay 和 GStreamer。")
+        report("正在准备 AirPlay 组件…")
+        executable, env = resolve(self.stop, report)
+        if self.stop.is_set():
+            return
         pin = str(1000 + secrets.randbelow(9000))
         with socket.socket() as server:
             server.bind(("127.0.0.1", 0))
@@ -51,7 +52,7 @@ class AirPlay:
                         f"port={server.getsockname()[1]}")
             cmd = [str(executable), "-n", "DDTool", "-nh", "-pin", pin, "-as", "0",
                    "-vrtp", pipeline]
-            with subprocess.Popen(cmd, creationflags=subprocess_creation_flags(),
+            with subprocess.Popen(cmd, env=env, creationflags=subprocess_creation_flags(),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
                 try:
                     report(f"在 iPhone 屏幕镜像中选择 DDTool · 配对码 {pin}")

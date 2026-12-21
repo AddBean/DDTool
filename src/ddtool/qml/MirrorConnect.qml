@@ -19,7 +19,7 @@ Basic.ScrollView {
     Prompt {
         id: remove
         title: "移除下载的组件？"
-        message: "仅删除豆荚工具下载的解码器和 ADB。下次连接时将重新下载。"
+        message: "删除缓存的解码器、ADB 和投屏组件。下次连接时会自动解压或下载。"
         confirmText: "移除"
         onAccepted: mirrorView.uninstall()
     }
@@ -116,7 +116,7 @@ Basic.ScrollView {
                     text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.mode ? "无线连接手机" : "通过 USB 连接手机"
                 }
                 Note {
-                    text: root.apple ? "AirPlay 仅支持观看，需安装 UxPlay 和 GStreamer。" :
+                    text: root.apple ? "AirPlay 仅支持观看。" + mirrorView.airplayDescription :
                           root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
                           root.mode ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }
@@ -215,9 +215,8 @@ Basic.ScrollView {
             }
         }
         RowLayout {
-            visible: !root.apple
             Icon { name: "settings"; size: 15; tint: Theme.muted }
-            Note { text: mirrorView.components; font.pixelSize: 12 }
+            Note { text: root.apple ? "镜像组件管理" : mirrorView.components; font.pixelSize: 12 }
             WorkButton { quiet: true; text: "移除下载的组件"; enabled: root.available; onClicked: remove.open() }
         }
     }

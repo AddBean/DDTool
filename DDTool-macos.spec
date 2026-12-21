@@ -12,11 +12,14 @@ version_file.parent.mkdir(exist_ok=True)
 version_file.write_text(app_version, encoding='utf-8')
 
 
+airplay = os.environ.get("DDTOOL_AIRPLAY_DIR")
+airplay_data = [(airplay, "airplay")] if airplay else []
+
 a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
     binaries=[],
-    datas=[('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
+    datas=airplay_data + [('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
            ('assets/tray_icon.png', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],

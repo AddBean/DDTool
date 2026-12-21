@@ -46,9 +46,20 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\scripts\build.ps1
+      - name: Prepare private AirPlay runtime
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        run: bash scripts/prepare-airplay.sh
       - name: Build macOS
         if: runner.os == 'macOS'
-        run: zsh ./scripts/build-macos.sh
+        run: |
+          for attempt in 1 2; do
+            zsh ./scripts/build-macos.sh
+            pkgbuild --component 'dist/豆荚工具.app' --install-location /Applications --identifier com.ddtool.app.installer --version "$DDTOOL_VERSION" 'dist/DDTool-macOS-arm64.pkg'
+            if [[ -z "${DDTOOL_AIRPLAY_DIR:-}" ]]; then break; fi
+            python scripts/airplay_bundle.py --check-installers
+            if [[ "$attempt" == 2 || -f "$DDTOOL_AIRPLAY_DIR/DDTool-macOS-arm64.airplay.zip" ]]; then break; fi
+            echo "Rebuilding with AirPlay as a separate release asset"
+          done
       - name: Smoke-test the Windows package
         if: runner.os == 'Windows'
         shell: pwsh
@@ -85,7 +96,6 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp 'dist/豆荚工具.dmg' 'dist/DDTool-macOS-arm64.dmg'
-          pkgbuild --component 'dist/豆荚工具.app' --install-location /Applications --identifier com.ddtool.app.installer --version "$DDTOOL_VERSION" 'dist/DDTool-macOS-arm64.pkg'
           pkgutil --payload-files 'dist/DDTool-macOS-arm64.pkg' > "$RUNNER_TEMP/ddtool-payload.txt"
           grep -q 'Contents/MacOS/DDTool' "$RUNNER_TEMP/ddtool-payload.txt"
       - uses: actions/upload-artifact@v6
