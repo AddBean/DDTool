@@ -4,6 +4,9 @@ import json
 import logging
 import sys
 import uuid
+import shlex
+import subprocess
+from functools import lru_cache
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -26,12 +29,19 @@ from ddtool.phone_forward import ForwardController
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
-from ddtool.platform import IS_MACOS
+from ddtool.platform import IS_MACOS, subprocess_creation_flags
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
 from ddtool.system_lock import LockScreenDelayer, lock_workstation
 
 
 MAX_KEEP_AWAKE_MINUTES = 48 * 60
+
+
+@lru_cache(maxsize=512)
+def search_terms(name: str) -> str:
+    from pypinyin import lazy_pinyin
+    parts = lazy_pinyin(name)
+    return (name + " " + "".join(parts) + " " + "".join(part[:1] for part in parts)).casefold()
 
 
 class Workbench(QObject):
@@ -52,10 +62,15 @@ class Workbench(QObject):
     _screenshotReady = Signal(object)
     hotkeyRecordingChanged = Signal(bool)
     captured = Signal(str)
+    chordProgress = Signal(str)
+    registrationsChanged = Signal()
+    paletteRequested = Signal()
+    tested = Signal(str)
+
     invalidChord = Signal(str)
     dashboardChanged = Signal()
     phoneChanged = Signal()
-    _phoneResult = Signal(str, bool)
+    _phoneResult = Signal(str, str)
 
 
     def __init__(self) -> None:
@@ -63,10 +78,15 @@ class Workbench(QObject):
         self.recorder = ShortcutRecorder(self)
         self.recorder.activeChanged.connect(self.hotkeyRecordingChanged)
         self.recorder.captured.connect(self.captured)
+        self.recorder.progress.connect(self.chordProgress)
+        self._registered = []
+        self._testing = ""
+        self._test_timer = QTimer(self, interval=10000, singleShot=True, timeout=self.endTest)
         self.recorder.invalid.connect(self.invalidChord)
         self.check_hotkey = None
         self._undo = None
         self._phone = "正在检测设备…"
+        self._serial = ""
         self._connected = False
         self._checking = False
         self._phoneResult.connect(self._phone_result, Qt.QueuedConnection)
@@ -370,7 +390,7 @@ class Workbench(QObject):
 
     @Property(str, notify=preferencesChanged)
     def theme(self) -> str:
-        return self._settings.value("appearance/theme", "dark", str)
+        return self._settings.value("appearance/theme", "system", str)
 
     @Property(str, notify=preferencesChanged)
     def accent(self) -> str:
@@ -500,7 +520,7 @@ class Workbench(QObject):
 
     @Slot(str, result=int)
     def layoutValue(self, key: str) -> int:
-        defaults = {"width": 1120, "height": 740, "details": 368, "collapsed": 0, "detailsHidden": 0}
+        defaults = {"width": 1120, "height": 740, "details": 368, "collapsed": 0, "detailsHidden": 0, "libraryTab": 0, "libraryList": 0}
         try:
             return self._settings.value(f"layout/{key}", defaults[key], int)
         except (KeyError, TypeError, ValueError):
@@ -508,12 +528,12 @@ class Workbench(QObject):
 
     @Slot(str, int)
     def saveLayoutValue(self, key: str, value: int) -> None:
-        if key in {"width", "height", "details", "collapsed", "detailsHidden"}:
+        if key in {"width", "height", "details", "collapsed", "detailsHidden", "libraryTab", "libraryList"}:
             self._settings.setValue(f"layout/{key}", value)
 
     @Slot(str, str, bool)
     def setAppearance(self, theme: str, accent: str, compact: bool) -> None:
-        if theme not in {"dark", "light"} or accent not in {"mint", "blue", "amber"}:
+        if theme not in {"dark", "light", "system"} or accent not in {"mint", "blue", "amber"}:
             return
         for key, value in (("theme", theme), ("accent", accent), ("compact", compact)):
             self._settings.setValue(f"appearance/{key}", value)
@@ -583,7 +603,7 @@ class Workbench(QObject):
             index = next(i for i, item in enumerate(self._actions) if item.id == key)
             deleted = self._actions[index]
             if self._attempt(lambda: (actions.delete_quick_action(key), self.refresh_actions()), "操作已删除"):
-                self._undo = (index, deleted)
+                self._undo = [(index, deleted)]
                 self.dashboardChanged.emit()
                 self._sync_changed_shell_actions()
 
@@ -647,6 +667,101 @@ class Workbench(QObject):
             )
         return normalized.replace("Meta+", "Win+")
 
+    @Property("QVariantList", notify=registrationsChanged)
+    def registered(self):
+        return self._registered
+
+    def update_registrations(self, keys):
+        self._registered = keys
+        self.registrationsChanged.emit()
+
+    @Property(str, notify=preferencesChanged)
+    def launcherKey(self):
+        return self._settings.value("launcher/key", "", str)
+
+    @Slot(str, str, result=str)
+    def keyIssue(self, key, raw):
+        if not raw.strip():
+            return ""
+        sequence = normalize_hotkey(raw)
+        if not sequence:
+            return "请选择至少一个修饰键和一个主键。"
+        if key != ":launcher" and sequence == self.launcherKey:
+            return "已用于快速搜索。"
+        for other in self._actions:
+            if other.id != key and normalize_hotkey(other.hotkey) == sequence:
+                return f"已绑定到「{other.name}」。"
+        try:
+            if self.check_hotkey:
+                self.check_hotkey(key, sequence)
+            elif sys.platform == "win32":
+                return "全局快捷键服务未启动，请重启应用。"
+        except (ValueError, OSError, RuntimeError) as exc:
+            return str(exc)
+        return ""
+
+    @Slot(str, str, result=str)
+    def bindKey(self, key, raw):
+        issue = self.keyIssue(key, raw)
+        if issue:
+            return issue
+        if key == ":launcher":
+            self._settings.setValue("launcher/key", normalize_hotkey(raw))
+            self.preferencesChanged.emit()
+            self.actionsChanged.emit()
+        else:
+            error = self.setActionHotkey(key, raw)
+            if error:
+                return error
+        if raw and self.check_hotkey and key not in self.registered:
+            return "已保存，但系统未注册成功，请更换组合。"
+        return ""
+
+    @Slot(str)
+    def beginTest(self, key):
+        self._testing = key
+        self._test_timer.start()
+
+    @Slot()
+    def endTest(self):
+        if self._testing:
+            self._testing = ""
+            self._test_timer.stop()
+            self.tested.emit("已结束测试")
+
+    @Slot(str)
+    def activateKey(self, key):
+        if self._testing:
+            if key == self._testing:
+                self._testing = ""
+                self._test_timer.stop()
+                self.tested.emit("测试成功，已收到快捷键，未执行操作。")
+            else:
+                self.tested.emit("组合不匹配，请继续按目标快捷键。")
+        elif key == ":launcher":
+            self.paletteRequested.emit()
+        else:
+            self.runAction(key)
+
+    @Slot(str, str, result=str)
+    def searchTerms(self, name, group):
+        return search_terms(name) + " " + search_terms(group)
+
+    @Slot(QUrl, result=str)
+    def pathOf(self, url):
+        return url.toLocalFile()
+
+    @Slot(str, str, result=str)
+    def launchCommand(self, kind, target):
+        target = target.strip()
+        if not target or any(c in target for c in ("\n", "\r", "\x00")):
+            return ""
+        if kind == "url" and (not QUrl(target).isValid() or QUrl(target).scheme() not in ("http", "https") or not QUrl(target).host()):
+            return ""
+        if IS_MACOS:
+            return ("zsh " if kind == "script" else "open ") + shlex.quote(target)
+        return ("& " if kind == "script" else "Start-Process -FilePath ") + "'" + target.replace("'", "''") + "'"
+
     @Slot(bool)
     def setHotkeyRecording(self, recording: bool) -> None:
         if recording:
@@ -664,14 +779,10 @@ class Workbench(QObject):
             hotkey = normalize_hotkey(draft.get("hotkey", ""))
             if hotkey is None:
                 raise ValueError("无效的快捷键，请重新录制。")
-            if hotkey:
-                for other in self._actions:
-                    if other.id != key and normalize_hotkey(other.hotkey) == hotkey:
-                        raise ValueError(f"快捷键已绑定到「{other.name}」。")
-                if self.check_hotkey:
-                    self.check_hotkey(key, hotkey)
-                elif sys.platform == "win32" and (not old or old.hotkey != hotkey):
-                    raise ValueError("全局快捷键服务未启动，请重启应用。")
+            if hotkey and (not old or old.hotkey != hotkey or self.check_hotkey):
+                issue = self.keyIssue(key, hotkey)
+                if issue:
+                    raise ValueError(issue)
             schedule = draft.get("schedule", "").strip()
             schedule = cron.validate(schedule) if schedule else ""
             if key.startswith("preset-"):
@@ -699,6 +810,8 @@ class Workbench(QObject):
             self.refresh_actions()
             if f"action:{entry.id}" in self._shell.targets:
                 self._sync_changed_shell_actions()
+            if hotkey and self.check_hotkey and entry.id not in self.registered:
+                return {"key": entry.id, "warning": "操作已保存，但系统注册失败，请换一个组合。"}
             self._record("info", "操作已保存")
             return {"key": entry.id}
         except (ValueError, OSError, RuntimeError) as exc:
@@ -740,16 +853,28 @@ class Workbench(QObject):
     def canUndo(self):
         return self._undo is not None
 
+    @Slot("QVariantList")
+    def deleteMany(self, keys):
+        chosen = set(keys)
+        deleted = [(i, a) for i, a in enumerate(self._actions) if a.id in chosen and self._editable(a.id)]
+        if not deleted or len(chosen) != len(deleted):
+            return
+        entries = [a for a in self._actions if a.id not in chosen]
+        if self._attempt(lambda: (actions.save_quick_actions(entries), self.refresh_actions()), "已删除选中的操作"):
+            self._undo = deleted
+            self.dashboardChanged.emit()
+            self._sync_changed_shell_actions()
+
     @Slot()
     def undoDelete(self):
         if not self._undo:
             return
-        index, item = self._undo
         entries = list(self._actions)
-        if any(a.id == item.id or (item.hotkey and a.hotkey == item.hotkey) for a in entries):
-            self._record("error", "操作或快捷键已存在，无法恢复。")
-            return
-        entries.insert(index, item)
+        for index, item in self._undo:
+            if any(a.id == item.id or (item.hotkey and a.hotkey == item.hotkey) for a in entries):
+                self._record("error", "操作或快捷键已存在，无法恢复。")
+                return
+            entries.insert(index, item)
         if self._attempt(lambda: (actions.save_quick_actions(entries), self.refresh_actions()), "已恢复操作"):
             self._undo = None
             self.dashboardChanged.emit()
@@ -770,10 +895,10 @@ class Workbench(QObject):
     def sharing(self):
         return self.network.process is not None and self.network.process.poll() is None
 
-    @Slot(str, bool)
-    def _phone_result(self, message, connected):
+    @Slot(str, str)
+    def _phone_result(self, message, serial):
         self._checking = False
-        self._phone, self._connected = message, connected
+        self._phone, self._serial, self._connected = message, serial, bool(serial)
         self.phoneChanged.emit()
 
     @Slot()
@@ -783,14 +908,50 @@ class Workbench(QObject):
         self._checking = True
 
         def probe():
-            from ddtool.phone_forward import _find_adb, _check_adb_device
+            from ddtool.phone_forward import _find_adb
             try:
                 adb = _find_adb()
-                error = _check_adb_device(adb) if adb else "未找到 ADB，请检查手机工具配置。"
-                self._phoneResult.emit(error or "Android 设备已连接", not error)
-            except OSError as exc:
-                self._phoneResult.emit(str(exc), False)
+                if not adb:
+                    self._phoneResult.emit("未找到 ADB，请检查手机工具配置。", "")
+                    return
+                result = subprocess.run([str(adb), "devices", "-l"], capture_output=True, timeout=6,
+                                        creationflags=subprocess_creation_flags(), check=True)
+                rows = [line.split() for line in result.stdout.decode(errors="replace").splitlines()
+                        if line.strip() and not line.startswith(("List of devices", "*"))]
+                if len(rows) != 1 or len(rows[0]) < 2 or rows[0][1] != "device":
+                    message = "请只连接一台设备" if len(rows) > 1 else (
+                        "设备未授权或离线，请在手机上允许 USB 调试" if rows else "连接 Android 手机并打开 USB 调试")
+                    self._phoneResult.emit(message, "")
+                    return
+                model = next((part[6:].replace("_", " ") for part in rows[0] if part.startswith("model:")), "Android")
+                self._phoneResult.emit(f"{model} · 已连接", rows[0][0])
+            except (OSError, subprocess.SubprocessError) as exc:
+                self._phoneResult.emit(f"检测失败：{exc}", "")
         self._executor.submit(probe)
+
+    @Slot(QUrl)
+    def installApk(self, url):
+        serial = self._serial
+        path = Path(url.toLocalFile())
+        if not serial or not path.is_file() or path.suffix.lower() != ".apk":
+            self._record("error", "请检查设备连接并选择 APK 文件。")
+            return
+
+        def install():
+            from ddtool.phone_forward import _find_adb
+            adb = _find_adb()
+            if not adb:
+                raise RuntimeError("未找到 ADB")
+            result = subprocess.run([str(adb), "-s", serial, "install", str(path)], capture_output=True,
+                                    timeout=180, creationflags=subprocess_creation_flags())
+            if result.returncode or b"Success" not in result.stdout:
+                raise RuntimeError((result.stderr or result.stdout).decode(errors="replace") or "安装失败")
+            self._reported.emit("info", f"安装完成：{path.name}")
+        self._submit("安装 APK", install)
+
+    @Property(bool, notify=phoneChanged)
+    def forwarding(self):
+        return self.forward.active
 
     @Slot(str, bool, str, result=str)
     def setActionAutomation(self, key: str, run_on_startup: bool, schedule: str) -> str:
@@ -889,6 +1050,7 @@ class Workbench(QObject):
             "mirror": ("启动手机镜像", self.mirror.start),
             "stop-mirror": ("停止手机镜像", self.mirror.stop),
             "mcp": ("安装手机 MCP", self.forward.install),
+            "stop-mcp": ("停止 MCP 端口映射", self.forward.stop),
             "network": ("启动网络共享", self.network.start),
             "stop-network": ("停止网络共享", self._stop_network),
             "screenshot": ("手机快捷截屏", self._capture_phone_screenshot),

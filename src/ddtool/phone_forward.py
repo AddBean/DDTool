@@ -34,6 +34,10 @@ class ForwardController:
     reporter: Reporter = field(default_factory=Reporter, kw_only=True)
     _active: bool = False
 
+    @property
+    def active(self) -> bool:
+        return self._active
+
     def install(self) -> None:
         """映射端口 + 安装 MCP 配置到 Cursor / ChatGPT / Claude Code"""
         adb = _find_adb()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import sys
 from dataclasses import dataclass
 from typing import Callable
@@ -131,6 +132,10 @@ class HotkeyService(QObject):
         self._paused = False
         self._backend = _create_backend(self._on_native)
 
+    @property
+    def registered(self) -> list[str]:
+        return list(self._bindings)
+
     def check_available(self, action_id: str, sequence: str) -> None:
         existing = self._bindings.get(action_id)
         if existing and existing.sequence == sequence:
@@ -243,7 +248,7 @@ class _WindowsBackend(_Backend):
         from ctypes import wintypes
 
         self._callback = callback
-        self._user32 = ctypes.windll.user32
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._registered: set[int] = set()
         self._filter = _WindowsHotkeyFilter(callback)
         app = QGuiApplication.instance()
@@ -263,7 +268,10 @@ class _WindowsBackend(_Backend):
             flags |= 0x0008
         vk = _qt_key_to_windows_vk(key)
         if not self._user32.RegisterHotKey(None, native_id, flags, vk):
-            raise OSError("无法注册（可能与其他程序冲突）")
+            code = ctypes.get_last_error()
+            if code == 1409:
+                raise OSError("该组合已被其他程序或系统占用，请换一个组合。")
+            raise OSError(f"Windows 注册失败（{code}）：{ctypes.FormatError(code)}")
         self._registered.add(native_id)
 
     def unregister(self, native_id: int) -> None:
@@ -470,7 +478,10 @@ class _MacBackend(_Backend):
             ctypes.byref(ref),
         )
         if status != 0:
-            raise OSError("无法注册（可能与其他程序冲突）")
+            code = ctypes.get_last_error()
+            if code == 1409:
+                raise OSError("该组合已被其他程序或系统占用，请换一个组合。")
+            raise OSError(f"Windows 注册失败（{code}）：{ctypes.FormatError(code)}")
         self._refs[native_id] = ref
 
     def unregister(self, native_id: int) -> None:
@@ -568,10 +579,12 @@ def _qt_key_to_carbon(key: int) -> int:
         return extras[key]
     raise OSError("不支持该按键作为全局快捷键")
 
+
 class ShortcutRecorder(QObject):
     """Capture the next chord before window shortcuts and focused controls."""
     captured = Signal(str)
     invalid = Signal(str)
+    progress = Signal(str)
     activeChanged = Signal(bool)
 
     def __init__(self, parent: QObject) -> None:
@@ -597,23 +610,40 @@ class ShortcutRecorder(QObject):
         if kind == QEvent.Type.ShortcutOverride:
             event.accept()
             return True
-        if kind != QEvent.Type.KeyPress:
+        if kind not in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
             return False
         key = event.key()
         if key == Qt.Key.Key_Escape:
             self.stop()
             return True
-        if event.isAutoRepeat() or key in (Qt.Key.Key_Control, Qt.Key.Key_Meta, Qt.Key.Key_Shift,
-                                           Qt.Key.Key_Alt, Qt.Key.Key_AltGr):
+        if event.isAutoRepeat():
             return True
         mods = event.modifiers()
+        modifiers = {Qt.Key_Control: Qt.ControlModifier, Qt.Key_Meta: Qt.MetaModifier,
+                     Qt.Key_Shift: Qt.ShiftModifier, Qt.Key_Alt: Qt.AltModifier}
+        if key in modifiers:
+            flag = modifiers[key]
+            mods = mods | flag if kind == QEvent.KeyPress else mods & ~flag
+        elif kind == QEvent.KeyRelease or key == Qt.Key_AltGr:
+            return True
         if sys.platform == "win32":
             key = qt_key_from_windows_vk(event.nativeVirtualKey()) or key
+            # Some keyboard layouts and IMEs consume the modifier in the Qt event.
+            if event.nativeScanCode() and hasattr(ctypes, "windll"):
+                for vk, flag in ((0x11, Qt.ControlModifier), (0x10, Qt.ShiftModifier),
+                                 (0x12, Qt.AltModifier), (0x5B, Qt.MetaModifier), (0x5C, Qt.MetaModifier)):
+                    if ctypes.windll.user32.GetKeyState(vk) & 0x8000:
+                        mods |= flag
         elif sys.platform == "darwin":
             # Qt maps the physical Command key to ControlModifier on macOS.
             ctrl, meta = Qt.ControlModifier, Qt.MetaModifier
             if bool(mods & ctrl) != bool(mods & meta):
                 mods ^= ctrl | meta
+        if key in modifiers:
+            self.progress.emit("+".join(name for name, flag in (
+                ("Meta", Qt.MetaModifier), ("Ctrl", Qt.ControlModifier),
+                ("Alt", Qt.AltModifier), ("Shift", Qt.ShiftModifier)) if mods & flag))
+            return True
         try:
             if sys.platform == "win32":
                 _qt_key_to_windows_vk(key)

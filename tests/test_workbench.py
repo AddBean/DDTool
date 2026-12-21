@@ -64,6 +64,42 @@ class WorkbenchTests(unittest.TestCase):
         self.app.sendEvent(self.bridge, QEvent(QEvent.ApplicationDeactivate))
         self.assertFalse(self.bridge.recorder.active)
 
+    def test_shortcut_manager_conflict_and_safe_test(self):
+        key = self.bridge.actionItems[0]["key"]
+        self.bridge.check_hotkey = lambda key, seq: None
+        self.bridge.update_registrations([key, ":launcher"])
+        self.assertEqual(self.bridge.bindKey(key, "Ctrl+Alt+3"), "")
+        self.assertIn("绑定", self.bridge.bindKey(":launcher", "Ctrl+Alt+3"))
+        self.assertEqual(self.bridge.bindKey(":launcher", "Ctrl+Alt+4"), "")
+        self.assertIn("快速搜索", self.bridge.bindKey(key, "Ctrl+Alt+4"))
+        feedback = []
+        self.bridge.tested.connect(feedback.append)
+        with patch.object(self.bridge, "runAction") as run:
+            self.bridge.beginTest(key)
+            self.bridge.activateKey(key)
+            run.assert_not_called()
+            self.assertIn("成功", feedback[0])
+            self.bridge.activateKey(key)
+            run.assert_called_once_with(key)
+
+    def test_bulk_delete_undo_does_not_remove_presets(self):
+        keys = [self.bridge.saveAction("", name, "echo ok", "cmd", "auto", False) for name in ("甲", "乙")]
+        previous = self.bridge.actionItems
+        self.bridge.deleteMany(keys + ["preset-lock-now"])
+        self.assertEqual(previous, self.bridge.actionItems)
+        self.bridge.deleteMany(keys)
+        self.assertEqual(len(previous) - 2, len(self.bridge.actionItems))
+        self.bridge.undoDelete()
+        self.assertEqual(previous, self.bridge.actionItems)
+
+    def test_generated_launch_commands_quote_user_paths(self):
+        with patch("ddtool.workbench.IS_MACOS", False):
+            self.assertEqual(self.bridge.launchCommand("file", "a'b & c"), "Start-Process -FilePath 'a''b & c'")
+            self.assertFalse(self.bridge.launchCommand("url", "file:///bad"))
+            self.assertFalse(self.bridge.launchCommand("file", "a\nb"))
+        with patch("ddtool.workbench.IS_MACOS", True):
+            self.assertEqual(self.bridge.launchCommand("folder", "/a b"), "open '/a b'")
+
     def test_favorite_order_is_persistent(self):
         self.bridge.favorite("custom")
         self.bridge.reorderFavorite("custom", self.bridge.favorites[0])

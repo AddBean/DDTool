@@ -7,20 +7,15 @@ Basic.ApplicationWindow {
     id: window
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
-    // Let macOS draw the traffic lights and resize edges over our toolbar.
-    flags: workbench.mac
-        ? Qt.Window | Qt.WindowTitleHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
-          | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
-        : Qt.Window | Qt.FramelessWindowHint
-    topPadding: 0
+    flags: Qt.Window
     minimumWidth: 800
     minimumHeight: 535
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
     height: Math.min(Math.max(minimumHeight, workbench.layoutValue("height")), Math.max(minimumHeight, Screen.desktopAvailableHeight))
     color: Theme.canvas
     property bool canHide: false
-    property string page: "home"
-    property var history: ["home"]
+    property string page: "actions"
+    property var history: ["actions"]
     property int position: 0
     onPageChanged: {
         if (history[position] !== page) {
@@ -34,13 +29,13 @@ Basic.ApplicationWindow {
     }
     property bool collapsed: workbench.layoutValue("collapsed") !== 0
     readonly property var pages: [
-        {"key": "home", "label": "首页", "icon": "panel-left"},
-        {"key": "actions", "label": "快捷操作", "icon": "terminal"},
+        {"key": "actions", "label": "工具库", "icon": "terminal"},
         {"key": "devices", "label": "手机工具", "icon": "smartphone"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
         {"key": "automation", "label": "自动化", "icon": "activity"},
         {"key": "activity", "label": "运行动态", "icon": "activity"},
         {"key": "context", "label": "系统右键", "icon": "mouse-pointer-2"},
+        {"key": "shortcuts", "label": "全局快捷键", "icon": "panel-left"},
         {"key": "settings", "label": "设置", "icon": "settings"}
     ]
     signal quitRequested()
@@ -96,21 +91,24 @@ Basic.ApplicationWindow {
             workbench.saveLayoutValue("height", height)
         }
         workbench.saveLayoutValue("collapsed", collapsed ? 1 : 0)
-
-    }
-    function toggleMaximized() {
-        if (visibility === Window.Maximized) showNormal()
-        else { persist(); showMaximized() }
     }
     function openPalette() {
-        commandSearch.text = ""
-        results.currentIndex = 0
+        paletteSearch.reset()
         commandPalette.open()
+    }
+    function quickSearch() {
+        if (launcher.visible) { launcher.hide(); return }
+        launcherSearch.reset()
+        launcher.show()
+        launcher.raise()
+        launcher.requestActivate()
+        launcherSearch.focusInput()
     }
     onWidthChanged: if (visible && visibility === Window.Windowed) saveTimer.restart()
     onHeightChanged: if (visible && visibility === Window.Windowed) saveTimer.restart()
     onClosing: close => {
         workbench.setHotkeyRecording(false)
+        workbench.endTest()
         persist()
         if (canHide) {
             close.accepted = false
@@ -120,7 +118,7 @@ Basic.ApplicationWindow {
         }
     }
 
-    Binding { target: Theme; property: "dark"; value: workbench.theme === "dark" }
+    Binding { target: Theme; property: "dark"; value: workbench.theme === "dark" || (workbench.theme === "system" && Application.styleHints.colorScheme === Qt.Dark) }
     Binding { target: Theme; property: "accentName"; value: workbench.accent }
     Binding { target: Theme; property: "compact"; value: workbench.compact }
     Timer { id: saveTimer; interval: 350; onTriggered: window.persist() }
@@ -137,17 +135,11 @@ Basic.ApplicationWindow {
             Layout.preferredHeight: 53
             color: Theme.panel
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
-            MouseArea {
-                anchors.fill: parent
-                onPressed: window.startSystemMove()
-                onDoubleClicked: window.toggleMaximized()
-            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 13
                 anchors.rightMargin: 10
                 spacing: 8
-                Item { visible: workbench.mac && window.visibility !== Window.FullScreen; Layout.preferredWidth: 68 }
                 WorkButton {
                     iconName: "panel-left"
                     quiet: true
@@ -160,7 +152,7 @@ Basic.ApplicationWindow {
                 Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
                 WorkButton {
-                    visible: window.page === "actions" || window.page === "home"
+                    visible: window.page === "actions"
                     objectName: "newAction"
                     iconName: "plus"
                     text: "新建操作"
@@ -186,9 +178,6 @@ Basic.ApplicationWindow {
                         Text { text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 12 }
                     }
                 }
-                WorkButton { visible: !workbench.mac; iconName: "minus"; quiet: true; Accessible.name: "最小化"; onClicked: window.showMinimized() }
-                WorkButton { visible: !workbench.mac; iconName: window.visibility === Window.Maximized ? "minimize-2" : "maximize-2"; quiet: true; Accessible.name: "切换最大化"; onClicked: window.toggleMaximized() }
-                WorkButton { visible: !workbench.mac; iconName: "x"; quiet: true; Accessible.name: window.canHide ? "关闭窗口并驻留托盘" : "关闭窗口"; onClicked: window.close() }
             }
         }
         RowLayout {
@@ -208,6 +197,7 @@ Basic.ApplicationWindow {
                         model: window.pages
                         delegate: Basic.ItemDelegate {
                             id: nav
+                            visible: modelData.key !== "context" && modelData.key !== "activity"
                             required property var modelData
                             Layout.fillWidth: true
                             implicitHeight: 37
@@ -216,7 +206,7 @@ Basic.ApplicationWindow {
                             Accessible.name: modelData.label
                             hoverEnabled: true
                             activeFocusOnTab: true
-                            onClicked: window.page = modelData.key
+                            onClicked: { if (modelData.key === "actions") actionPage.resetFilter(); window.page = modelData.key }
                             background: Rectangle {
                                 radius: 6
                                 color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
@@ -233,7 +223,39 @@ Basic.ApplicationWindow {
                             Basic.ToolTip.text: modelData.label
                         }
                     }
-                    Item { Layout.fillHeight: true }
+                    ListView {
+                        id: sidebarGroups
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !window.collapsed && window.width >= 910
+                        clip: true
+                        model: workbench.actionTree.filter(a => a.groupRow && !a.preset && a.treeKey !== "u:")
+                        header: RowLayout {
+                            width: parent.width
+                            Text { text: "分组"; Layout.fillWidth: true; leftPadding: 10; color: Theme.muted; font.pixelSize: 12 }
+                            WorkButton { iconName: "plus"; quiet: true; Accessible.name: "新建分组"; onClicked: { window.page = "actions"; actionPage.groupEditor("create","","") } }
+                        }
+                        delegate: Basic.ItemDelegate {
+                            required property var modelData
+                            width: ListView.view.width
+                            implicitHeight: 34
+                            onClicked: { window.page = "actions"; actionPage.openGroup(modelData.treeKey) }
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: { window.page = "actions"; actionPage.rowMenu(parent.modelData, parent) }
+                            }
+                            background: Rectangle { color: actionPage.dragTarget === modelData.treeKey || (actionPage.scope === modelData.treeKey && window.page === "actions") ? Theme.accentWash : "transparent"; radius: 7 }
+                            contentItem: Text {
+                                leftPadding: Math.min(4,modelData.depth)*9
+                                text: modelData.name + "  " + workbench.actionItems.filter(a => !a.preset && (a.menuPath === modelData.group || a.menuPath.startsWith(modelData.group + "/"))).length
+                                textFormat: Text.PlainText
+                                color: Theme.ink
+                                elide: Text.ElideRight
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
+                    Item { Layout.fillHeight: true; visible: window.collapsed || window.width < 910 }
                 }
             }
             StackLayout {
@@ -243,12 +265,13 @@ Basic.ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.margins: 16
                 currentIndex: Math.max(0, window.pages.findIndex(item => item.key === window.page))
-                HomePage {
-                    onNavigate: page => { if (page === "actions") actionPage.resetFilter(); window.page = page }
-                    onManageFavorites: { actionPage.resetFilter(); window.page = "actions" }
+                ActionsPage {
+                    id: actionPage
+                    objectName: "library"
+                    sidebar: sidebarGroups
                     onRunRequested: key => window.run(key)
+                    onBindRequested: item => shortcuts.configure(item)
                 }
-                ActionsPage { id: actionPage; onRunRequested: key => window.run(key) }
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
@@ -265,7 +288,8 @@ Basic.ApplicationWindow {
                 }
                 ActivityPage { }
                 ContextPage { }
-                SettingsPage { }
+                ShortcutsPage { id: shortcuts }
+                SettingsPage { onNavigate: key => window.page = key }
             }
         }
         Rectangle {
@@ -300,11 +324,42 @@ Basic.ApplicationWindow {
         width: Math.min(530, window.width - 70)
         modal: true
         padding: 13
-        onOpened: commandSearch.forceActiveFocus()
+        onOpened: paletteSearch.focusInput()
         background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 10 }
         Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
-        contentItem: ColumnLayout {
-            spacing: 8
+        contentItem: SearchBox {
+            id: paletteSearch
+            onDismiss: commandPalette.close()
+        }
+    }
+    Window {
+        id: launcher
+        title: "快速搜索"
+        transientParent: null
+        width: 540
+        height: 358
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        color: Theme.panel
+        onActiveChanged: if (!active && visible) hide()
+        SearchBox {
+            id: launcherSearch
+            anchors.fill: parent
+            anchors.margins: 16
+            onDismiss: launcher.hide()
+        }
+    }
+    component SearchBox: ColumnLayout {
+        id: box
+        signal dismiss()
+        function reveal() {
+            if (window.visibility === Window.Minimized) window.showNormal()
+            else window.show()
+            window.raise()
+            window.requestActivate()
+        }
+        function reset() { commandSearch.text = ""; results.currentIndex = 0 }
+        function focusInput() { commandSearch.forceActiveFocus() }
+        spacing: 8
             Field {
                 id: commandSearch
                 Layout.fillWidth: true
@@ -312,6 +367,16 @@ Basic.ApplicationWindow {
                 Accessible.name: "命令面板搜索"
                 onTextChanged: results.currentIndex = 0
                 onAccepted: results.choose()
+                Keys.onEscapePressed: box.dismiss()
+                Keys.onTabPressed: {
+                    const item = results.model[results.currentIndex]
+                    if (item && !item.page) {
+                        box.dismiss()
+                        box.reveal()
+                        window.page = "actions"
+                        actionPage.edit(item.key)
+                    }
+                }
                 Keys.onDownPressed: results.incrementCurrentIndex()
                 Keys.onUpPressed: results.decrementCurrentIndex()
             }
@@ -320,12 +385,30 @@ Basic.ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 245
                 clip: true
-                model: window.pages.map(item => ({"name": item.label, "group": "前往页面", "key": item.key, "page": true}))
-                    .concat(workbench.actionItems).filter(item => (item.name + " " + item.group).toLocaleLowerCase().includes(commandSearch.text.trim().toLocaleLowerCase()))
+                model: {
+                    const recent = workbench.recent.map(a => a.key)
+                    const query = commandSearch.text.trim().toLowerCase()
+                    const tools = workbench.actionItems.slice().sort((a,b) =>
+                        (recent.includes(a.key) ? recent.indexOf(a.key) : 100) - (recent.includes(b.key) ? recent.indexOf(b.key) : 100))
+                    return tools.concat(window.pages.map(p => ({name:p.label,group:"前往页面",key:p.key,page:true})))
+                         .filter(item => {
+                            if (!query) return true
+                            const terms = workbench.searchTerms(item.name, item.group)
+                            let cursor = 0
+                            for (const letter of query) {
+                                cursor = terms.indexOf(letter, cursor)
+                                if (cursor < 0) return false
+                                cursor++
+                            }
+                            return true
+                        })
+                }
                 function choose() {
                     const item = model[currentIndex]
                     if (!item) return
-                    commandPalette.close()
+                    box.dismiss()
+                    if (item.page || item.command === "ddtool:lock-now" || item.command === "ddtool:keep-awake")
+                        box.reveal()
                     if (item.page) window.page = item.key
                     else window.run(item.key)
                 }
@@ -345,31 +428,6 @@ Basic.ApplicationWindow {
                 }
                 Text { anchors.centerIn: parent; visible: results.count === 0; text: "没有匹配结果"; color: Theme.muted }
             }
-        }
-    }
-
-    Repeater {
-        model: [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
-                Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.TopEdge,
-                Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge]
-        delegate: MouseArea {
-            required property int modelData
-            readonly property bool leftEdge: (modelData & Qt.LeftEdge) !== 0
-            readonly property bool rightEdge: (modelData & Qt.RightEdge) !== 0
-            readonly property bool topEdge: (modelData & Qt.TopEdge) !== 0
-            readonly property bool bottomEdge: (modelData & Qt.BottomEdge) !== 0
-            readonly property bool horizontalEdge: leftEdge || rightEdge
-            readonly property bool verticalEdge: topEdge || bottomEdge
-            readonly property int thickness: 5
-            z: horizontalEdge && verticalEdge ? 3 : 2
-            x: leftEdge ? 0 : rightEdge ? window.width - width : thickness
-            y: topEdge ? 0 : bottomEdge ? window.height - height : thickness
-            width: horizontalEdge ? thickness : window.width - thickness * 2
-            height: verticalEdge ? thickness : window.height - thickness * 2
-            visible: !workbench.mac && window.visibility === Window.Windowed
-            cursorShape: horizontalEdge && verticalEdge ? (leftEdge === topEdge ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor)
-                       : horizontalEdge ? Qt.SizeHorCursor : Qt.SizeVerCursor
-            onPressed: window.startSystemResize(modelData)
-        }
+        Text { text: "↑↓ 选择    ↵ 运行    Tab 编辑    Esc 关闭"; color: Theme.muted; font.pixelSize: 12 }
     }
 }

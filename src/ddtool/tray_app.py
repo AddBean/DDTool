@@ -54,7 +54,8 @@ class Desktop:
         self.hotkeys = None
         try:
             self.hotkeys = HotkeyService(app)
-            self.hotkeys.activated.connect(self.bridge.runAction)
+            self.hotkeys.activated.connect(self.bridge.activateKey)
+            self.bridge.paletteRequested.connect(self.open_launcher)
             self.bridge.check_hotkey = self.hotkeys.check_available
             self.bridge.hotkeyRecordingChanged.connect(self._pause_hotkeys)
         except OSError:
@@ -63,6 +64,9 @@ class Desktop:
         self._sync_hotkeys()
         if self.window.property("canHide"):
             self.tray.show()
+
+    def open_launcher(self):
+        QMetaObject.invokeMethod(self.window, "quickSearch", Qt.QueuedConnection)
 
     def show(self, page: str = "") -> None:
         if page:
@@ -106,7 +110,9 @@ class Desktop:
         if self.hotkeys is None:
             return
         bindings = {item["key"]: item.get("hotkey", "") for item in self.bridge.actionItems}
+        bindings[":launcher"] = self.bridge.launcherKey
         errors = self.hotkeys.sync(bindings)
+        self.bridge.update_registrations(self.hotkeys.registered)
         for message in errors:
             self.bridge._record("error", f"全局快捷键注册失败：{message}")
 
@@ -114,6 +120,9 @@ class Desktop:
         if self.hotkeys is not None:
             for message in self.hotkeys.set_paused(paused):
                 self.bridge._record("error", f"全局快捷键注册失败：{message}")
+
+            if not paused:
+                self.bridge.update_registrations(self.hotkeys.registered)
 
     def _run_device(self, operation: str) -> None:
         self.show("activity")
@@ -209,7 +218,7 @@ def ui_smoke_test() -> int:
         test_action = bridge.saveAction("", "冒烟/测试操作", "echo DDTool", "zsh" if bridge.mac else "cmd", "auto", False)
         if not test_action:
             warnings.append("Could not add the smoke-test action.")
-        for page in ("home", "automation", "actions", "devices", "power", "activity", "settings", "context"):
+        for page in ("shortcuts", "automation", "actions", "devices", "power", "activity", "settings", "context"):
             window.setProperty("page", page)
             app.processEvents()
         save_button = window.findChild(QObject, "saveShellShortcuts")
@@ -227,6 +236,9 @@ def ui_smoke_test() -> int:
         app.processEvents()
         if window.findChild(QObject, "automationDialog") is None:
             warnings.append("The automation dialog was not created.")
+        library = window.findChild(QObject, "library")
+        library.setProperty("organizing", True)
+        app.processEvents()
         group_key = bridge.editGroup("", "拖拽目标", "create")
         app.processEvents()
 
@@ -307,12 +319,16 @@ def ui_smoke_test() -> int:
                         warnings.append("Releasing after auto-scroll did not drop at the indicated location.")
         # Exercise the same focus and shortcut routing as a click in the editor.
         def click_control(name):
-            button = window.findChild(QObject, name)
+            button = visual_child(window.contentItem(), name)
             if button is None:
                 raise RuntimeError(f"Missing control {name}")
-            QMetaObject.invokeMethod(button, "click")
+            point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
             QTest.qWait(35)
 
+        library.setProperty("organizing", False)
+        window.resize(900, 560)
+        QTest.qWait(80)
         click_control("newAction")
         editor = window.findChild(QObject, "actionEditor")
         command = window.findChild(QObject, "draftCommand")
@@ -326,7 +342,62 @@ def ui_smoke_test() -> int:
         QTest.keyClick(window, Qt.Key.Key_Escape)
         if bridge.recorder.active or editor.property("hotkey") != expected or command.property("text") != "echo draft":
             warnings.append("Canceling recording changed the draft or left the recorder active.")
-        QMetaObject.invokeMethod(editor, "close")
+        # Exercise manual input and persistence at a short window height.
+        if sys.platform == "win32":
+            service = HotkeyService(app)
+            service.activated.connect(bridge.activateKey)
+            bridge.check_hotkey = service.check_available
+
+            def sync_bindings():
+                errors = service.sync({item["key"]: item["hotkey"] for item in bridge.actionItems})
+                warnings.extend(errors)
+                bridge.update_registrations(service.registered)
+
+            bridge.actionsChanged.connect(sync_bindings)
+            bridge.hotkeyRecordingChanged.connect(service.set_paused)
+        window.findChild(QObject, "draftName").setProperty("text", "键盘测试")
+        click_control("recordChord")
+        QTest.keyClick(window, Qt.Key.Key_F8, Qt.ControlModifier | Qt.ShiftModifier | Qt.AltModifier)
+        expected = "Meta+Alt+Shift+F8" if bridge.mac else "Ctrl+Alt+Shift+F8"
+        if editor.property("hotkey") != expected:
+            warnings.append("Function key chord was not captured.")
+        click_control("saveDraft")
+        bridge.refresh_actions()
+        saved = next((item for item in bridge.actionItems if item["name"] == "键盘测试"), None)
+        if not saved or saved["hotkey"] != expected or editor.property("visible"):
+            warnings.append("Saved shortcut was missing after reloading the action store.")
+        else:
+            window.setProperty("page", "shortcuts")
+            QTest.qWait(100)
+            click_control("bind:" + saved["key"])
+            click_control("managermanualChord")
+            click_control("managershift")
+            click_control("saveBinding")
+            bridge.refresh_actions()
+            updated = next(item for item in bridge.actionItems if item["key"] == saved["key"])
+            if updated["hotkey"] != expected.replace("Shift+", ""):
+                warnings.append("Manual shortcut change was not persisted.")
+            if sys.platform == "win32":
+                if saved["key"] not in bridge.registered:
+                    warnings.append("Windows did not register the saved shortcut.")
+                else:
+                    import ctypes
+                    from ctypes import wintypes
+                    message = wintypes.MSG()
+                    message.message = 0x0312
+                    message.wParam = service._bindings[saved["key"]].native_id
+                    feedback = []
+                    bridge.tested.connect(feedback.append)
+                    bridge.beginTest(saved["key"])
+                    service._backend._filter.nativeEventFilter(b"windows_dispatcher_MSG", ctypes.addressof(message))
+                    if not feedback or "成功" not in feedback[0]:
+                        warnings.append("Windows hotkey message did not reach the test handler.")
+            bridge.deleteAction(saved["key"])
+        if sys.platform == "win32":
+            service.clear()
+        if "kjjp" not in bridge.searchTerms("快捷截屏", ""):
+            warnings.append("Pinyin initials were not indexed.")
+        window.setProperty("page", "actions")
         app.processEvents()
         QMetaObject.invokeMethod(window, "openPalette")
         app.processEvents()

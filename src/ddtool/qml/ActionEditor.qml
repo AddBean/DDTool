@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 Basic.Dialog {
     id: editor
@@ -17,13 +18,13 @@ Basic.Dialog {
     property string actionKey
     property bool preset
     property bool builtin
-    property bool recording: false
+    readonly property bool recording: chord.recording
     property string hotkey
     property bool startup
     property string schedule
     property bool initialPin
     signal saved(string key)
-    onClosed: workbench.setHotkeyRecording(false)
+    onClosed: chord.stop()
     function edit(item, group, duplicate) {
         actionKey = item && !duplicate ? item.key : ""
         preset = !!item && item.preset && !duplicate
@@ -32,11 +33,14 @@ Basic.Dialog {
         groups.model = workbench.actionTree.filter(a => a.groupRow && !a.preset)
             .map(a => ({label: a.group || "未分组", key: a.group}))
         groups.currentIndex = Math.max(0, groups.indexOfValue(group || ""))
+        kind.currentIndex = 0
+        targetField.text = ""
         command.text = item ? item.command : ""
         shell.currentIndex = item && item.shell === "powershell" ? 1 : 0
         terminal.currentIndex = item ? Math.max(0, terminal.indexOfValue(item.terminal)) : 0
         keep.checked = !!item && item.keepTerminal
         hotkey = actionKey ? item.hotkey : ""
+        chord.reset(hotkey)
         startup = !!actionKey && item.runOnStartup
         schedule = actionKey ? item.schedule : ""
         initialPin = !!actionKey && workbench.shellConfig.targets.includes("action:" + actionKey)
@@ -48,23 +52,30 @@ Basic.Dialog {
         if (!preset) nameField.forceActiveFocus()
     }
     function save() {
+        const generated = !actionKey && kind.currentIndex > 0
+        const script = generated ? workbench.launchCommand(kind.currentValue, targetField.text) : command.text
+        if (!script.trim()) { error.text = "请填写有效的命令、路径或 http(s) 地址。"; return }
         const result = workbench.saveDraft({key: actionKey, name: nameField.text, group: groups.currentValue || "",
-            command: command.text, keep: keep.checked, shell: shell.currentValue, terminal: terminal.currentValue,
+            command: script, keep: keep.checked, shell: generated && !workbench.mac ? "powershell" : shell.currentValue, terminal: terminal.currentValue,
             hotkey: hotkey, startup: startup, schedule: schedule})
         if (result.error) { error.text = result.error; return }
         actionKey = result.key
+        if (generated) { command.text = script; kind.currentIndex = 0; if (!workbench.mac) shell.currentIndex = 1 }
         saved(actionKey)
+        if (result.warning) { error.text = result.warning; return }
         if (initialPin !== pin.checked) {
             const issue = workbench.toggleShellPin(actionKey)
             if (issue) { error.text = "操作已保存，右键菜单未更新：" + issue; return }
         }
         close()
     }
-    Connections {
-        target: workbench
-        function onCaptured(sequence) { editor.hotkey = sequence; error.text = "" }
-        function onInvalidChord(message) { error.text = message }
-        function onHotkeyRecordingChanged(active) { editor.recording = active }
+    FileDialog {
+        id: pickFile
+        onAccepted: targetField.text = workbench.pathOf(selectedFile)
+    }
+    FolderDialog {
+        id: pickFolder
+        onAccepted: targetField.text = workbench.pathOf(selectedFolder)
     }
     AutomationDialog {
         id: automation
@@ -87,6 +98,13 @@ Basic.Dialog {
             ColumnLayout {
                 width: scroll.availableWidth
                 spacing: 12
+                LabelText { text: "全局快捷键" }
+                ChordInput {
+                    id: chord
+                    ownerKey: editor.actionKey
+                    Layout.fillWidth: true
+                    onChanged: sequence => { editor.hotkey = sequence; error.text = "" }
+                }
                 RowLayout {
                     LabelText { text: "名称" }
                     Field { id: nameField; objectName: "draftName"; Layout.fillWidth: true; readOnly: editor.preset; placeholderText: "例如，打开项目目录" }
@@ -96,9 +114,29 @@ Basic.Dialog {
                     LabelText { text: "分组" }
                     Choice { id: groups; Layout.fillWidth: true }
                 }
-                LabelText { text: "执行命令"; visible: !editor.builtin }
+                RowLayout {
+                    visible: !editor.actionKey
+                    LabelText { text: "操作类型" }
+                    Choice {
+                        id: kind
+                        Layout.fillWidth: true
+                        model: [{label:"执行命令",key:"cmd"},{label:"打开应用",key:"app"},{label:"打开文件",key:"file"},
+                            {label:"打开文件夹",key:"folder"},{label:"打开网址",key:"url"},{label:workbench.mac ? "执行 zsh 脚本" : "执行 PowerShell 脚本",key:"script"}]
+                        onActivated: targetField.text = ""
+                    }
+                }
+                RowLayout {
+                    visible: kind.currentIndex > 0
+                    Field { id: targetField; Layout.fillWidth: true; placeholderText: kind.currentValue === "url" ? "https://…" : "输入本地路径" }
+                    WorkButton {
+                        visible: kind.currentValue !== "url"
+                        text: "选择…"
+                        onClicked: kind.currentValue === "folder" ? pickFolder.open() : pickFile.open()
+                    }
+                }
+                LabelText { text: "执行命令"; visible: !editor.builtin && kind.currentIndex === 0 }
                 Basic.ScrollView {
-                    visible: !editor.builtin
+                    visible: !editor.builtin && kind.currentIndex === 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: 110
                     clip: true
@@ -119,17 +157,6 @@ Basic.Dialog {
                     }
                 }
                 RowLayout {
-                    LabelText { text: "全局快捷键" }
-                    WorkButton {
-                        objectName: "recordChord"
-                        Layout.fillWidth: true
-                        text: editor.recording ? "按下组合键 · Esc 取消" : editor.hotkey ? workbench.hotkeyLabel(editor.hotkey) : "点击录制"
-                        onClicked: { error.text = ""; workbench.setHotkeyRecording(!editor.recording) }
-                        onActiveFocusChanged: if (!activeFocus && editor.recording) workbench.setHotkeyRecording(false)
-                    }
-                    WorkButton { quiet: true; text: "清除"; enabled: !!editor.hotkey && !editor.recording; onClicked: editor.hotkey = "" }
-                }
-                RowLayout {
                     LabelText { text: "自动运行" }
                     Text {
                         Layout.fillWidth: true
@@ -144,7 +171,7 @@ Basic.Dialog {
                     }
                 }
                 Toggle { id: pin; text: "固定到系统右键菜单"; visible: workbench.shellSupported }
-                Toggle { id: advanced; text: "显示高级设置"; visible: !editor.builtin && !editor.preset }
+                Toggle { id: advanced; text: "显示高级设置"; visible: !editor.builtin && !editor.preset && !kind.currentIndex }
                 RowLayout {
                     visible: advanced.checked && advanced.visible
                     Choice {

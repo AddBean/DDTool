@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 Basic.ScrollView {
     id: settings
+    signal navigate(string key)
     contentWidth: availableWidth
     clip: true
     Basic.ScrollBar.horizontal.policy: Basic.ScrollBar.AlwaysOff
@@ -15,6 +16,11 @@ Basic.ScrollView {
         Layout.fillWidth: true
         title: "工作台设置"
         description: "外观和布局仅在本机保存，与快捷操作配置分开。"
+    }
+    RowLayout {
+        WorkButton { text: "全局快捷键"; onClicked: settings.navigate("shortcuts") }
+        WorkButton { text: "系统右键"; onClicked: settings.navigate("context") }
+        WorkButton { text: "运行日志"; onClicked: settings.navigate("activity") }
     }
     Rectangle {
         Layout.fillWidth: true
@@ -30,6 +36,7 @@ Basic.ScrollView {
             Text { text: "外观"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
             RowLayout {
                 Text { Layout.preferredWidth: 70; text: "主题"; color: Theme.muted }
+                WorkButton { text: "跟随系统"; primary: workbench.theme === "system"; onClicked: workbench.setAppearance("system", workbench.accent, workbench.compact) }
                 WorkButton { text: "深色"; primary: workbench.theme === "dark"; onClicked: workbench.setAppearance("dark", workbench.accent, workbench.compact) }
                 WorkButton { text: "浅色"; primary: workbench.theme === "light"; onClicked: workbench.setAppearance("light", workbench.accent, workbench.compact) }
             }
