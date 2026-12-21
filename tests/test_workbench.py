@@ -127,17 +127,21 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_tray_menu_dispatch(self):
         from unittest.mock import Mock
-        from PySide6.QtWidgets import QMenu
+        from ddtool.tray_menu import TrayMenu, TrayStyle
         from ddtool.tray_app import Desktop
 
         desktop = Desktop.__new__(Desktop)
         desktop.bridge = self.bridge
-        desktop.menu = QMenu()
+        desktop.menu_style = TrayStyle(self.bridge)
+        desktop.menu = TrayMenu(desktop.menu_style)
         desktop.tray = Mock()
         desktop.app = self.app
         desktop.show = Mock()
         desktop._rebuild_menu()
-        items = desktop.menu.actions()[:4]
+        desktop.menu.actions()[0].trigger()
+        desktop.show.assert_called_once_with("tray")
+        desktop.show.reset_mock()
+        items = desktop.menu.actions()[1:5]
         self.assertEqual([item.text() for item in items], ["手机镜像", "快捷截屏", "防睡眠", "立即锁屏"])
         with patch.object(self.bridge, "runDevice") as device, patch.object(self.bridge, "lockNow") as lock:
             items[1].trigger()
@@ -147,9 +151,23 @@ class WorkbenchTests(unittest.TestCase):
             desktop.show.assert_called_once_with("power")
             items[3].trigger()
             lock.assert_called_once()
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSystemTrayIcon
+        desktop._click = Mock()
+        desktop._activate(QSystemTrayIcon.ActivationReason.Context)
+        menu = desktop.menu
+        self.assertTrue(menu.isVisible())
+        phone = next(action for action in menu.actions() if action.text() == "手机工具")
+        menu.setActiveAction(phone)
+        QTest.keyClick(menu, Qt.Key_Right)
+        self.assertTrue(phone.menu().isVisible())
+        self.assertIs(phone.menu().style(), menu.style())
+        QTest.keyClick(phone.menu(), Qt.Key_Escape)
+        menu.close()
         self.bridge.trayChanged.connect(desktop._rebuild_menu)
         self.bridge.setTrayPins(["lock"])
-        self.assertEqual(desktop.menu.actions()[0].text(), "立即锁屏")
+        self.assertEqual(desktop.menu.actions()[1].text(), "立即锁屏")
 
     def test_action_crud_order_and_tray_tree(self) -> None:
         first = self.bridge.saveAction("", "开发/甲", "echo first", "zsh", "ghostty", True)

@@ -7,14 +7,15 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, QMetaObject, QObject, QTimer, Qt, QUrl
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from ddtool import tray_options
+from ddtool.tray_menu import TrayMenu, TrayStyle
 from ddtool.config import APP_NAME, APP_TITLE, get_config_dir
 from ddtool.hotkeys import HotkeyService
 from ddtool.local_activation import receive_activations, send_activation
@@ -42,10 +43,10 @@ class Desktop:
         self.app = app
         self.bridge = Workbench()
         self.engine, self.window = build_window(self.bridge)
-        self.menu = QMenu()
+        self.menu_style = TrayStyle(self.bridge)
+        self.menu = TrayMenu(self.menu_style)
         self.tray = QSystemTrayIcon(app.windowIcon(), app)
         self.tray.setToolTip(APP_TITLE)
-        self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._activate)
         self._click = QTimer(app, singleShot=True, timeout=self.open_launcher)
         self._notifying = False
@@ -95,7 +96,13 @@ class Desktop:
             self.show()
 
     def _activate(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+        # A native context menu bypasses the custom painter on macOS.
+        if reason == QSystemTrayIcon.ActivationReason.Context or (
+            sys.platform == "darwin" and reason == QSystemTrayIcon.ActivationReason.Trigger
+        ):
+            self._click.stop()
+            self.menu.popup(QCursor.pos())
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self._click.stop()
             self.show()
         elif reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -104,7 +111,12 @@ class Desktop:
             self._click.stop()
 
     def _rebuild_menu(self) -> None:
+        for action in self.menu.actions():
+            if action.menu():
+                action.menu().deleteLater()
         self.menu.clear()
+        header = self.menu.addAction("管理常用操作", lambda: self.show("tray"))
+        header.setProperty("trayHeader", True)
         self._status_items = []
         pins = self.bridge.trayPins
         names = {"action:" + a["key"]: a["name"] for a in self.bridge.actionItems}
@@ -113,20 +125,20 @@ class Desktop:
                 self._add_tool(self.menu, key, names[key], "terminal")
             else:
                 self._add_tool(self.menu, key, *tray_options.TOOLS[key])
-        self.menu.addSeparator()
+        if pins:
+            self.menu.addSeparator()
         for title, icon, tools in (("手机工具", "smartphone", tray_options.PHONE),
                                    ("电源与锁屏", "power", tray_options.POWER)):
-            group = self.menu.addMenu(self._icon(icon), title)
+            group = self.menu.group(self._icon(icon), title)
             for key, (name, glyph) in tools.items():
                 self._add_tool(group, key, name, glyph)
         tree = self.bridge.tray_tree()
         if tree.has_items:
-            self._add_nodes(self.menu.addMenu(self._icon("terminal"), "快捷操作"), tree)
+            self._add_nodes(self.menu.group(self._icon("terminal"), "快捷操作"), tree)
         if "search" not in pins:
             self._add_tool(self.menu, "search", *tray_options.TOOLS["search"])
         self.menu.addSeparator()
         self.menu.addAction(self._icon("library"), "打开工作台", lambda: self.show())
-        self.menu.addAction(self._icon("pin"), "管理常用操作…", lambda: self.show("tray"))
         self.menu.addAction(self._icon("settings"), "设置", lambda: self.show("settings"))
         self.menu.addSeparator()
         self.menu.addAction(self._icon("power"), "退出豆荚工具", self.app.quit)
@@ -140,14 +152,16 @@ class Desktop:
         label = name.replace("&", "&&")
         item = menu.addAction(self._icon(icon), label, lambda checked=False: self._run_tool(key))
         if key in ("power", "mirror", "network"):
-            self._status_items.append((item, key, label))
+            self._status_items.append((menu, item, key))
 
     def _update_status(self):
         status = {"power": self.bridge.tray_power_status(),
                   "mirror": "运行中" if self.bridge.mirroring else "",
                   "network": "共享中" if self.bridge.sharing else ""}
-        for item, key, label in self._status_items:
-            item.setText(label + (" · " + status[key] if status[key] else ""))
+        for menu, item, key in self._status_items:
+            if item.property("trayStatus") != status[key]:
+                item.setProperty("trayStatus", status[key])
+                menu.update()
         lines = [APP_TITLE]
         if self.bridge.connected:
             lines.append("上次检测：" + self.bridge.phoneStatus)
@@ -203,10 +217,10 @@ class Desktop:
             if not paused:
                 self.bridge.update_registrations(self.hotkeys.registered)
 
-    def _add_nodes(self, menu: QMenu, node: MenuTree) -> None:
+    def _add_nodes(self, menu: TrayMenu, node: MenuTree) -> None:
         for kind, value in node.entries:
             if kind == "menu":
-                self._add_nodes(menu.addMenu(value.replace("&", "&&")), node.children[value])
+                self._add_nodes(menu.group(self._icon("folder"), value.replace("&", "&&")), node.children[value])
             else:
                 self._add_tool(menu, "action:" + value.id, value.name, "terminal")
 
@@ -287,6 +301,21 @@ def ui_smoke_test() -> int:
     ):
         bridge = Workbench()
         warnings: list[str] = []
+        # Exercise the installed SVG plugin and custom menu paint path on both platforms.
+        style = TrayStyle(bridge)
+        popup = TrayMenu(style)
+        sample = popup.addAction(Desktop._icon("smartphone"), "手机镜像")
+        popup.ensurePolished()
+        popup.resize(popup.sizeHint())
+        popup.setActiveAction(sample)
+        for theme, highlight in (("light", "#e4edfa"), ("dark", "#314665")):
+            bridge.setAppearance(theme, "blue", False)
+            image = popup.grab().toImage()
+            rect = popup.actionGeometry(sample)
+            point = rect.center() * image.devicePixelRatio()
+            if image.pixelColor(point).name() != highlight or sample.icon().pixmap(18, 18).isNull():
+                warnings.append(f"Tray menu rendering failed: {theme}")
+        bridge.setAppearance("system", "mint", False)
         engine, window = build_window(bridge, warnings)
         window.resize(1000, 620)
         window.show()
