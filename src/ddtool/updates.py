@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from ddtool.https_client import download_context
 from ddtool.resources import app_base_dir
 
 
@@ -61,7 +62,7 @@ def asset_names(system: str, machine: str, installed: bool = False) -> tuple[str
 
 
 def _open(url: str, *hosts: str):
-    response = urlopen(Request(url, headers={"User-Agent": "DDTool-Updater"}), timeout=8)
+    response = urlopen(Request(url, headers={"User-Agent": "DDTool-Updater"}), timeout=8, context=download_context())
     target = urlsplit(response.geturl())
     if target.scheme != "https" or target.hostname not in hosts:
         response.close()

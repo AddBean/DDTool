@@ -10,6 +10,32 @@ from ddtool.updates import RELEASE_API, RELEASE_PAGE, Release, asset_names, down
 
 
 class UpdateTests(unittest.TestCase):
+    def test_mac_update_without_build_machine_ca_files(self):
+        import os
+        import ssl
+        from ddtool.https_client import download_context
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with patch("ddtool.https_client.sys.platform", "darwin"), \
+                patch.dict(os.environ, {"SSL_CERT_FILE": "", "SSL_CERT_DIR": ""}), \
+                patch("ddtool.https_client.Path.is_file", return_value=True), \
+                patch("ssl.create_default_context", return_value=context), \
+                patch.object(context, "load_verify_locations") as load:
+            self.assertIs(download_context(), context)
+            load.assert_called_once_with(cafile="/etc/ssl/cert.pem")
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_mac_respects_explicit_ca_configuration(self):
+        import os
+        from ddtool.https_client import download_context
+
+        with patch("ddtool.https_client.sys.platform", "darwin"), \
+                patch.dict(os.environ, {"SSL_CERT_FILE": "/custom/ca.pem"}), \
+                patch("ssl.create_default_context") as create:
+            self.assertIs(download_context(), create.return_value)
+            create.return_value.load_verify_locations.assert_not_called()
+
     def test_release_selection_prefers_installer_and_compares_numeric_versions(self):
         setup, portable = asset_names("win32", "AMD64", installed=True)
         data = {"tag_name": "v1.10.0", "assets": [{"name": portable, "size": 12}, {"name": setup, "size": 18}]}

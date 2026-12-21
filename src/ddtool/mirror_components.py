@@ -10,6 +10,7 @@ import tempfile
 import urllib.request
 import zipfile
 
+from ddtool.https_client import download_context
 from ddtool.resources import find_executable, mirror_cache
 
 PLATFORM_TOOLS = (
@@ -26,7 +27,7 @@ def install(target, package, stop, report):
     with tempfile.TemporaryDirectory(dir=target.parent) as directory:
         file = Path(directory) / "download.zip"
         checksum = hashlib.sha256()
-        with urllib.request.urlopen(url, timeout=20) as response, file.open("wb") as out:
+        with urllib.request.urlopen(url, timeout=20, context=download_context()) as response, file.open("wb") as out:
             while data := response.read(262144):
                 if stop.is_set():
                     raise InterruptedError
