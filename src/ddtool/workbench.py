@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import sys
 import uuid
 import shlex
@@ -19,7 +20,8 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
 from ddtool.action_hierarchy import ActionHierarchy, builtin_group
-from ddtool import tray_options
+from ddtool import tray_options, triggers
+from ddtool.event_monitor import EventMonitor
 from ddtool.config import (
     AppConfig, build_export_payload, get_config_dir, load_config, parse_import_payload, save_config,
 )
@@ -125,6 +127,9 @@ class Workbench(QObject):
         self._auto_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddtool-auto")
         self._last_schedule_minute: datetime | None = None
         self._schedule_timer = QTimer(self, interval=5000, timeout=self._tick_schedule)
+        self.monitor = EventMonitor(self)
+        self.monitor.triggered.connect(self._trigger)
+        self._last_event = {}
         self.actionsChanged.connect(self.trayChanged.emit)
         self.refresh_actions()
 
@@ -136,6 +141,7 @@ class Workbench(QObject):
                 "menuPath": action.menu_path, "location": actions.action_full_path(action), "command": action.command,
                 "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
                 "hotkey": action.hotkey, "runOnStartup": action.run_on_startup, "schedule": action.schedule,
+                "events": list(action.events), "eventLabel": " · ".join(triggers.LABELS[e] for e in action.events),
                 "scheduleLabel": cron.describe(action.schedule) if action.schedule else "",
                 "preset": action.id.startswith("preset-"), "builtin": action.command.startswith("ddtool:"),
             }
@@ -566,6 +572,7 @@ class Workbench(QObject):
     def refresh_actions(self) -> None:
         self._actions = actions.load_quick_actions()
         self._sync_schedule_timer()
+        self.monitor.configure({key for action in self._actions for key in action.events})
         self.actionsChanged.emit()
 
     trayChanged = Signal()
@@ -839,7 +846,8 @@ class Workbench(QObject):
                     if (old.command, old.shell, old.terminal, old.keep_terminal) != (
                             command, entry.shell, entry.terminal, entry.keep_terminal):
                         self._disarm_direct_run()
-            entry = replace(entry, hotkey=hotkey, schedule=schedule, run_on_startup=draft.get("startup", False))
+            entry = replace(entry, hotkey=hotkey, schedule=schedule, run_on_startup=draft.get("startup", False),
+                            events=triggers.normalize(draft.get("events", old.events if old else ())))
             entries = [entry if a.id == key else a for a in self._actions]
             if not old:
                 entries.insert(0, entry)
@@ -990,13 +998,19 @@ class Workbench(QObject):
     def forwarding(self):
         return self.forward.active
 
-    @Slot(str, bool, str, result=str)
-    def setActionAutomation(self, key: str, run_on_startup: bool, schedule: str) -> str:
+    @Property("QVariantList", constant=True)
+    def eventGroups(self):
+        return [{"title": title, "items": [{"key": key, "label": label} for key, label in group.items()]}
+                for title, group in triggers.GROUPS.items()]
+
+    @Slot(str, bool, str, "QVariantList", result=str)
+    def setActionAutomation(self, key: str, run_on_startup: bool, schedule: str, events=()) -> str:
         try:
             if not any(entry.id == key for entry in self._actions):
                 raise ValueError("该操作已不存在。")
             expression = cron.validate(schedule) if schedule.strip() else ""
-            if actions.set_action_fields(key, run_on_startup=run_on_startup, schedule=expression) is None:
+            if actions.set_action_fields(key, run_on_startup=run_on_startup, schedule=expression,
+                                         events=triggers.normalize(events)) is None:
                 raise ValueError("该操作已不存在。")
         except (OSError, ValueError) as exc:
             self._record("error", str(exc))
@@ -1015,6 +1029,27 @@ class Workbench(QObject):
         times = "；".join(f"{run:%m-%d} 周{weekdays[run.weekday()]} {run:%H:%M}" for run in runs)
         return {"valid": True, "label": cron.describe(expression),
                 "message": f"接下来：{times}" if times else "未来 5 年内不会触发"}
+
+    @Slot(str)
+    def _trigger(self, key):
+        now = time.monotonic()
+        for action in self._actions:
+            if key not in action.events:
+                continue
+            # A wake may also produce unlock, display and network notifications.
+            group = "resume" if key in {"unlock", "wake", "light", "online", "wifi_on", "lan_on", "switch"} else key
+            if key in {"offline", "wifi_off", "lan_off"}:
+                group = "disconnect"
+            last, stamp = self._last_event.get(action.id, ("", -10))
+            if group == last and now - stamp < 10:
+                continue
+            self._last_event[action.id] = (group, now)
+            self._record("info", f"{triggers.LABELS[key]}触发：{action.name}")
+            self._run_action(action, automatic=True)
+
+    @Slot()
+    def run_exit_actions(self):
+        self._trigger("exit")
 
     def run_startup_actions(self) -> None:
         for action in [entry for entry in self._actions if entry.run_on_startup]:
@@ -1234,7 +1269,8 @@ class Workbench(QObject):
         self._timer.stop()
         self._schedule_timer.stop()
         self._cancel_update.set()
-        self._auto_executor.shutdown(wait=False, cancel_futures=True)
+        self.monitor.close()
+        self._auto_executor.shutdown(wait=True)
         self._executor.shutdown(wait=True, cancel_futures=True)
         self._update_executor.shutdown(wait=False, cancel_futures=True)
         callbacks = [self.lock_screen.cancel, self.keep_awake.stop, self.mirror.stop, self.forward.stop]

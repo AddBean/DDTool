@@ -234,6 +234,25 @@ class WorkbenchTests(unittest.TestCase):
         self.assertIn("重复", self.bridge.setActionHotkey(action, "Meta+Shift+1"))
         self.assertEqual(self.bridge.setActionHotkey(action, ""), "")
 
+    def test_multiple_events_persist_coalesce_and_clear(self):
+        key = self.bridge.saveAction("", "自动任务", "echo auto", "zsh", "auto", False)
+        self.assertEqual(self.bridge.setActionAutomation(key, False, "", ["wake", "unlock", "exit"]), "")
+        self.bridge.refresh_actions()
+        self.assertEqual(self.bridge.monitor.events, {"wake", "unlock", "exit"})
+        with patch.object(self.bridge, "_run_action") as run:
+            self.bridge.monitor.notify("lock")
+            run.assert_not_called()
+            self.bridge.monitor.notify("wake")
+            self.bridge.monitor.notify("unlock")
+            run.assert_called_once()
+            self.assertTrue(run.call_args.kwargs["automatic"])
+            self.bridge.run_exit_actions()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(self.bridge.setActionAutomation(key, False, "", []), "")
+            self.bridge.monitor.notify("wake")
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse(self.bridge.monitor.events)
+
     def test_automation_settings_persist_and_trigger_runs(self) -> None:
         action = self.bridge.saveAction("", "开发/自动任务", "echo auto", "zsh", "auto", False)
         self.bridge.setActionHotkey(action, "Ctrl+Shift+A")

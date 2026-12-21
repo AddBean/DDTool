@@ -9,7 +9,7 @@ Basic.Dialog {
     property bool adding: false
     property bool writeCode: false
     property var original: null
-    readonly property var available: workbench.actionItems.filter(a => !a.schedule && !a.runOnStartup)
+    readonly property var available: workbench.actionItems.filter(a => !a.schedule && !a.runOnStartup && !a.events.length)
     readonly property bool invalidDays: scheduleToggle.checked && mode === "weekly" && !weekdays.includes(true)
     readonly property bool invalidTime: scheduleToggle.checked && (!expression || !preview.valid || invalidDays)
 
@@ -22,12 +22,13 @@ Basic.Dialog {
     readonly property string mode: modeChoice.currentValue || "daily"
     readonly property string expression: scheduleToggle.checked ? (mode === "custom" ? cronField.text.trim() : build()) : ""
     readonly property var preview: expression ? workbench.cronPreview(expression) : ({"valid": true, "message": ""})
-    signal saved(bool startupValue, string expressionValue)
+    property var events: []
+    signal saved(bool startupValue, string expressionValue, var eventValues)
 
     anchors.centerIn: Basic.Overlay.overlay
     implicitWidth: 540
     width: Math.min(540, parent.width - 44)
-    height: Math.min(parent.height - 40, form.implicitHeight + header.implicitHeight + buttons.implicitHeight + 70)
+    height: Math.min((Basic.Overlay.overlay?.height || parent.height) - 40, form.implicitHeight + header.implicitHeight + buttons.implicitHeight + 70)
     focus: true
     closePolicy: Basic.Popup.CloseOnEscape
     modal: true
@@ -109,7 +110,8 @@ Basic.Dialog {
         code.text = writeCode && item ? item.command : ""
         shell.currentIndex = !workbench.mac && item?.shell === "powershell" ? 1 : 0
         startupToggle.checked = !!item?.runOnStartup
-        scheduleToggle.checked = adding || !!item?.schedule
+        events = item?.events || []
+        scheduleToggle.checked = !!item?.schedule
         intervalBox.value = 30
         minuteBox.value = 0
         hourBox.value = 9
@@ -124,20 +126,20 @@ Basic.Dialog {
     function submit() {
         errorText.text = ""
         if (!standalone) {
-            saved(startupToggle.checked, expression)
+            saved(startupToggle.checked, expression, events)
         } else if (writeCode) {
             const result = workbench.saveDraft({
                 key: actionKey, name: scriptName.text, group: "自动化", command: code.text,
                 keep: original?.keepTerminal || false, terminal: original?.terminal || "auto",
                 shell: shell.currentValue, hotkey: original?.hotkey || "",
-                startup: startupToggle.checked, schedule: expression
+                startup: startupToggle.checked, schedule: expression, events: events
             })
             if (result.error) { errorText.text = result.error; return }
             if (result.warning) { errorText.text = result.warning; return }
         } else {
             const key = adding ? targets.currentValue : actionKey
             if (!key) { errorText.text = "请选择要执行的指令。"; return }
-            const issue = workbench.setActionAutomation(key, startupToggle.checked, expression)
+            const issue = workbench.setActionAutomation(key, startupToggle.checked, expression, events)
             if (issue) { errorText.text = issue; return }
         }
         close()
@@ -230,7 +232,7 @@ Basic.Dialog {
                 RowLayout {
                     spacing: 24
                     Toggle { id: startupToggle; text: "应用启动时运行" }
-                    Toggle { id: scheduleToggle; text: "定时运行" }
+                    Toggle { id: scheduleToggle; objectName: dialog.standalone ? "scheduleToggle" : ""; text: "定时运行" }
                 }
                 GridLayout {
                     Layout.fillWidth: true
@@ -313,8 +315,37 @@ Basic.Dialog {
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
+                Text { text: "事件触发 · 可多选，任一发生时运行"; color: Theme.muted; font.pixelSize: 12 }
+                Repeater {
+                    model: workbench.eventGroups
+                    delegate: ColumnLayout {
+                        id: group
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Text { text: group.modelData.title; color: Theme.ink; font.weight: Font.DemiBold; font.pixelSize: 13 }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: width < 420 ? 2 : 3
+                            rowSpacing: 1
+                            columnSpacing: 8
+                            Repeater {
+                                model: group.modelData.items
+                                delegate: Toggle {
+                                    required property var modelData
+                                    objectName: dialog.standalone ? "event_" + modelData.key : ""
+                                    Layout.fillWidth: true
+                                    text: modelData.label
+                                    checked: dialog.events.includes(modelData.key)
+                                    onToggled: dialog.events = checked ? dialog.events.concat([modelData.key])
+                                                                       : dialog.events.filter(key => key !== modelData.key)
+                                }
+                            }
+                        }
+                    }
+                }
                 Text {
-                    visible: !scheduleToggle.checked && !startupToggle.checked
+                    visible: !scheduleToggle.checked && !startupToggle.checked && !dialog.events.length
                     text: dialog.adding ? "请至少选择一种触发方式" : "保存后将关闭自动运行，保留原指令。"
                     color: Theme.muted
                     font.pixelSize: 12
@@ -330,7 +361,7 @@ Basic.Dialog {
                 objectName: dialog.standalone ? "commitSchedule" : "saveAutomation"
                 text: dialog.adding ? "添加任务" : dialog.standalone ? "保存" : "完成"
                 primary: true
-                enabled: !dialog.invalidTime && (!dialog.adding || (startupToggle.checked || scheduleToggle.checked)
+                enabled: !dialog.invalidTime && (!dialog.adding || (startupToggle.checked || scheduleToggle.checked || dialog.events.length > 0)
                     && (dialog.writeCode ? !!scriptName.text.trim() && !!code.text.trim() : !!targets.currentValue))
                 onClicked: dialog.submit()
             }

@@ -282,6 +282,7 @@ def main() -> int:
         desktop.activate(activation)
     if not desktop.window.isVisible() and not desktop.window.property("canHide"):
         desktop.show()
+    app.aboutToQuit.connect(desktop.bridge.run_exit_actions)
     QTimer.singleShot(2500, desktop.bridge.auto_check_updates)
     QTimer.singleShot(3000, desktop.bridge.run_startup_actions)
     try:
@@ -552,15 +553,18 @@ def ui_smoke_test() -> int:
         schedule_editor = window.findChild(QObject, "scheduleEditor")
         if not schedule_editor.property("visible") or window.property("page") != "automation":
             warnings.append("Adding automation did not open an in-place editor.")
-        choices = [item for item in bridge.actionItems if not item["schedule"] and not item["runOnStartup"]]
+        choices = [item for item in bridge.actionItems if not item["schedule"] and not item["runOnStartup"] and not item["events"]]
         target = next(i for i, item in enumerate(choices, 1) if item["key"] == test_action)
         schedule_editor.findChild(QObject, "scheduleTarget").setProperty("currentIndex", target)
+        click_control("event_unlock")
+        click_control("event_lock")
         click_control("commitSchedule")
         existing = next(item for item in bridge.actionItems if item["key"] == test_action)
-        if existing["schedule"] != "0 9 * * *" or existing["command"] != "echo DDTool":
+        if existing["events"] != ["lock", "unlock"] or existing["schedule"] or existing["command"] != "echo DDTool":
             warnings.append("Scheduling an existing tool failed or changed its command.")
         click_control("addSchedule")
         click_control("writeAutomationCode")
+        click_control("scheduleToggle")
         schedule_editor.findChild(QObject, "scheduleName").setProperty("text", "自动化测试")
         script = "echo first\necho second"
         schedule_editor.findChild(QObject, "scheduleCode").setProperty("text", script)

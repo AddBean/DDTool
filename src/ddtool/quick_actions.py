@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ddtool import triggers
 from ddtool.config import get_config_dir
 from ddtool.notices import Reporter
 from ddtool.platform import IS_MACOS
@@ -56,6 +57,7 @@ class QuickAction:
     hotkey: str = ""
     run_on_startup: bool = False
     schedule: str = ""
+    events: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "QuickAction | None":
@@ -84,6 +86,7 @@ class QuickAction:
             shell=shell,
             terminal=_normalize_terminal(data.get("terminal")),
             hotkey=str(data.get("hotkey") or "").strip(),
+            events=triggers.normalize(data.get("events")),
             run_on_startup=bool(data.get("run_on_startup", False)),
             schedule=" ".join(str(data.get("schedule") or "").split()),
         )

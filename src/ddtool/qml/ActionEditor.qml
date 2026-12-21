@@ -21,6 +21,7 @@ Basic.Dialog {
     readonly property bool recording: chord.recording
     property string hotkey
     property bool startup
+    property var events: []
     property string schedule
     property bool initialPin
     signal saved(string key)
@@ -41,6 +42,7 @@ Basic.Dialog {
         keep.checked = !!item && item.keepTerminal
         hotkey = actionKey ? item.hotkey : ""
         chord.reset(hotkey)
+        events = actionKey ? item.events : []
         startup = !!actionKey && item.runOnStartup
         schedule = actionKey ? item.schedule : ""
         initialPin = !!actionKey && workbench.shellConfig.targets.includes("action:" + actionKey)
@@ -57,7 +59,7 @@ Basic.Dialog {
         if (!script.trim()) { error.text = "请填写有效的命令、路径或 http(s) 地址。"; return }
         const result = workbench.saveDraft({key: actionKey, name: nameField.text, group: groups.currentValue || "",
             command: script, keep: keep.checked, shell: generated && !workbench.mac ? "powershell" : shell.currentValue, terminal: terminal.currentValue,
-            hotkey: hotkey, startup: startup, schedule: schedule})
+            hotkey: hotkey, startup: startup, events: events, schedule: schedule})
         if (result.error) { error.text = result.error; return }
         actionKey = result.key
         if (generated) { command.text = script; kind.currentIndex = 0; if (!workbench.mac) shell.currentIndex = 1 }
@@ -79,7 +81,8 @@ Basic.Dialog {
     }
     AutomationDialog {
         id: automation
-        onSaved: (startupValue, expressionValue) => {
+        onSaved: (startupValue, expressionValue, eventValues) => {
+            editor.events = eventValues
             editor.startup = startupValue
             editor.schedule = expressionValue
         }
@@ -163,11 +166,12 @@ Basic.Dialog {
                         color: Theme.ink
                         font.pixelSize: 13
                         elide: Text.ElideRight
-                        text: (editor.startup ? "启动时运行  " : "") + (editor.schedule ? workbench.cronPreview(editor.schedule).label : editor.startup ? "" : "未开启")
+                        text: [editor.startup ? "应用启动" : "", editor.events.length ? editor.events.length + " 个事件" : "",
+                               editor.schedule ? workbench.cronPreview(editor.schedule).label : ""].filter(Boolean).join(" · ") || "未开启"
                     }
                     WorkButton {
                         text: "设置"
-                        onClicked: automation.openFor({key: editor.actionKey, name: nameField.text, runOnStartup: editor.startup, schedule: editor.schedule})
+                        onClicked: automation.openFor({key: editor.actionKey, name: nameField.text, runOnStartup: editor.startup, events: editor.events, schedule: editor.schedule})
                     }
                 }
                 Toggle { id: pin; text: "固定到系统右键菜单"; visible: workbench.shellSupported }

@@ -466,7 +466,7 @@ ColumnLayout {
                                 elide: Text.ElideRight
                             }
                             Text {
-                                visible: !row.modelData.groupRow && !!(row.modelData.runOnStartup || row.modelData.schedule)
+                                visible: !row.modelData.groupRow && !!(row.modelData.runOnStartup || row.modelData.schedule || row.modelData.events?.length)
                                 text: "自动"
                                 color: Theme.accent
                                 font.pixelSize: 12

@@ -13,7 +13,7 @@ ColumnLayout {
         ColumnLayout {
             spacing: 5
             Text { text: "自动任务  " + tasks.count; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
-            Text { text: "定时任务在豆荚工具运行期间触发，关闭窗口后可驻留托盘。"; color: Theme.muted; font.pixelSize: 12 }
+            Text { text: "自动任务在豆荚工具运行期间触发，关闭窗口后可驻留托盘。"; color: Theme.muted; font.pixelSize: 12 }
         }
         Item { Layout.fillWidth: true }
         WorkButton { objectName: "addSchedule"; text: "添加自动化"; iconName: "plus"; primary: true; onClicked: editor.openFor(null) }
@@ -25,7 +25,7 @@ ColumnLayout {
         clip: true
         spacing: 10
         Basic.ScrollBar.vertical: Basic.ScrollBar {}
-        model: workbench.actionItems.filter(a => a.schedule || a.runOnStartup)
+        model: workbench.actionItems.filter(a => a.schedule || a.runOnStartup || a.events.length)
         delegate: Rectangle {
             id: task
             required property var modelData
@@ -47,7 +47,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 6
                     Text { Layout.fillWidth: true; text: task.modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
-                    Text { Layout.fillWidth: true; text: (task.modelData.runOnStartup ? "启动时运行   " : "") + task.modelData.scheduleLabel; color: Theme.accent; font.pixelSize: 13; wrapMode: Text.Wrap }
+                    Text { Layout.fillWidth: true; text: [task.modelData.runOnStartup ? "应用启动" : "", task.modelData.eventLabel, task.modelData.scheduleLabel].filter(Boolean).join(" · "); color: Theme.accent; font.pixelSize: 13; wrapMode: Text.Wrap }
                     Text {
                         Layout.fillWidth: true
                         visible: !!task.modelData.schedule
@@ -77,7 +77,7 @@ ColumnLayout {
                 Icon { name: "clock"; size: 30; tint: Theme.accent; anchors.centerIn: parent }
             }
             Text { Layout.alignment: Qt.AlignHCenter; text: "还没有自动任务"; color: Theme.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
-            Text { text: "选择已有指令或直接写代码，设置启动时间或运行频率。"; color: Theme.muted; font.pixelSize: 13 }
+            Text { text: "选择已有指令或直接写代码，选择触发时机或运行频率。"; color: Theme.muted; font.pixelSize: 13 }
             WorkButton { Layout.alignment: Qt.AlignHCenter; text: "添加第一个任务"; iconName: "plus"; onClicked: editor.openFor(null) }
         }
     }
