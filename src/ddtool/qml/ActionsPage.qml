@@ -119,7 +119,7 @@ ColumnLayout {
         width: 460
         anchors.centerIn: Basic.Overlay.overlay
         padding: 20
-        background: Rectangle { color: Theme.panel; radius: 12; border.color: Theme.line }
+        background: FloatingPanel { radius: 12 }
         contentItem: ColumnLayout {
             Text { Layout.fillWidth: true; text: view.selected?.name || ""; textFormat: Text.PlainText; font.pixelSize: 18; color: Theme.ink; elide: Text.ElideRight }
             Text { Layout.fillWidth: true; text: view.selected?.command || ""; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; color: Theme.muted; font.family: Theme.mono }
@@ -574,7 +574,7 @@ ColumnLayout {
         anchors.centerIn: Basic.Overlay.overlay
         modal: true
         width: 340
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 10 }
+        background: FloatingPanel { radius: 10 }
         contentItem: ColumnLayout {
             Text { text: groupDialog.operation === "rename" ? "重命名分组" : "新建分组"; color: Theme.ink; font.pixelSize: 18 }
             Field { id: groupName; Layout.fillWidth: true; placeholderText: "分组名称"; onAccepted: saveGroup.clicked() }
@@ -600,7 +600,7 @@ ColumnLayout {
         anchors.centerIn: Basic.Overlay.overlay
         modal: true
         width: 340
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 10 }
+        background: FloatingPanel { radius: 10 }
         contentItem: ColumnLayout {
             Text { text: "移动到分组"; color: Theme.ink; font.pixelSize: 18 }
             Choice { id: destination; Layout.fillWidth: true; Accessible.name: "目标分组" }
@@ -620,9 +620,11 @@ ColumnLayout {
         }
     }
     Basic.Menu {
+        padding: 5
+        margins: 12
         id: groupMenu
         property var itemData: null
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 8 }
+        background: FloatingPanel { radius: 9 }
         delegate: Basic.MenuItem {
             id: groupMenuItem
             contentItem: Text { text: groupMenuItem.text; color: Theme.ink; verticalAlignment: Text.AlignVCenter; opacity: groupMenuItem.enabled ? 1 : 0.38 }
@@ -634,9 +636,11 @@ ColumnLayout {
         Basic.Action { text: "删除空分组"; enabled: groupMenu.itemData && groupMenu.itemData.treeKey !== "u:"; onTriggered: { if (workbench.editGroup(groupMenu.itemData.treeKey, "", "remove")) view.resetFilter() } }
     }
     Basic.Menu {
+        padding: 5
+        margins: 12
         id: actionMenu
         width: 166
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 8 }
+        background: FloatingPanel { radius: 9 }
         delegate: Basic.MenuItem {
             id: menuItem
             contentItem: Text { text: menuItem.text; color: Theme.ink; verticalAlignment: Text.AlignVCenter; opacity: menuItem.enabled ? 1 : 0.38 }

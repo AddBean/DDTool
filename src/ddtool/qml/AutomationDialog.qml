@@ -32,7 +32,7 @@ Basic.Dialog {
     closePolicy: Basic.Popup.CloseOnEscape
     modal: true
     padding: 18
-    background: Rectangle { color: Theme.surface; border.color: Theme.line; radius: 16 }
+    background: FloatingPanel { radius: 16; color: Theme.surface }
     Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
     header: Text {
         leftPadding: 18

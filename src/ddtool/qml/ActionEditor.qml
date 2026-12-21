@@ -13,7 +13,7 @@ Basic.Dialog {
     modal: true
     focus: true
     closePolicy: Basic.Popup.NoAutoClose
-    background: Rectangle { color: Theme.panel; radius: 16; border.color: Theme.line }
+    background: FloatingPanel { radius: 16 }
     Basic.Overlay.modal: Rectangle { color: "#82000000" }
     property string actionKey
     property bool preset

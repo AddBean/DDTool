@@ -11,7 +11,7 @@ Basic.Dialog {
     width: 400
     modal: true
     padding: 18
-    background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 11 }
+    background: FloatingPanel { radius: 11 }
     header: Text {
         leftPadding: 18
         topPadding: 18

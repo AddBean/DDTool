@@ -25,6 +25,24 @@ from ddtool.shell_shortcuts import Activation, ShortcutConfig
 from ddtool.workbench import Workbench
 
 
+def _style_workbench_frame(window: QQuickWindow) -> None:
+    """Keep the resizable native title bar and let DWM composite its shadow."""
+    if sys.platform != "win32" or QApplication.platformName() != "windows":
+        return
+    import ctypes
+
+    try:
+        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        hwnd = ctypes.c_void_p(int(window.winId()))
+        # DWMWA_NCRENDERING_POLICY = DWMNCRP_ENABLED, and on Windows 11
+        # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND.
+        for attribute in (2, 33):
+            value = ctypes.c_int(2)
+            set_attribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
+    except (AttributeError, OSError):
+        pass  # Native decorations remain available without DWM.
+
+
 def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[QQmlApplicationEngine, QQuickWindow]:
     QQuickStyle.setStyle("Basic")
     engine = QQmlApplicationEngine()
@@ -35,6 +53,7 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     roots = engine.rootObjects()
     if not roots or not isinstance(roots[0], QQuickWindow):
         raise RuntimeError("Could not load the DDTool workbench.")
+    _style_workbench_frame(roots[0])
     return engine, roots[0]
 
 
@@ -315,6 +334,10 @@ def ui_smoke_test() -> int:
             point = rect.center() * image.devicePixelRatio()
             if image.pixelColor(point).name() != highlight or sample.icon().pixmap(18, 18).isNull():
                 warnings.append(f"Tray menu rendering failed: {theme}")
+            edge = image.pixelColor(round(8 * image.devicePixelRatio()), image.height() // 2)
+            if (not popup.windowFlags() & Qt.FramelessWindowHint
+                    or image.pixelColor(0, 0).alpha() or not 0 < edge.alpha() < 255):
+                warnings.append(f"Expected a transparent tray corner and translucent shadow: {theme}")
         bridge.setAppearance("system", "mint", False)
         engine, window = build_window(bridge, warnings)
         window.resize(1000, 620)

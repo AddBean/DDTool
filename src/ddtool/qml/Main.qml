@@ -13,6 +13,7 @@ Basic.ApplicationWindow {
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
     height: Math.min(Math.max(minimumHeight, workbench.layoutValue("height")), Math.max(minimumHeight, Screen.desktopAvailableHeight))
     color: Theme.canvas
+    background: Rectangle { color: Theme.canvas; border.color: Theme.dark ? "#49515e" : "#cdd5df" }
     property bool recording: false
     property bool canHide: false
     property string page: "actions"
@@ -82,7 +83,7 @@ Basic.ApplicationWindow {
         x: (window.width - width) / 2
         y: window.height - height - 45
         padding: 12
-        background: Rectangle { color: Theme.panel; radius: 10; border.color: workbench.latestError ? Theme.error : Theme.accent }
+        background: FloatingPanel { radius: 10; outline: workbench.latestError ? Theme.error : Theme.accent }
         contentItem: RowLayout {
             Text { Layout.maximumWidth: 420; elide: Text.ElideRight; text: workbench.latest; textFormat: Text.PlainText; color: workbench.latestError ? Theme.error : Theme.ink }
             WorkButton { visible: workbench.latestError; text: "查看详情"; onClicked: { toast.close(); window.page = "activity" } }
@@ -259,13 +260,22 @@ Basic.ApplicationWindow {
                                 onTapped: { window.page = "actions"; actionPage.rowMenu(parent.modelData, parent) }
                             }
                             background: Rectangle { color: actionPage.dragTarget === modelData.treeKey || (actionPage.scope === modelData.treeKey && window.page === "actions") ? Theme.accentWash : "transparent"; radius: 7 }
-                            contentItem: Text {
-                                leftPadding: Math.min(4,modelData.depth)*9
-                                text: modelData.name + "  " + workbench.actionItems.filter(a => !a.preset && (a.menuPath === modelData.group || a.menuPath.startsWith(modelData.group + "/"))).length
-                                textFormat: Text.PlainText
-                                color: Theme.ink
-                                elide: Text.ElideRight
-                                font.pixelSize: 13
+                            contentItem: RowLayout {
+                                spacing: 6
+                                Text {
+                                    Layout.leftMargin: Math.min(4, modelData.depth) * 9
+                                    text: modelData.name
+                                    textFormat: Text.PlainText
+                                    color: Theme.ink
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 13
+                                    Layout.minimumWidth: 0
+                                }
+                                GroupCount {
+                                    Layout.minimumWidth: implicitWidth
+                                    text: workbench.actionItems.filter(a => !a.preset && (a.menuPath === modelData.group || a.menuPath.startsWith(modelData.group + "/"))).length
+                                }
+                                Item { Layout.fillWidth: true }
                             }
                         }
                     }
@@ -337,7 +347,7 @@ Basic.ApplicationWindow {
         modal: true
         padding: 13
         onOpened: paletteSearch.focusInput()
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 10 }
+        background: FloatingPanel { radius: 10 }
         Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
         contentItem: SearchBox {
             id: paletteSearch
@@ -348,15 +358,16 @@ Basic.ApplicationWindow {
         id: launcher
         title: "快速搜索"
         transientParent: null
-        width: 540
-        height: 358
+        width: 580
+        height: 398
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-        color: Theme.panel
+        color: "transparent"
+        FloatingPanel { anchors.fill: parent; anchors.margins: 20; radius: 14 }
         onActiveChanged: if (!active && visible) hide()
         SearchBox {
             id: launcherSearch
             anchors.fill: parent
-            anchors.margins: 16
+            anchors.margins: 36
             onDismiss: launcher.hide()
         }
     }

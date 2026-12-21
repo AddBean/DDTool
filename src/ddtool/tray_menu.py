@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle, QStyle, QStyleOptionMenuItem
 
 ICONS = Path(__file__).parent / "qml" / "icons"
-SHADOW = 10
+SHADOW = 14
 MARGIN = SHADOW + 6
 
 
@@ -49,11 +49,17 @@ class TrayStyle(QProxyStyle):
         if element != QStyle.PrimitiveElement.PE_PanelMenu:
             return super().drawPrimitive(element, option, painter, widget)
         painter.save()
+        # Clear the backing store, including pixels outside the rounded panel.
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.fillRect(widget.rect(), Qt.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.setRenderHint(QPainter.Antialiasing)
         panel = QRectF(widget.rect()).adjusted(SHADOW, SHADOW, -SHADOW, -SHADOW)
         painter.setPen(Qt.NoPen)
-        for i in range(SHADOW - 2, 0, -1):
-            painter.setBrush(QColor(10, 21, 44, 2 * (SHADOW - i)))
+        dark = self.dark
+        for i in range(SHADOW - 3, 0, -1):
+            alpha = round((SHADOW - 2 - i) * (2 if dark else 1))
+            painter.setBrush(QColor(5, 12, 26, alpha))
             painter.drawRoundedRect(panel.adjusted(-i, 2-i, i, 2+i), 12+i, 12+i)
         painter.setPen(QColor("#414854" if self.dark else "#dbe1eb"))
         painter.setBrush(QColor("#22262d" if self.dark else "#fafbfd"))
@@ -143,7 +149,8 @@ class TrayMenu(QMenu):
     def __init__(self, style, parent=None):
         super().__init__(parent)
         self.setStyle(style)
-        self.setWindowFlag(Qt.NoDropShadowWindowHint)
+        # Windows needs a frameless top-level widget for per-pixel alpha.
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         font = self.font()
         font.setPixelSize(14)

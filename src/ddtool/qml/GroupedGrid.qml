@@ -92,7 +92,7 @@ ListView {
                 spacing: 7
                 Icon { name: grid.folded[section.modelData.id] ? "chevron-right" : "chevron-down"; size: 15; tint: Theme.muted }
                 Text { text: section.modelData.name; textFormat: Text.PlainText; Layout.maximumWidth: section.width - 70; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold }
-                Text { text: section.modelData.tools.length; color: Theme.muted; font.pixelSize: 12 }
+                GroupCount { text: section.modelData.tools.length }
                 Rectangle { Layout.fillWidth: true; Layout.leftMargin: 6; implicitHeight: 1; color: Theme.line }
             }
         }

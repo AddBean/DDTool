@@ -41,7 +41,9 @@ Basic.ComboBox {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        background: Rectangle { color: option.highlighted || option.hovered ? Theme.hover : Theme.panel }
+        background: Rectangle { radius: 5; color: option.highlighted || option.hovered ? Theme.hover : Theme.panel }
     }
-    popup.background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 7 }
+    popup.padding: 4
+    popup.margins: 12
+    popup.background: FloatingPanel { radius: 9 }
 }

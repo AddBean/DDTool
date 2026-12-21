@@ -81,7 +81,7 @@ ColumnLayout {
         modal: true
         focus: true
         onClosed: chord.stop()
-        background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 14 }
+        background: FloatingPanel { radius: 14 }
         Basic.Overlay.modal: Rectangle { color: "#80000000" }
         contentItem: ColumnLayout {
             spacing: 16
