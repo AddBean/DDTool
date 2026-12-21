@@ -37,7 +37,8 @@ Basic.ApplicationWindow {
         {"key": "activity", "label": "运行动态", "icon": "activity"},
         {"key": "context", "label": "系统右键", "icon": "mouse-pointer-2"},
         {"key": "shortcuts", "label": "全局快捷键", "icon": "keyboard"},
-        {"key": "settings", "label": "设置", "icon": "settings"}
+        {"key": "settings", "label": "设置", "icon": "settings"},
+        {"key": "tray", "label": "托盘菜单", "icon": "pin"}
     ]
     signal quitRequested()
 
@@ -209,7 +210,7 @@ Basic.ApplicationWindow {
                         model: window.pages
                         delegate: Basic.ItemDelegate {
                             id: nav
-                            visible: modelData.key !== "context" && modelData.key !== "activity"
+                            visible: modelData.key !== "tray" && modelData.key !== "context" && modelData.key !== "activity"
                             required property var modelData
                             Layout.fillWidth: true
                             implicitHeight: 39
@@ -300,6 +301,7 @@ Basic.ApplicationWindow {
                 ContextPage { }
                 ShortcutsPage { id: shortcuts }
                 SettingsPage { onNavigate: key => window.page = key }
+                TrayPage { }
             }
         }
         Rectangle {

@@ -14,6 +14,7 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from ddtool import tray_options
 from ddtool.config import APP_NAME, APP_TITLE, get_config_dir
 from ddtool.hotkeys import HotkeyService
 from ddtool.local_activation import receive_activations, send_activation
@@ -46,7 +47,16 @@ class Desktop:
         self.tray.setToolTip(APP_TITLE)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._activate)
-        self.bridge.actionsChanged.connect(self._rebuild_menu)
+        self._click = QTimer(app, singleShot=True, timeout=self.open_launcher)
+        self._notifying = False
+        self.bridge.trayChanged.connect(self._rebuild_menu)
+        self.bridge.powerChanged.connect(self._update_status)
+        self.bridge.phoneChanged.connect(self._update_status)
+        self.bridge.busyChanged.connect(self._notify_finished)
+        self.menu.aboutToShow.connect(self._update_status)
+        self.tray.messageClicked.connect(lambda: self.show("activity"))
+        self._status_timer = QTimer(app, interval=10000, timeout=self._update_status)
+        self._status_timer.start()
         self.bridge.actionsChanged.connect(self._sync_hotkeys)
         self.bridge.navigate.connect(self.show)
         self.window.setProperty("canHide", QSystemTrayIcon.isSystemTrayAvailable())
@@ -85,26 +95,95 @@ class Desktop:
             self.show()
 
     def _activate(self, reason: QSystemTrayIcon.ActivationReason) -> None:
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._click.stop()
             self.show()
+        elif reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._click.start(self.app.doubleClickInterval())
+        else:
+            self._click.stop()
 
     def _rebuild_menu(self) -> None:
         self.menu.clear()
-        self.menu.addAction("打开工作台", lambda: self.show())
+        self._status_items = []
+        pins = self.bridge.trayPins
+        names = {"action:" + a["key"]: a["name"] for a in self.bridge.actionItems}
+        for key in pins:
+            if key in names:
+                self._add_tool(self.menu, key, names[key], "terminal")
+            else:
+                self._add_tool(self.menu, key, *tray_options.TOOLS[key])
         self.menu.addSeparator()
-        phone = self.menu.addMenu("手机工具")
-        for label, operation in (("手机镜像", "mirror"), ("快捷截屏", "screenshot"),
-                                 ("安装手机 MCP", "mcp"),
-                                 ("启动网络共享", "network"), ("停止网络共享", "stop-network")):
-            phone.addAction(label, lambda checked=False, value=operation: self._run_device(value))
-        self.menu.addAction("防睡眠", lambda: self.show("power"))
-        self.menu.addAction("推迟锁屏", self.bridge.postponeLock)
-        self.menu.addAction("立即锁屏", self.bridge.lockNow)
+        for title, icon, tools in (("手机工具", "smartphone", tray_options.PHONE),
+                                   ("电源与锁屏", "power", tray_options.POWER)):
+            group = self.menu.addMenu(self._icon(icon), title)
+            for key, (name, glyph) in tools.items():
+                self._add_tool(group, key, name, glyph)
         tree = self.bridge.tray_tree()
         if tree.has_items:
-            self._add_nodes(self.menu.addMenu("快捷操作"), tree)
+            self._add_nodes(self.menu.addMenu(self._icon("terminal"), "快捷操作"), tree)
+        if "search" not in pins:
+            self._add_tool(self.menu, "search", *tray_options.TOOLS["search"])
         self.menu.addSeparator()
-        self.menu.addAction("退出豆荚工具", self.app.quit)
+        self.menu.addAction(self._icon("library"), "打开工作台", lambda: self.show())
+        self.menu.addAction(self._icon("pin"), "管理常用操作…", lambda: self.show("tray"))
+        self.menu.addAction(self._icon("settings"), "设置", lambda: self.show("settings"))
+        self.menu.addSeparator()
+        self.menu.addAction(self._icon("power"), "退出豆荚工具", self.app.quit)
+        self._update_status()
+
+    @staticmethod
+    def _icon(name):
+        return QIcon(str(Path(__file__).parent / "qml" / "icons" / (name + ".svg")))
+
+    def _add_tool(self, menu, key, name, icon):
+        label = name.replace("&", "&&")
+        item = menu.addAction(self._icon(icon), label, lambda checked=False: self._run_tool(key))
+        if key in ("power", "mirror", "network"):
+            self._status_items.append((item, key, label))
+
+    def _update_status(self):
+        status = {"power": self.bridge.tray_power_status(),
+                  "mirror": "运行中" if self.bridge.mirroring else "",
+                  "network": "共享中" if self.bridge.sharing else ""}
+        for item, key, label in self._status_items:
+            item.setText(label + (" · " + status[key] if status[key] else ""))
+        lines = [APP_TITLE]
+        if self.bridge.connected:
+            lines.append("上次检测：" + self.bridge.phoneStatus)
+        lines.extend(tray_options.TOOLS[k][0] + " · " + v for k, v in status.items() if v)
+        self.tray.setToolTip("\n".join(lines))
+
+    def _run_tool(self, key):
+        if key == "search":
+            self.open_launcher()
+        elif key == "power":
+            self.show("power")
+        elif key == "lock":
+            self.bridge.lockNow()
+        elif key == "postpone":
+            self.bridge.postponeLock()
+        elif self.bridge.busy:
+            self.tray.showMessage(APP_TITLE, "请等待当前操作完成。")
+        else:
+            self._notifying = True
+            if key.startswith("action:"):
+                self.bridge.runAction(key.removeprefix("action:"))
+            else:
+                self.bridge.runDevice(key)
+            self._notify_finished()
+
+    def _notify_finished(self):
+        if self._notifying and not self.bridge.busy:
+            self._notifying = False
+            icon = QSystemTrayIcon.MessageIcon
+            if self.bridge.latestError:
+                self.tray.showMessage(APP_TITLE, "操作失败，点击查看运行动态。", icon.Warning)
+            else:
+                message = self.bridge.latest
+                if message.startswith("正在处理"):
+                    message = "操作已结束，点击查看运行动态。"
+                self.tray.showMessage(APP_TITLE, message, icon.Information, 2000)
 
     def _sync_hotkeys(self) -> None:
         if self.hotkeys is None:
@@ -124,16 +203,12 @@ class Desktop:
             if not paused:
                 self.bridge.update_registrations(self.hotkeys.registered)
 
-    def _run_device(self, operation: str) -> None:
-        self.show("activity")
-        self.bridge.runDevice(operation)
-
     def _add_nodes(self, menu: QMenu, node: MenuTree) -> None:
         for kind, value in node.entries:
             if kind == "menu":
-                self._add_nodes(menu.addMenu(value), node.children[value])
+                self._add_nodes(menu.addMenu(value.replace("&", "&&")), node.children[value])
             else:
-                menu.addAction(value.name, lambda checked=False, key=value.id: self.bridge.runAction(key))
+                self._add_tool(menu, "action:" + value.id, value.name, "terminal")
 
 
 def _socket_name() -> str:
@@ -330,6 +405,25 @@ def ui_smoke_test() -> int:
             if name == "recordChord" and not bridge.recorder.active:
                 warnings.append(f"Recorder did not start on click at {point}, button visible={button.isVisible()}.")
 
+        window.setProperty("page", "tray")
+        QTest.qWait(150)
+        click_control("trayAdd")
+        if len(bridge.trayPins) != 5:
+            warnings.append("Pinning from the tray picker failed.")
+        click_control("trayUp:lock")
+        if bridge.trayPins[2] != "lock":
+            warnings.append("Moving a tray item up failed.")
+        start = point_for("trayGrip:mirror")
+        end = point_for("trayGrip:screenshot")
+        QTest.mousePress(window, Qt.LeftButton, pos=start)
+        for step in range(1, 11):
+            QTest.mouseMove(window, start + (end - start) * (step / 10), 15)
+        QTest.mouseRelease(window, Qt.LeftButton, pos=end)
+        QTest.qWait(100)
+        if bridge.trayPins[0] != "screenshot":
+            warnings.append("Dragging a tray item failed.")
+        bridge.resetTrayPins()
+        window.setProperty("page", "actions")
         library.setProperty("organizing", False)
         window.resize(900, 560)
         QTest.qWait(80)

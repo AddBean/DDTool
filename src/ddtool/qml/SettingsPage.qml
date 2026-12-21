@@ -20,6 +20,7 @@ Basic.ScrollView {
     RowLayout {
         WorkButton { text: "全局快捷键"; onClicked: settings.navigate("shortcuts") }
         WorkButton { text: "系统右键"; onClicked: settings.navigate("context") }
+        WorkButton { text: "托盘菜单"; iconName: "pin"; onClicked: settings.navigate("tray") }
         WorkButton { text: "运行日志"; onClicked: settings.navigate("activity") }
     }
     Rectangle {

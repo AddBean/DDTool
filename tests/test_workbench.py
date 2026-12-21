@@ -107,6 +107,50 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge.favorite("custom")
         self.assertNotIn("custom", self.bridge.favorites)
 
+    def test_tray_pins_persist_and_follow_tools(self):
+        defaults = ["mirror", "screenshot", "power", "lock"]
+        self.assertEqual(self.bridge.trayPins, defaults)
+        key = self.bridge.saveAction("", "开发/编译", "echo ok", "zsh", "auto", False)
+        pin = "action:" + key
+        self.bridge.setTrayPins(["lock", pin, "lock", "missing", "mirror"])
+        other = Workbench()
+        self.addCleanup(other.close)
+        self.assertEqual(other.trayPins, ["lock", pin, "mirror"])
+        self.bridge.deleteAction(key)
+        self.assertEqual(self.bridge.trayPins, ["lock", "mirror"])
+        self.bridge.undoDelete()
+        self.assertIn(pin, self.bridge.trayPins)
+        self.bridge.setTrayPins([])
+        self.assertEqual(self.bridge.trayPins, [])
+        self.bridge.resetTrayPins()
+        self.assertEqual(self.bridge.trayPins, defaults)
+
+    def test_tray_menu_dispatch(self):
+        from unittest.mock import Mock
+        from PySide6.QtWidgets import QMenu
+        from ddtool.tray_app import Desktop
+
+        desktop = Desktop.__new__(Desktop)
+        desktop.bridge = self.bridge
+        desktop.menu = QMenu()
+        desktop.tray = Mock()
+        desktop.app = self.app
+        desktop.show = Mock()
+        desktop._rebuild_menu()
+        items = desktop.menu.actions()[:4]
+        self.assertEqual([item.text() for item in items], ["手机镜像", "快捷截屏", "防睡眠", "立即锁屏"])
+        with patch.object(self.bridge, "runDevice") as device, patch.object(self.bridge, "lockNow") as lock:
+            items[1].trigger()
+            device.assert_called_once_with("screenshot")
+            desktop.show.assert_not_called()
+            items[2].trigger()
+            desktop.show.assert_called_once_with("power")
+            items[3].trigger()
+            lock.assert_called_once()
+        self.bridge.trayChanged.connect(desktop._rebuild_menu)
+        self.bridge.setTrayPins(["lock"])
+        self.assertEqual(desktop.menu.actions()[0].text(), "立即锁屏")
+
     def test_action_crud_order_and_tray_tree(self) -> None:
         first = self.bridge.saveAction("", "开发/甲", "echo first", "zsh", "ghostty", True)
         second = self.bridge.saveAction("", "开发/乙", "echo second", "zsh", "auto", False)

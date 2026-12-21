@@ -19,6 +19,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
 from ddtool.action_hierarchy import ActionHierarchy, builtin_group
+from ddtool import tray_options
 from ddtool.config import (
     AppConfig, build_export_payload, get_config_dir, load_config, parse_import_payload, save_config,
 )
@@ -124,6 +125,7 @@ class Workbench(QObject):
         self._auto_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddtool-auto")
         self._last_schedule_minute: datetime | None = None
         self._schedule_timer = QTimer(self, interval=5000, timeout=self._tick_schedule)
+        self.actionsChanged.connect(self.trayChanged.emit)
         self.refresh_actions()
 
     @Property("QVariantList", notify=actionsChanged)
@@ -565,6 +567,41 @@ class Workbench(QObject):
         self._actions = actions.load_quick_actions()
         self._sync_schedule_timer()
         self.actionsChanged.emit()
+
+    trayChanged = Signal()
+
+    @Property("QVariantList", notify=actionsChanged)
+    def trayOptions(self):
+        options = [{"key": key, "label": name} for key, (name, _) in tray_options.TOOLS.items()]
+        return options + [{"key": "action:" + a.id, "label": actions.action_full_path(a)}
+                          for a in self._actions if not a.command.startswith("ddtool:")]
+
+    @Property("QStringList", notify=trayChanged)
+    def trayPins(self):
+        raw = self._settings.value("tray/pins", "null")
+        try:
+            keys = json.loads(raw)
+        except (TypeError, ValueError):
+            keys = None
+        if not isinstance(keys, list):
+            return tray_options.DEFAULTS.copy()
+        available = {item["key"] for item in self.trayOptions}
+        return list(dict.fromkeys(k for k in keys if isinstance(k, str) and k in available))
+
+    @Slot("QStringList")
+    def setTrayPins(self, keys):
+        available = {item["key"] for item in self.trayOptions}
+        pins = list(dict.fromkeys(k for k in keys if k in available))
+        self._settings.setValue("tray/pins", json.dumps(pins))
+        self._settings.sync()
+        self.trayChanged.emit()
+
+    @Slot()
+    def resetTrayPins(self):
+        self.setTrayPins(tray_options.DEFAULTS)
+
+    def tray_power_status(self):
+        return f"剩余 {(self._power.remaining_seconds + 59) // 60} 分钟" if self.powerActive else ""
 
     def tray_tree(self) -> actions.MenuTree:
         return actions.build_action_tree(self._actions)
