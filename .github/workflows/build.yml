@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           version=0.0.0
-          if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then version="${BASH_REMATCH[1]}"; fi
+          if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then version="${BASH_REMATCH[1]}"; fi
           echo "DDTOOL_VERSION=$version" >> "$GITHUB_ENV"
       - name: Build Windows
         if: runner.os == 'Windows'
@@ -111,4 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" release-assets/* SHA256SUMS.txt --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release-assets/* SHA256SUMS.txt --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"

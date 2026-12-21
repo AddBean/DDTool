@@ -31,6 +31,46 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge = Workbench()
         self.addCleanup(self.bridge.close)
 
+    def test_draft_conflicts_do_not_commit_other_changes(self):
+        draft = dict(key="", name="示例", group="工具", command="echo ok", shell="cmd",
+                     terminal="auto", keep=False, startup=True, schedule="0 8 * * *", hotkey="Ctrl+Shift+9")
+        self.bridge.check_hotkey = lambda key, chord: None
+        key = self.bridge.saveDraft(draft)["key"]
+        original = self.bridge.actionItems
+        self.assertIn("error", self.bridge.saveDraft(dict(draft, name="重复")))
+        self.assertIn("error", self.bridge.saveDraft(dict(draft, key=key, schedule="invalid")))
+        def conflict(key, chord):
+            raise OSError("冲突")
+        self.bridge.check_hotkey = conflict
+        self.assertIn("error", self.bridge.saveDraft(dict(draft, key=key, name="更改", hotkey="Ctrl+F7")))
+        self.bridge.refresh_actions()
+        self.assertEqual(self.bridge.actionItems, original)
+        self.bridge.deleteAction(key)
+        self.bridge.undoDelete()
+        self.assertEqual(self.bridge.actionItems, original)
+
+    def test_record_windows_shift_digit_and_cancel(self):
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        captured = []
+        self.bridge.captured.connect(captured.append)
+        self.bridge.setHotkeyRecording(True)
+        with patch("ddtool.hotkeys.sys.platform", "win32"):
+            event = QKeyEvent(QEvent.KeyPress, Qt.Key_Exclam, Qt.ControlModifier | Qt.ShiftModifier,
+                              2, 0x31, 0, "!")
+            self.app.sendEvent(self.bridge, event)
+        self.assertEqual(captured, ["Ctrl+Shift+1"])
+        self.bridge.setHotkeyRecording(True)
+        self.app.sendEvent(self.bridge, QEvent(QEvent.ApplicationDeactivate))
+        self.assertFalse(self.bridge.recorder.active)
+
+    def test_favorite_order_is_persistent(self):
+        self.bridge.favorite("custom")
+        self.bridge.reorderFavorite("custom", self.bridge.favorites[0])
+        self.assertEqual(self.bridge.favorites[0], "custom")
+        self.bridge.favorite("custom")
+        self.assertNotIn("custom", self.bridge.favorites)
+
     def test_action_crud_order_and_tray_tree(self) -> None:
         first = self.bridge.saveAction("", "开发/甲", "echo first", "zsh", "ghostty", True)
         second = self.bridge.saveAction("", "开发/乙", "echo second", "zsh", "auto", False)

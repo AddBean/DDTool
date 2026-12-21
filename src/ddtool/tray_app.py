@@ -55,6 +55,7 @@ class Desktop:
         try:
             self.hotkeys = HotkeyService(app)
             self.hotkeys.activated.connect(self.bridge.runAction)
+            self.bridge.check_hotkey = self.hotkeys.check_available
             self.bridge.hotkeyRecordingChanged.connect(self._pause_hotkeys)
         except OSError:
             self.hotkeys = None
@@ -208,7 +209,7 @@ def ui_smoke_test() -> int:
         test_action = bridge.saveAction("", "冒烟/测试操作", "echo DDTool", "zsh" if bridge.mac else "cmd", "auto", False)
         if not test_action:
             warnings.append("Could not add the smoke-test action.")
-        for page in ("actions", "devices", "power", "activity", "settings", "context"):
+        for page in ("home", "automation", "actions", "devices", "power", "activity", "settings", "context"):
             window.setProperty("page", page)
             app.processEvents()
         save_button = window.findChild(QObject, "saveShellShortcuts")
@@ -304,6 +305,29 @@ def ui_smoke_test() -> int:
                     offset = -1 if placement == "before" else 1
                     if order.index(action_key) != order.index(target_key) + offset:
                         warnings.append("Releasing after auto-scroll did not drop at the indicated location.")
+        # Exercise the same focus and shortcut routing as a click in the editor.
+        def click_control(name):
+            button = window.findChild(QObject, name)
+            if button is None:
+                raise RuntimeError(f"Missing control {name}")
+            QMetaObject.invokeMethod(button, "click")
+            QTest.qWait(35)
+
+        click_control("newAction")
+        editor = window.findChild(QObject, "actionEditor")
+        command = window.findChild(QObject, "draftCommand")
+        command.setProperty("text", "echo draft")
+        click_control("recordChord")
+        QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        expected = "Meta+K" if bridge.mac else "Ctrl+K"
+        if editor.property("hotkey") != expected or bridge.recorder.active:
+            warnings.append("Recording Ctrl+K did not take precedence over search.")
+        click_control("recordChord")
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+        if bridge.recorder.active or editor.property("hotkey") != expected or command.property("text") != "echo draft":
+            warnings.append("Canceling recording changed the draft or left the recorder active.")
+        QMetaObject.invokeMethod(editor, "close")
+        app.processEvents()
         QMetaObject.invokeMethod(window, "openPalette")
         app.processEvents()
         palette = window.findChild(QObject, "commandPalette")

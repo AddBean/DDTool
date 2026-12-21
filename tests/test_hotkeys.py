@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import sys
 from unittest.mock import patch
 
 from PySide6.QtCore import QByteArray, Qt
@@ -40,6 +41,16 @@ class HotkeyParseTests(unittest.TestCase):
 
 
 class HotkeyServiceTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows RegisterHotKey integration")
+    def test_register_pause_and_restore_real_windows_hotkey(self):
+        service = HotkeyService()
+        self.addCleanup(service.clear)
+        chord = "Ctrl+Alt+Shift+F8"
+        service.check_available("action", chord)
+        self.assertEqual(service.sync({"action": chord}), [])
+        self.assertEqual(service.set_paused(True), [])
+        self.assertEqual(service.set_paused(False), [])
+
     def test_pause_releases_and_resume_restores_bindings(self) -> None:
         backend = _FakeBackend()
         with patch("ddtool.hotkeys._create_backend", return_value=backend):

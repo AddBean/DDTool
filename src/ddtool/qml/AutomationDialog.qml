@@ -14,7 +14,7 @@ Basic.Dialog {
     readonly property string mode: modeChoice.currentValue || "daily"
     readonly property string expression: scheduleToggle.checked ? (mode === "custom" ? cronField.text.trim() : build()) : ""
     readonly property var preview: expression ? workbench.cronPreview(expression) : ({"valid": true, "message": ""})
-    signal saved()
+    signal saved(bool startupValue, string expressionValue)
 
     anchors.centerIn: Basic.Overlay.overlay
     width: 460
@@ -200,14 +200,12 @@ Basic.Dialog {
             WorkButton { text: "取消"; onClicked: dialog.close() }
             WorkButton {
                 objectName: "saveAutomation"
-                text: "保存"
+                text: "完成"
                 primary: true
                 enabled: !scheduleToggle.checked || dialog.preview.valid
                 onClicked: {
-                    const error = workbench.setActionAutomation(dialog.actionKey, startupToggle.checked, dialog.expression)
-                    if (error) { errorText.text = error; return }
                     dialog.close()
-                    dialog.saved()
+                    dialog.saved(startupToggle.checked, dialog.expression)
                 }
             }
         }

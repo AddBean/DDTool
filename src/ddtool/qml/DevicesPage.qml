@@ -10,6 +10,11 @@ ColumnLayout {
         title: "手机工具"
         description: "通过 USB 连接 Android 设备。请先开启 USB 调试并在手机上授权。"
     }
+    Timer { interval: 6000; repeat: true; triggeredOnStart: true; running: view.visible && view.Window.window && view.Window.window.visible; onTriggered: workbench.checkPhone() }
+    RowLayout {
+        Text { Layout.fillWidth: true; text: workbench.phoneStatus; textFormat: Text.PlainText; color: workbench.connected ? Theme.accent : Theme.muted; wrapMode: Text.Wrap }
+        WorkButton { text: "刷新"; onClicked: workbench.checkPhone() }
+    }
     Repeater {
         model: [
             {"tag": "01 / SCRCPY", "title": "手机镜像", "description": "在电脑上显示并操作连接的 Android 手机。", "button": "启动镜像", "key": "mirror"},
@@ -20,6 +25,8 @@ ColumnLayout {
         delegate: Rectangle {
             id: device
             required property var modelData
+            readonly property bool running: (modelData.key === "network" && workbench.sharing)
+                || (modelData.key === "mirror" && workbench.mirroring)
             Layout.fillWidth: true
             Layout.preferredHeight: body.implicitHeight + 27
             color: Theme.panel
@@ -37,8 +44,13 @@ ColumnLayout {
                     Text { text: device.modelData.title; color: Theme.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: device.modelData.description; color: Theme.muted; font.pixelSize: 12 }
                 }
-                WorkButton { text: "停止共享"; visible: device.modelData.key === "network"; enabled: !workbench.busy; onClicked: workbench.runDevice("stop-network") }
-                WorkButton { text: device.modelData.button; enabled: !workbench.busy; primary: true; onClicked: workbench.runDevice(device.modelData.key) }
+                Text { visible: device.running; text: "运行中"; color: Theme.accent; font.pixelSize: 12 }
+                WorkButton {
+                    text: device.running ? "停止" : device.modelData.button
+                    enabled: !workbench.busy && (device.running || workbench.connected)
+                    primary: !device.running
+                    onClicked: workbench.runDevice((device.running ? "stop-" : "") + device.modelData.key)
+                }
             }
         }
     }

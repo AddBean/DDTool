@@ -19,12 +19,26 @@ Basic.ApplicationWindow {
     height: Math.min(Math.max(minimumHeight, workbench.layoutValue("height")), Math.max(minimumHeight, Screen.desktopAvailableHeight))
     color: Theme.canvas
     property bool canHide: false
-    property string page: "actions"
+    property string page: "home"
+    property var history: ["home"]
+    property int position: 0
+    onPageChanged: {
+        if (history[position] !== page) {
+            history = history.slice(0, position + 1).concat(page).slice(-40)
+            position = history.length - 1
+        }
+    }
+    function browse(step) {
+        position += step
+        page = history[position]
+    }
     property bool collapsed: workbench.layoutValue("collapsed") !== 0
     readonly property var pages: [
+        {"key": "home", "label": "首页", "icon": "panel-left"},
         {"key": "actions", "label": "快捷操作", "icon": "terminal"},
         {"key": "devices", "label": "手机工具", "icon": "smartphone"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
+        {"key": "automation", "label": "自动化", "icon": "activity"},
         {"key": "activity", "label": "运行动态", "icon": "activity"},
         {"key": "context", "label": "系统右键", "icon": "mouse-pointer-2"},
         {"key": "settings", "label": "设置", "icon": "settings"}
@@ -46,13 +60,43 @@ Basic.ApplicationWindow {
         }
     }
 
+    function run(key) {
+        const item = workbench.actionItems.find(a => a.key === key)
+        if (item?.command === "ddtool:lock-now") lockPrompt.open()
+        else workbench.runAction(key)
+    }
+    Prompt {
+        id: lockPrompt
+        title: "立即锁屏？"
+        message: "当前会话将被锁定，解锁后可继续工作。"
+        confirmText: "锁屏"
+        onAccepted: workbench.runAction("preset-lock-now")
+    }
+    Connections {
+        target: workbench
+        function onLatestChanged() {
+            if (window.visible) { toast.open(); dismiss.restart() }
+        }
+    }
+    Timer { id: dismiss; interval: workbench.latestError ? 6000 : 2600; onTriggered: toast.close() }
+    Basic.Popup {
+        id: toast
+        x: (window.width - width) / 2
+        y: window.height - height - 45
+        padding: 12
+        background: Rectangle { color: Theme.panel; radius: 10; border.color: workbench.latestError ? Theme.error : Theme.accent }
+        contentItem: RowLayout {
+            Text { Layout.maximumWidth: 420; elide: Text.ElideRight; text: workbench.latest; textFormat: Text.PlainText; color: workbench.latestError ? Theme.error : Theme.ink }
+            WorkButton { visible: workbench.latestError; text: "查看详情"; onClicked: { toast.close(); window.page = "activity" } }
+        }
+    }
     function persist() {
         if (visibility === Window.Windowed) {
             workbench.saveLayoutValue("width", width)
             workbench.saveLayoutValue("height", height)
         }
         workbench.saveLayoutValue("collapsed", collapsed ? 1 : 0)
-        actionPage.persist()
+
     }
     function toggleMaximized() {
         if (visibility === Window.Maximized) showNormal()
@@ -66,6 +110,7 @@ Basic.ApplicationWindow {
     onWidthChanged: if (visible && visibility === Window.Windowed) saveTimer.restart()
     onHeightChanged: if (visible && visibility === Window.Windowed) saveTimer.restart()
     onClosing: close => {
+        workbench.setHotkeyRecording(false)
         persist()
         if (canHide) {
             close.accepted = false
@@ -110,8 +155,18 @@ Basic.ApplicationWindow {
                     visible: window.width >= 910
                     onClicked: { window.collapsed = !window.collapsed; window.persist() }
                 }
-                Text { text: "豆荚工具"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
+                WorkButton { text: "‹"; quiet: true; Accessible.name: "后退"; enabled: window.position > 0; onClicked: window.browse(-1) }
+                WorkButton { text: "›"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
+                Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
+                WorkButton {
+                    visible: window.page === "actions" || window.page === "home"
+                    objectName: "newAction"
+                    iconName: "plus"
+                    text: "新建操作"
+                    primary: true
+                    onClicked: { window.page = "actions"; actionPage.createAction() }
+                }
                 Basic.Button {
                     id: paletteButton
                     Layout.preferredWidth: 216
@@ -188,7 +243,12 @@ Basic.ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.margins: 16
                 currentIndex: Math.max(0, window.pages.findIndex(item => item.key === window.page))
-                ActionsPage { id: actionPage }
+                HomePage {
+                    onNavigate: page => { if (page === "actions") actionPage.resetFilter(); window.page = page }
+                    onManageFavorites: { actionPage.resetFilter(); window.page = "actions" }
+                    onRunRequested: key => window.run(key)
+                }
+                ActionsPage { id: actionPage; onRunRequested: key => window.run(key) }
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
@@ -197,7 +257,11 @@ Basic.ApplicationWindow {
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
-                    PowerPage { width: parent.width; }
+                    PowerPage { width: parent.width; onRequestLock: lockPrompt.open() }
+                }
+                SchedulesPage {
+                    onManage: { actionPage.resetFilter(); window.page = "actions" }
+                    onEdit: key => actionPage.edit(key)
                 }
                 ActivityPage { }
                 ContextPage { }
@@ -223,6 +287,7 @@ Basic.ApplicationWindow {
                     elide: Text.ElideRight
                     font.pixelSize: 12
                 }
+                WorkButton { visible: workbench.canUndo; text: "撤销删除"; quiet: true; onClicked: workbench.undoDelete() }
                 WorkButton { text: "运行动态"; iconName: "arrow-up-right"; quiet: true; implicitHeight: 28; onClicked: window.page = "activity" }
             }
         }
@@ -262,7 +327,7 @@ Basic.ApplicationWindow {
                     if (!item) return
                     commandPalette.close()
                     if (item.page) window.page = item.key
-                    else workbench.runAction(item.key)
+                    else window.run(item.key)
                 }
                 delegate: Basic.ItemDelegate {
                     id: result

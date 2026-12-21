@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,7 +21,7 @@ from ddtool.config import (
 )
 from ddtool.keep_awake import DURATION_PRESETS, END_ACTION_LABELS, EndAction, KeepAwakeController
 from ddtool.notices import Reporter
-from ddtool.hotkeys import normalize_hotkey, qt_key_from_windows_vk
+from ddtool.hotkeys import ShortcutRecorder, normalize_hotkey
 from ddtool.phone_forward import ForwardController
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
@@ -50,9 +51,25 @@ class Workbench(QObject):
     _finished = Signal()
     _screenshotReady = Signal(object)
     hotkeyRecordingChanged = Signal(bool)
+    captured = Signal(str)
+    invalidChord = Signal(str)
+    dashboardChanged = Signal()
+    phoneChanged = Signal()
+    _phoneResult = Signal(str, bool)
+
 
     def __init__(self) -> None:
         super().__init__()
+        self.recorder = ShortcutRecorder(self)
+        self.recorder.activeChanged.connect(self.hotkeyRecordingChanged)
+        self.recorder.captured.connect(self.captured)
+        self.recorder.invalid.connect(self.invalidChord)
+        self.check_hotkey = None
+        self._undo = None
+        self._phone = "正在检测设备…"
+        self._connected = False
+        self._checking = False
+        self._phoneResult.connect(self._phone_result, Qt.QueuedConnection)
         self._config = load_config()
         self._settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.Format.IniFormat)
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
@@ -94,7 +111,7 @@ class Workbench(QObject):
         return [
             {
                 "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
-                "location": actions.action_full_path(action), "command": action.command,
+                "menuPath": action.menu_path, "location": actions.action_full_path(action), "command": action.command,
                 "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
                 "hotkey": action.hotkey, "runOnStartup": action.run_on_startup, "schedule": action.schedule,
                 "scheduleLabel": cron.describe(action.schedule) if action.schedule else "",
@@ -563,7 +580,11 @@ class Workbench(QObject):
     @Slot(str)
     def deleteAction(self, key: str) -> None:
         if self._editable(key):
+            index = next(i for i, item in enumerate(self._actions) if item.id == key)
+            deleted = self._actions[index]
             if self._attempt(lambda: (actions.delete_quick_action(key), self.refresh_actions()), "操作已删除"):
+                self._undo = (index, deleted)
+                self.dashboardChanged.emit()
                 self._sync_changed_shell_actions()
 
     @Slot(str, int)
@@ -628,27 +649,148 @@ class Workbench(QObject):
 
     @Slot(bool)
     def setHotkeyRecording(self, recording: bool) -> None:
-        self.hotkeyRecordingChanged.emit(recording)
+        if recording:
+            self.recorder.start()
+        else:
+            self.recorder.stop()
 
-    @Slot(int, int, int, result=str)
-    def sequenceFromKeyEvent(self, key: int, modifiers: int, scan_code: int = 0) -> str:
-        from PySide6.QtCore import Qt
-        from ddtool.hotkeys import format_hotkey
-
-        if sys.platform == "win32" and scan_code:
-            import ctypes
-
-            vk = ctypes.windll.user32.MapVirtualKeyW(scan_code, 1)  # MAPVK_VSC_TO_VK
-            key = qt_key_from_windows_vk(vk) or key
-        if key in {
-            int(Qt.Key.Key_Control), int(Qt.Key.Key_Shift), int(Qt.Key.Key_Alt),
-            int(Qt.Key.Key_Meta), int(Qt.Key.Key_unknown),
-        }:
-            return ""
+    @Slot("QVariantMap", result="QVariantMap")
+    def saveDraft(self, draft: dict) -> dict:
+        key = draft.get("key", "")
+        old = next((a for a in self._actions if a.id == key), None)
         try:
-            return format_hotkey(Qt.KeyboardModifier(modifiers), key)
-        except ValueError:
-            return ""
+            if key and not old:
+                raise ValueError("该操作已不存在。")
+            hotkey = normalize_hotkey(draft.get("hotkey", ""))
+            if hotkey is None:
+                raise ValueError("无效的快捷键，请重新录制。")
+            if hotkey:
+                for other in self._actions:
+                    if other.id != key and normalize_hotkey(other.hotkey) == hotkey:
+                        raise ValueError(f"快捷键已绑定到「{other.name}」。")
+                if self.check_hotkey:
+                    self.check_hotkey(key, hotkey)
+                elif sys.platform == "win32" and (not old or old.hotkey != hotkey):
+                    raise ValueError("全局快捷键服务未启动，请重启应用。")
+            schedule = draft.get("schedule", "").strip()
+            schedule = cron.validate(schedule) if schedule else ""
+            if key.startswith("preset-"):
+                entry = old
+            else:
+                name, group = draft["name"].strip(), draft["group"].strip()
+                command = draft["command"].strip()
+                if not name or not command or "/" in name or "\\" in name:
+                    raise ValueError("请填写名称和命令，名称不能包含路径分隔符。")
+                if actions.parse_menu_path(group or name)[0:1] in {("退出",), (actions.SETTINGS_MENU,)}:
+                    raise ValueError("该菜单名称由应用保留。")
+                if command.startswith("ddtool:"):
+                    raise ValueError("该命令前缀由应用保留。")
+                entry = actions.QuickAction(key or uuid.uuid4().hex, name, command, draft["keep"],
+                                            group, draft["shell"], draft["terminal"])
+                if old and self._shell.direct_run and f"action:{key}" in self._shell.targets:
+                    if (old.command, old.shell, old.terminal, old.keep_terminal) != (
+                            command, entry.shell, entry.terminal, entry.keep_terminal):
+                        self._disarm_direct_run()
+            entry = replace(entry, hotkey=hotkey, schedule=schedule, run_on_startup=draft.get("startup", False))
+            entries = [entry if a.id == key else a for a in self._actions]
+            if not old:
+                entries.insert(0, entry)
+            actions.save_quick_actions(entries)
+            self.refresh_actions()
+            if f"action:{entry.id}" in self._shell.targets:
+                self._sync_changed_shell_actions()
+            self._record("info", "操作已保存")
+            return {"key": entry.id}
+        except (ValueError, OSError, RuntimeError) as exc:
+            return {"error": str(exc)}
+
+    @Property("QVariantList", notify=dashboardChanged)
+    def favorites(self):
+        return self._settings.value("home/favorites", ["preset-phone-screenshot", "preset-keep-awake"], list)
+
+    @Slot(str)
+    def favorite(self, key):
+        keys = list(self.favorites)
+        if key in keys:
+            keys.remove(key)
+        else:
+            keys.append(key)
+        self._settings.setValue("home/favorites", keys)
+        self.dashboardChanged.emit()
+
+    @Slot(str, str)
+    def reorderFavorite(self, key, target):
+        keys = list(self.favorites)
+        if key in keys and target in keys:
+            index = keys.index(target)
+            keys.remove(key)
+            keys.insert(index, key)
+            self._settings.setValue("home/favorites", keys)
+            self.dashboardChanged.emit()
+
+    @Property("QVariantList", notify=dashboardChanged)
+    def recent(self):
+        try:
+            values = json.loads(self._settings.value("home/recent", "[]", str))
+            return [v for v in values if isinstance(v, dict) and "key" in v and "time" in v]
+        except (ValueError, TypeError):
+            return []
+
+    @Property(bool, notify=dashboardChanged)
+    def canUndo(self):
+        return self._undo is not None
+
+    @Slot()
+    def undoDelete(self):
+        if not self._undo:
+            return
+        index, item = self._undo
+        entries = list(self._actions)
+        if any(a.id == item.id or (item.hotkey and a.hotkey == item.hotkey) for a in entries):
+            self._record("error", "操作或快捷键已存在，无法恢复。")
+            return
+        entries.insert(index, item)
+        if self._attempt(lambda: (actions.save_quick_actions(entries), self.refresh_actions()), "已恢复操作"):
+            self._undo = None
+            self.dashboardChanged.emit()
+
+    @Property(str, notify=phoneChanged)
+    def phoneStatus(self):
+        return self._phone
+
+    @Property(bool, notify=phoneChanged)
+    def connected(self):
+        return self._connected
+
+    @Property(bool, notify=phoneChanged)
+    def mirroring(self):
+        return self.mirror.process is not None and self.mirror.process.poll() is None
+
+    @Property(bool, notify=phoneChanged)
+    def sharing(self):
+        return self.network.process is not None and self.network.process.poll() is None
+
+    @Slot(str, bool)
+    def _phone_result(self, message, connected):
+        self._checking = False
+        self._phone, self._connected = message, connected
+        self.phoneChanged.emit()
+
+    @Slot()
+    def checkPhone(self):
+        if self._checking:
+            return
+        self._checking = True
+
+        def probe():
+            from ddtool.phone_forward import _find_adb, _check_adb_device
+            try:
+                adb = _find_adb()
+                error = _check_adb_device(adb) if adb else "未找到 ADB，请检查手机工具配置。"
+                self._phoneResult.emit(error or "Android 设备已连接", not error)
+            except OSError as exc:
+                self._phoneResult.emit(str(exc), False)
+        self._executor.submit(probe)
 
     @Slot(str, bool, str, result=str)
     def setActionAutomation(self, key: str, run_on_startup: bool, schedule: str) -> str:
@@ -712,6 +854,10 @@ class Workbench(QObject):
             self._run_action(action)
 
     def _run_action(self, action: actions.QuickAction, folder: Path | None = None, *, automatic: bool = False) -> None:
+        recent = [{"key": action.id, "time": datetime.now().strftime("%m-%d %H:%M"), "auto": automatic}]
+        recent.extend(item for item in self.recent if item["key"] != action.id)
+        self._settings.setValue("home/recent", json.dumps(recent[:20]))
+        self.dashboardChanged.emit()
         if action.command == actions.BUILTIN_COMMAND_KEEP_AWAKE:
             self.navigate.emit("power")
         elif action.command == actions.BUILTIN_COMMAND_POSTPONE_LOCK:
@@ -741,6 +887,7 @@ class Workbench(QObject):
     def runDevice(self, operation: str) -> None:
         operations = {
             "mirror": ("启动手机镜像", self.mirror.start),
+            "stop-mirror": ("停止手机镜像", self.mirror.stop),
             "mcp": ("安装手机 MCP", self.forward.install),
             "network": ("启动网络共享", self.network.start),
             "stop-network": ("停止网络共享", self._stop_network),
@@ -826,6 +973,9 @@ class Workbench(QObject):
             if action_data is not None:
                 self._disarm_direct_run()
                 actions.replace_quick_actions_store(action_data)
+                self._undo = None
+                self._settings.remove("home/recent")
+                self.dashboardChanged.emit()
             if config is not None:
                 save_config(config)
                 self._config = config
@@ -869,6 +1019,7 @@ class Workbench(QObject):
     def _finish(self) -> None:
         self._busy = False
         self.busyChanged.emit()
+        self.phoneChanged.emit()
 
     @Slot(str, str)
     def _record(self, level: str, message: str) -> None:
@@ -880,6 +1031,7 @@ class Workbench(QObject):
         self.latestChanged.emit()
 
     def close(self) -> None:
+        self.recorder.stop()
         self._timer.stop()
         self._schedule_timer.stop()
         self._cancel_update.set()

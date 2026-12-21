@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QAbstractNativeEventFilter, QObject, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence
 
 
@@ -72,7 +72,7 @@ def normalize_hotkey(raw: str) -> str | None:
         return None
     sequence = "+".join([*modifiers, key])
     # Ensure Qt can resolve it
-    if QKeySequence(sequence).isEmpty():
+    if QKeySequence(sequence).isEmpty() or QKeySequence(sequence)[0].key() == Qt.Key.Key_unknown:
         return None
     return sequence
 
@@ -130,6 +130,15 @@ class HotkeyService(QObject):
         self._wanted: dict[str, str] = {}
         self._paused = False
         self._backend = _create_backend(self._on_native)
+
+    def check_available(self, action_id: str, sequence: str) -> None:
+        existing = self._bindings.get(action_id)
+        if existing and existing.sequence == sequence:
+            return
+        native_id = self._next_id
+        self._next_id += 1
+        self._backend.register(native_id, *parse_hotkey(sequence))
+        self._backend.unregister(native_id)
 
     def set_paused(self, paused: bool) -> list[str]:
         """Temporarily release all hotkeys, e.g. while the user records a new one."""
@@ -558,3 +567,60 @@ def _qt_key_to_carbon(key: int) -> int:
     if key in extras:
         return extras[key]
     raise OSError("不支持该按键作为全局快捷键")
+
+class ShortcutRecorder(QObject):
+    """Capture the next chord before window shortcuts and focused controls."""
+    captured = Signal(str)
+    invalid = Signal(str)
+    activeChanged = Signal(bool)
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self.active = False
+
+    def start(self) -> None:
+        if not self.active:
+            self.active = True
+            self.activeChanged.emit(True)
+            QGuiApplication.instance().installEventFilter(self)
+
+    def stop(self) -> None:
+        if self.active:
+            self.active = False
+            QGuiApplication.instance().removeEventFilter(self)
+            self.activeChanged.emit(False)
+
+    def eventFilter(self, receiver, event):
+        kind = event.type()
+        if kind == QEvent.Type.ApplicationDeactivate:
+            self.stop()
+        if kind == QEvent.Type.ShortcutOverride:
+            event.accept()
+            return True
+        if kind != QEvent.Type.KeyPress:
+            return False
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self.stop()
+            return True
+        if event.isAutoRepeat() or key in (Qt.Key.Key_Control, Qt.Key.Key_Meta, Qt.Key.Key_Shift,
+                                           Qt.Key.Key_Alt, Qt.Key.Key_AltGr):
+            return True
+        mods = event.modifiers()
+        if sys.platform == "win32":
+            key = qt_key_from_windows_vk(event.nativeVirtualKey()) or key
+        elif sys.platform == "darwin":
+            # Qt maps the physical Command key to ControlModifier on macOS.
+            ctrl, meta = Qt.ControlModifier, Qt.MetaModifier
+            if bool(mods & ctrl) != bool(mods & meta):
+                mods ^= ctrl | meta
+        try:
+            if sys.platform == "win32":
+                _qt_key_to_windows_vk(key)
+            sequence = format_hotkey(mods, key)
+        except (ValueError, OSError):
+            self.invalid.emit("请使用修饰键加字母、数字或功能键，例如 Ctrl+Shift+S")
+            return True
+        self.stop()
+        self.captured.emit(sequence)
+        return True

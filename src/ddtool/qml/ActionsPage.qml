@@ -5,19 +5,22 @@ import QtQuick.Layouts
 ColumnLayout {
     id: view
     property string selectedKey: ""
-    property bool creating: false
+    property int filterMode: 0
+    property bool grid: false
+    signal runRequested(string key)
     property string selectedGroup: "u:"
     property var folded: ({})
-    property bool showDetails: workbench.layoutValue("detailsHidden") === 0
-    property bool recordingHotkey: false
-    onRecordingHotkeyChanged: workbench.setHotkeyRecording(recordingHotkey)
-    Component.onDestruction: if (recordingHotkey) workbench.setHotkeyRecording(false)
     property var items: workbench.actionItems
     readonly property var selected: items.find(item => item.key === selectedKey) || null
     readonly property bool readOnly: selected !== null && selected.preset
     readonly property var filtered: workbench.actionTree.filter(item => {
         const query = search.text.trim().toLocaleLowerCase()
-        if (query) return (item.name + " " + item.group + " " + (item.shell || "")).toLocaleLowerCase().includes(query)
+        if (filterMode || query || grid) {
+            if (item.groupRow) return false
+            if (filterMode === 1 && !workbench.favorites.includes(item.key)) return false
+            if (filterMode === 2 && !item.schedule && !item.runOnStartup) return false
+            return (item.name + " " + item.group + " " + item.shell).toLocaleLowerCase().includes(query)
+        }
         let parent = item.parentKey
         const tree = workbench.actionTree
         while (parent) {
@@ -36,32 +39,32 @@ ColumnLayout {
         "ddtool:lock-now": "shield"
     })
 
-    function setFields() {
-        const item = selected
-        recordingHotkey = false
-        location.text = item ? item.location : ""
-        command.text = item && !item.builtin ? item.command : ""
-        shell.currentIndex = workbench.mac ? 0 : item && item.shell === "powershell" ? 1 : 0
-        terminal.currentIndex = item ? Math.max(0, terminal.indexOfValue(item.terminal)) : 0
-        keepTerminal.checked = item ? item.keepTerminal : false
-        hotkeyField.text = item && item.hotkey ? workbench.hotkeyLabel(item.hotkey) : ""
+    function select(key) { selectedKey = key }
+    function edit(key, duplicate = false) {
+        const item = items.find(a => a.key === key)
+        if (item) editor.edit(item, item.menuPath, duplicate)
     }
-    function select(key) {
-        creating = false
-        selectedKey = key
-        setFields()
-    }
-    function applyHotkey(sequence) {
-        if (!selectedKey) return
-        const error = workbench.setActionHotkey(selectedKey, sequence)
-        recordingHotkey = false
-        if (error) {
-            notice.title = "无法绑定快捷键"
-            notice.message = error
-            notice.open()
-            return
+    ActionEditor {
+        id: editor
+        onSaved: key => {
+            view.resetFilter()
+            view.select(key)
+            const row = view.filtered.findIndex(a => a.key === key)
+            if (row >= 0) list.positionViewAtIndex(row, ListView.Contain)
         }
-        setFields()
+    }
+    Basic.Dialog {
+        id: preview
+        modal: true
+        width: 460
+        anchors.centerIn: Basic.Overlay.overlay
+        padding: 20
+        background: Rectangle { color: Theme.panel; radius: 12; border.color: Theme.line }
+        contentItem: ColumnLayout {
+            Text { Layout.fillWidth: true; text: view.selected?.name || ""; textFormat: Text.PlainText; font.pixelSize: 18; color: Theme.ink; elide: Text.ElideRight }
+            Text { Layout.fillWidth: true; text: view.selected?.command || ""; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; color: Theme.muted; font.family: Theme.mono }
+            WorkButton { text: "关闭"; Layout.alignment: Qt.AlignRight; onClicked: preview.close() }
+        }
     }
     function chooseRow(item) {
         if (item.groupRow) {
@@ -93,7 +96,7 @@ ColumnLayout {
         if (moved) selectedGroup = moved.groupRow ? moved.treeKey : moved.parentKey
         const index = filtered.findIndex(item => item.treeKey === result)
         if (index >= 0) list.positionViewAtIndex(index, ListView.Contain)
-        if (selected) setFields()
+
     }
     function canMoveInto(sourceKey, parentKey) {
         return sourceKey !== parentKey && !(sourceKey.startsWith("g:") && parentKey.startsWith(sourceKey + "/"))
@@ -116,60 +119,75 @@ ColumnLayout {
             groupMenu.popup(row, row.width / 2, row.height)
         } else {
             select(item.key)
-            actionMenu.popup(row, row.width / 2, row.height)
+            actionMenu.popup(row, Math.max(0, row.width - actionMenu.width), row.height)
         }
+    }
+    function resetFilter() {
+        grid = false
+        filterMode = 0
+        search.text = ""
     }
     function createAction() {
-        creating = true
-        showDetails = true
-        selectedKey = ""
-        setFields()
-        if (selectedGroup.startsWith("g:")) location.text = selectedGroup.substring(2) + "/"
-        location.forceActiveFocus()
+        editor.edit(null, selectedGroup.startsWith("g:") ? selectedGroup.slice(2) : "", false)
     }
-    function persist() {
-        workbench.saveLayoutValue("detailsHidden", showDetails ? 0 : 1)
-        if (showDetails) workbench.saveLayoutValue("details", Math.round(details.width))
-    }
-    Component.onCompleted: if (items.length) select(items[0].key)
-    Connections {
-        target: workbench
-        function onActionsChanged() {
-            if (!view.creating && !view.selected && view.items.length)
-                view.select(view.items[0].key)
-        }
-    }
-
     RowLayout {
-        Layout.fillWidth: true
-        Section {
-            Layout.fillWidth: true
-            title: "快捷操作"
+        Repeater {
+            model: ["全部", "收藏", "自动化"]
+            WorkButton {
+                required property int index
+                required property string modelData
+                text: modelData
+                quiet: view.filterMode !== index
+                enabled: view.filterMode !== index
+                opacity: 1
+                onClicked: view.filterMode = index
+            }
         }
-        WorkButton { quiet: true; text: view.showDetails ? "隐藏详情" : "显示详情"; onClicked: view.showDetails = !view.showDetails }
+        Field { id: search; Layout.fillWidth: true; placeholderText: "筛选操作"; Accessible.name: "筛选操作" }
         WorkButton { text: "新建分组"; quiet: true; iconName: "folder-plus"; onClicked: view.groupEditor("create", "", "") }
-        WorkButton { text: "新建操作"; iconName: "plus"; primary: true; onClicked: view.createAction() }
+        WorkButton { text: view.grid ? "列表" : "网格"; onClicked: view.grid = !view.grid }
     }
-
-    Basic.SplitView {
-        id: panes
+    GridView {
+        id: tiles
+        visible: view.grid
         Layout.fillWidth: true
         Layout.fillHeight: true
-        orientation: Qt.Horizontal
-        handle: Rectangle { implicitWidth: 9; color: Basic.SplitHandle.pressed ? Theme.accent : "transparent" }
+        clip: true
+        cellWidth: width / Math.max(1, Math.floor(width / 186))
+        cellHeight: 102
+        model: view.grid ? view.filtered : []
+        delegate: Rectangle {
+            required property var modelData
+            width: tiles.cellWidth - 10
+            height: tiles.cellHeight - 10
+            color: Theme.panel
+            radius: 10
+            border.color: Theme.line
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                Text { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight; font.pixelSize: 14 }
+                RowLayout {
+                    WorkButton { text: "运行"; enabled: !workbench.busy; onClicked: view.runRequested(modelData.key) }
+                    WorkButton { text: "编辑"; quiet: true; onClicked: view.edit(modelData.key) }
+                }
+            }
+        }
+    }
+    Item {
+        visible: !view.grid
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+
 
         Rectangle {
-            Basic.SplitView.fillWidth: true
-            Basic.SplitView.minimumWidth: 250
+            anchors.fill: parent
             color: Theme.canvas
             ColumnLayout {
                 anchors.fill: parent
                 anchors.rightMargin: 6
                 spacing: 10
-                RowLayout {
-                    Field { id: search; Layout.fillWidth: true; placeholderText: "搜索名称、分组或 Shell"; Accessible.name: "搜索快捷操作" }
-                    Text { text: view.filtered.length + " 项"; color: Theme.muted; font.pixelSize: 12 }
-                }
+
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
                 ListView {
                     id: list
@@ -301,6 +319,8 @@ ColumnLayout {
                         activeFocusOnTab: true
                         leftPadding: 8 + Math.min(modelData.depth, 7) * 13
                         onClicked: view.chooseRow(modelData)
+                        onDoubleClicked: if (!modelData.groupRow) view.edit(modelData.key)
+                        Keys.onSpacePressed: if (!modelData.groupRow) { view.select(modelData.key); preview.open() }
                         background: Rectangle {
                             radius: 6
                             color: row.dropPosition === "inside" ? Theme.accentWash : !row.modelData.groupRow && view.selectedKey === row.modelData.key ? Theme.accentWash : row.hovered ? Theme.hover : "transparent"
@@ -331,18 +351,33 @@ ColumnLayout {
                                 Layout.maximumWidth: row.width * 0.32
                                 elide: Text.ElideRight
                             }
+                            Text {
+                                visible: !row.modelData.groupRow && !!(row.modelData.runOnStartup || row.modelData.schedule)
+                                text: "自动"
+                                color: Theme.accent
+                                font.pixelSize: 12
+                            }
                             WorkButton {
-                                readonly property bool pinned: workbench.shellConfig.targets.includes("action:" + row.modelData.key)
                                 visible: !row.modelData.groupRow
-                                opacity: pinned || row.hovered || hovered || activeFocus || row.visualFocus ? 1 : 0
-                                Layout.preferredWidth: 28
-                                Layout.preferredHeight: 28
+                                text: workbench.favorites.includes(row.modelData.key) ? "★" : "☆"
+                                Accessible.name: "切换收藏"
                                 quiet: true
-                                Accessible.name: pinned ? "取消固定" : "固定到右键"
-                                Basic.ToolTip.visible: hovered
-                                Basic.ToolTip.text: Accessible.name
-                                iconName: pinned && (hovered || activeFocus) ? "pin-off" : "pin"
-                                onClicked: view.pin(row.modelData.key)
+                                onClicked: workbench.favorite(row.modelData.key)
+                            }
+                            WorkButton {
+                                visible: !row.modelData.groupRow
+                                text: "▶"
+                                Accessible.name: "运行 " + row.modelData.name
+                                quiet: true
+                                enabled: !workbench.busy
+                                onClicked: view.runRequested(row.modelData.key)
+                            }
+                            WorkButton {
+                                visible: !row.modelData.groupRow || !row.modelData.preset
+                                text: "•••"
+                                quiet: true
+                                Accessible.name: "更多操作"
+                                onClicked: view.rowMenu(row.modelData, row)
                             }
                             Rectangle {
                                 id: grip
@@ -350,7 +385,7 @@ ColumnLayout {
                                 Layout.preferredWidth: 24
                                 opacity: row.hovered || dragHandle.overGrip ? 1 : 0
                                 Layout.fillHeight: true
-                                visible: !row.modelData.preset && row.modelData.treeKey !== "u:" && !search.text.trim()
+                                visible: !view.filterMode && !row.modelData.preset && row.modelData.treeKey !== "u:" && !search.text.trim()
                                 color: row.hovered && dragHandle.overGrip ? Theme.hover : "transparent"
                                 radius: 6
                                 Icon { name: "grip-vertical"; tint: Theme.muted; anchors.centerIn: parent }
@@ -394,7 +429,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: list.dragging ? list.dropHint : search.text.trim()
                         ? "搜索时可右键选择“移动到分组”。"
-                        : "拖动行尾手柄排序，放到分组中间可移入。"
+                        : "双击编辑 · 空格预览 · 拖动行尾手柄排序"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: list.dragging && list.targetKey ? Theme.accent : Theme.muted
@@ -403,215 +438,6 @@ ColumnLayout {
             }
         }
 
-        Basic.ScrollView {
-            id: details
-            implicitHeight: 0
-            visible: view.showDetails
-            Basic.SplitView.minimumWidth: 270
-            Basic.SplitView.preferredWidth: Math.max(270, workbench.layoutValue("details"))
-            Basic.SplitView.maximumWidth: 620
-            padding: 15
-            clip: true
-            contentWidth: availableWidth
-            contentHeight: form.height
-            Basic.SplitView.minimumHeight: 0
-            background: Rectangle { color: Theme.panel; border.color: Theme.line; radius: 12 }
-            ColumnLayout {
-                id: form
-                width: details.availableWidth
-                height: Math.max(details.availableHeight, implicitHeight)
-                spacing: 6
-                visible: view.creating || view.selected !== null
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text { Layout.fillWidth: true; text: view.creating ? "新建操作" : view.selected ? view.selected.name : ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
-                    WorkButton { text: "运行"; visible: view.selected !== null; enabled: !workbench.busy; primary: true; onClicked: workbench.runAction(view.selectedKey) }
-                }
-                Text { text: "名称 / 分组路径"; color: Theme.muted; font.pixelSize: 12 }
-                Field { id: location; Layout.fillWidth: true; readOnly: view.readOnly; placeholderText: "例如：开发工具/打开文档"; Accessible.name: "操作名称及分组路径" }
-                RowLayout {
-                    visible: !view.selected || !view.selected.builtin
-                    Text { text: "Shell"; color: Theme.muted; font.pixelSize: 12 }
-                    Choice {
-                        id: shell
-                        Layout.fillWidth: true
-                        enabled: !view.readOnly
-                        Accessible.name: "Shell"
-                        model: workbench.mac ? [{"label": "zsh", "key": "zsh"}] : [{"label": "CMD", "key": "cmd"}, {"label": "PowerShell", "key": "powershell"}]
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    implicitHeight: 115
-                    Layout.minimumHeight: 75
-                    visible: !view.selected || !view.selected.builtin
-                    radius: 7
-                    color: Theme.inset
-                    border.color: command.activeFocus ? Theme.accent : Theme.line
-                    Basic.ScrollView {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        clip: true
-                        Basic.TextArea {
-                            id: command
-                            readOnly: view.readOnly
-                            placeholderText: "输入要运行的本地命令"
-                            placeholderTextColor: Theme.muted
-                            color: Theme.ink
-                            selectionColor: Theme.accent
-                            selectedTextColor: Theme.accentInk
-                            textFormat: TextEdit.PlainText
-                            font.family: Theme.mono
-                            font.pixelSize: 13
-                            wrapMode: TextEdit.WrapAnywhere
-                            padding: 10
-                            background: null
-                            Accessible.name: "操作命令"
-                        }
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: builtinText.implicitHeight + 27
-                    visible: view.selected !== null && view.selected.builtin
-                    color: Theme.accentWash
-                    radius: 7
-                    ColumnLayout {
-                        id: builtinText
-                        anchors.fill: parent
-                        anchors.margins: 13
-                        spacing: 5
-                        RowLayout {
-                            Icon { name: "shield"; size: 15; tint: Theme.accent }
-                            Text { text: "系统能力"; color: Theme.accent; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: view.selected && view.selected.command === "ddtool:keep-awake"
-                                  ? "打开电源与锁屏，选择防睡眠时长、黑屏选项和到期动作。"
-                                  : view.selected && view.selected.command === "ddtool:phone-screenshot"
-                                  ? "截取当前手机屏幕，并将图片复制到系统剪贴板。"
-                                  : view.selected && view.selected.command === "ddtool:lock-now"
-                                  ? "立即锁定当前用户会话。"
-                                  : "从现在起 1 小时后自动锁屏，再次运行会重新计时。"
-                            color: Theme.muted
-                            font.pixelSize: 13
-                            wrapMode: Text.Wrap
-                        }
-                    }
-                }
-                Toggle { id: keepTerminal; text: "在外部终端中运行"; enabled: !view.readOnly; visible: !view.selected || !view.selected.builtin }
-                Choice {
-                    id: terminal
-                    Layout.fillWidth: true
-                    enabled: !view.readOnly
-                    visible: workbench.mac && keepTerminal.visible && keepTerminal.checked
-                    Accessible.name: "终端应用"
-                    model: [{"label": "自动（优先 Ghostty）", "key": "auto"}, {"label": "Ghostty", "key": "ghostty"},
-                            {"label": "Terminal", "key": "terminal"}, {"label": "iTerm2", "key": "iterm2"}]
-                }
-                Text {
-                    visible: !view.creating
-                    text: "全局快捷键"
-                    color: Theme.muted
-                    font.pixelSize: 12
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !view.creating
-                    Field {
-                        id: hotkeyField
-                        Layout.fillWidth: true
-                        readOnly: true
-                        placeholderText: view.recordingHotkey ? "请按下组合键…" : "未绑定"
-                        Accessible.name: "全局快捷键"
-                        focus: view.recordingHotkey
-                        Keys.onPressed: event => {
-                            if (!view.recordingHotkey) return
-                            event.accepted = true
-                            if (event.key === Qt.Key_Escape) {
-                                view.recordingHotkey = false
-                                view.setFields()
-                                return
-                            }
-                            const sequence = workbench.sequenceFromKeyEvent(event.key, event.modifiers, event.nativeScanCode)
-                            if (sequence) view.applyHotkey(sequence)
-                        }
-                    }
-                    WorkButton {
-                        text: view.recordingHotkey ? "取消" : "录制"
-                        onClicked: {
-                            if (view.recordingHotkey) {
-                                view.recordingHotkey = false
-                                view.setFields()
-                            } else {
-                                view.recordingHotkey = true
-                                hotkeyField.forceActiveFocus()
-                            }
-                        }
-                    }
-                    WorkButton {
-                        text: "清除"
-                        enabled: !!hotkeyField.text
-                        quiet: true
-                        onClicked: view.applyHotkey("")
-                    }
-                }
-                Rectangle { visible: !view.creating; Layout.fillWidth: true; height: 1; color: Theme.line }
-                Text {
-                    visible: !view.creating
-                    text: "自动运行"
-                    color: Theme.muted
-                    font.pixelSize: 12
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !view.creating
-                    Text {
-                        Layout.fillWidth: true
-                        text: view.automationSummary()
-                        textFormat: Text.PlainText
-                        color: view.selected && (view.selected.runOnStartup || view.selected.schedule) ? Theme.ink : Theme.muted
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                    }
-                    WorkButton {
-                        objectName: "automationButton"
-                        text: "设置"
-                        onClicked: automation.openFor(view.selected)
-                    }
-                }
-                Item { Layout.fillHeight: true; visible: view.selected !== null && view.selected.builtin }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !view.readOnly
-                    WorkButton { text: "删除"; danger: true; quiet: true; visible: !view.creating; onClicked: view.askDelete() }
-                    Item { Layout.fillWidth: true }
-                    WorkButton {
-                        text: "保存操作"
-                        primary: true
-                        onClicked: {
-                            const key = workbench.saveAction(view.selectedKey, location.text, command.text, shell.currentValue, terminal.currentValue, keepTerminal.checked)
-                            if (key) view.select(key)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    function automationSummary() {
-        const item = selected
-        if (!item) return ""
-        const parts = []
-        if (item.runOnStartup) parts.push("应用启动时运行")
-        if (item.schedule) parts.push("定时：" + item.scheduleLabel)
-        return parts.length ? parts.join(" · ") : "未开启"
-    }
-    AutomationDialog {
-        id: automation
-        onSaved: view.setFields()
     }
 
     function askDelete() {
@@ -627,11 +453,6 @@ ColumnLayout {
         confirmText: "删除"
         onAccepted: workbench.deleteAction(actionKey)
     }
-    function pin(key) {
-        const error = workbench.toggleShellPin(key)
-        if (error) { notice.message = error; notice.open() }
-    }
-    Prompt { id: notice; title: "无法固定"; confirmText: "知道了"; onAccepted: notice.title = "无法固定" }
     Basic.Dialog {
         id: groupDialog
         property string operation
@@ -652,7 +473,7 @@ ColumnLayout {
                     primary: true
                     onClicked: {
                         const result = workbench.editGroup(groupDialog.groupKey, groupName.text, groupDialog.operation)
-                        if (result) { view.selectedGroup = result; groupDialog.close(); if (view.selected) view.setFields() }
+                        if (result) { view.selectedGroup = result; groupDialog.close() }
                     }
                 }
             }
@@ -707,8 +528,10 @@ ColumnLayout {
             contentItem: Text { text: menuItem.text; color: Theme.ink; verticalAlignment: Text.AlignVCenter; opacity: menuItem.enabled ? 1 : 0.38 }
             background: Rectangle { color: menuItem.highlighted || menuItem.hovered ? Theme.hover : "transparent"; radius: 4 }
         }
-        Basic.Action { text: "运行"; enabled: !workbench.busy; onTriggered: workbench.runAction(view.selectedKey) }
-        Basic.Action { text: "查看详情"; onTriggered: view.showDetails = true }
+        Basic.Action { text: "运行"; enabled: !workbench.busy; onTriggered: view.runRequested(view.selectedKey) }
+        Basic.Action { text: "编辑"; onTriggered: view.edit(view.selectedKey) }
+        Basic.Action { text: "复制为新操作"; enabled: !!view.selected && !view.selected.builtin; onTriggered: view.edit(view.selectedKey, true) }
+        Basic.Action { text: workbench.favorites.includes(view.selectedKey) ? "取消收藏" : "收藏"; onTriggered: workbench.favorite(view.selectedKey) }
         Basic.Action { text: "移动到分组…"; enabled: !view.readOnly; onTriggered: view.chooseDestination("a:" + view.selectedKey) }
         Basic.Action { text: "上移"; enabled: !view.readOnly; onTriggered: workbench.moveAction(view.selectedKey, -1) }
         Basic.Action { text: "下移"; enabled: !view.readOnly; onTriggered: workbench.moveAction(view.selectedKey, 1) }

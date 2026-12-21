@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 ColumnLayout {
     id: view
+    signal requestLock()
     spacing: 15
     Section {
         Layout.fillWidth: true
@@ -81,7 +82,7 @@ ColumnLayout {
             }
             ColumnLayout {
                 spacing: 8
-                WorkButton { text: "立即锁屏"; primary: true; onClicked: workbench.lockNow() }
+                WorkButton { text: "立即锁屏"; primary: true; onClicked: view.requestLock() }
                 WorkButton { text: "设为 1 小时"; onClicked: workbench.postponeLock() }
             }
         }
