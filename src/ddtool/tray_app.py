@@ -523,6 +523,19 @@ def ui_smoke_test() -> int:
             tile = visual_child(window.contentItem(), "toolTile:" + created["key"])
             if not tile or tile.height() > 80 or not visual_child(window.contentItem(), "toolGroup:g:自动化"):
                 warnings.append("The new automation was not shown in the compact grouped grid.")
+            with patch.object(bridge, "_run_action") as execute:
+                prompt = window.findChild(QObject, "toolRunConfirm")
+                click_control("toolTile:" + created["key"])
+                if not prompt.property("visible") or execute.called:
+                    warnings.append("A tool card did not wait for confirmation.")
+                QTest.keyClick(window, Qt.Key_Escape)
+                QTest.qWait(100)
+                if prompt.property("visible") or execute.called:
+                    warnings.append("Cancelling a tool card failed.")
+                click_control("toolTile:" + created["key"])
+                QMetaObject.invokeMethod(prompt, "accept")
+                if execute.call_count != 1 or execute.call_args.args[0].id != created["key"]:
+                    warnings.append("Confirming a card did not run the selected tool exactly once.")
             bridge.deleteAction(created["key"])
         if "kjjp" not in bridge.searchTerms("快捷截屏", ""):
             warnings.append("Pinyin initials were not indexed.")

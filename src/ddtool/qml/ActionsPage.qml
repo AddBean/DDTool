@@ -31,7 +31,29 @@ ColumnLayout {
         if (organizing) {
             if (!item.preset) checkedKeys = checkedKeys.includes(item.key)
                 ? checkedKeys.filter(k => k !== item.key) : checkedKeys.concat(item.key)
-        } else if (!workbench.busy) runRequested(item.key)
+        } else if (!workbench.busy && !runConfirm.visible) {
+            if (item.command === "ddtool:lock-now") {
+                runRequested(item.key) // Main.qml provides the lock-specific confirmation.
+                return
+            }
+            runConfirm.target = item
+            runConfirm.open()
+        }
+    }
+    Prompt {
+        id: runConfirm
+        objectName: "toolRunConfirm"
+        property var target: null
+        title: "确认运行工具？"
+        message: target ? "将运行「" + target.name + "」" : ""
+        confirmText: "确认运行"
+        focus: true
+        onAccepted: {
+            const current = view.items.find(item => item.key === target.key)
+            if (current && current.command === target.command && !workbench.busy)
+                view.runRequested(current.key)
+        }
+        onClosed: target = null
     }
     signal runRequested(string key)
     property string selectedGroup: "u:"
@@ -521,7 +543,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: list.dragging ? list.dropHint : view.organizing ? "点击选中 · 拖动行尾手柄排序或移入左侧分组" : search.text.trim()
                         ? "搜索时可右键选择“移动到分组”。"
-                        : "单击运行 · 空格预览 · 右键管理"
+                        : "单击确认后运行 · 空格预览 · 右键管理"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: list.dragging && list.targetKey ? Theme.accent : Theme.muted
