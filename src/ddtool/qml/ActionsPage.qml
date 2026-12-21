@@ -10,6 +10,8 @@ ColumnLayout {
     property var folded: ({})
     property bool showDetails: workbench.layoutValue("detailsHidden") === 0
     property bool recordingHotkey: false
+    onRecordingHotkeyChanged: workbench.setHotkeyRecording(recordingHotkey)
+    Component.onDestruction: if (recordingHotkey) workbench.setHotkeyRecording(false)
     property var items: workbench.actionItems
     readonly property var selected: items.find(item => item.key === selectedKey) || null
     readonly property bool readOnly: selected !== null && selected.preset
@@ -517,7 +519,7 @@ ColumnLayout {
                                 view.setFields()
                                 return
                             }
-                            const sequence = workbench.sequenceFromKeyEvent(event.key, event.modifiers)
+                            const sequence = workbench.sequenceFromKeyEvent(event.key, event.modifiers, event.nativeScanCode)
                             if (sequence) view.applyHotkey(sequence)
                         }
                     }
@@ -548,6 +550,29 @@ ColumnLayout {
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
+                Text {
+                    visible: !view.creating
+                    text: "自动运行"
+                    color: Theme.muted
+                    font.pixelSize: 12
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !view.creating
+                    Text {
+                        Layout.fillWidth: true
+                        text: view.automationSummary()
+                        textFormat: Text.PlainText
+                        color: view.selected && (view.selected.runOnStartup || view.selected.schedule) ? Theme.ink : Theme.muted
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    WorkButton {
+                        objectName: "automationButton"
+                        text: "设置"
+                        onClicked: automation.openFor(view.selected)
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     visible: !view.readOnly
@@ -564,6 +589,19 @@ ColumnLayout {
                 }
             }
         }
+    }
+
+    function automationSummary() {
+        const item = selected
+        if (!item) return ""
+        const parts = []
+        if (item.runOnStartup) parts.push("应用启动时运行")
+        if (item.schedule) parts.push("定时：" + item.scheduleLabel)
+        return parts.length ? parts.join(" · ") : "未开启"
+    }
+    AutomationDialog {
+        id: automation
+        onSaved: view.setFields()
     }
 
     function askDelete() {

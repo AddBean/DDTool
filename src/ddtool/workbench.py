@@ -13,14 +13,14 @@ from threading import Event
 from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from ddtool import autostart, quick_actions as actions, updates
+from ddtool import autostart, cron, quick_actions as actions, updates
 from ddtool.action_hierarchy import ActionHierarchy, builtin_group
 from ddtool.config import (
     AppConfig, build_export_payload, get_config_dir, load_config, parse_import_payload, save_config,
 )
 from ddtool.keep_awake import DURATION_PRESETS, END_ACTION_LABELS, EndAction, KeepAwakeController
 from ddtool.notices import Reporter
-from ddtool.hotkeys import normalize_hotkey
+from ddtool.hotkeys import normalize_hotkey, qt_key_from_windows_vk
 from ddtool.phone_forward import ForwardController
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
@@ -49,6 +49,7 @@ class Workbench(QObject):
     _reported = Signal(str, str)
     _finished = Signal()
     _screenshotReady = Signal(object)
+    hotkeyRecordingChanged = Signal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -83,6 +84,9 @@ class Workbench(QObject):
         self._screenshotReady.connect(self._apply_phone_screenshot, Qt.ConnectionType.QueuedConnection)
         self._timer = QTimer(self, interval=1000, timeout=self._tick_power)
         self._power = self.keep_awake.status()
+        self._auto_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddtool-auto")
+        self._last_schedule_minute: datetime | None = None
+        self._schedule_timer = QTimer(self, interval=5000, timeout=self._tick_schedule)
         self.refresh_actions()
 
     @Property("QVariantList", notify=actionsChanged)
@@ -92,7 +96,8 @@ class Workbench(QObject):
                 "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
                 "location": actions.action_full_path(action), "command": action.command,
                 "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
-                "hotkey": action.hotkey,
+                "hotkey": action.hotkey, "runOnStartup": action.run_on_startup, "schedule": action.schedule,
+                "scheduleLabel": cron.describe(action.schedule) if action.schedule else "",
                 "preset": action.id.startswith("preset-"), "builtin": action.command.startswith("ddtool:"),
             }
             for action in self._actions
@@ -521,6 +526,7 @@ class Workbench(QObject):
 
     def refresh_actions(self) -> None:
         self._actions = actions.load_quick_actions()
+        self._sync_schedule_timer()
         self.actionsChanged.emit()
 
     def tray_tree(self) -> actions.MenuTree:
@@ -620,11 +626,20 @@ class Workbench(QObject):
             )
         return normalized.replace("Meta+", "Win+")
 
-    @Slot(int, int, result=str)
-    def sequenceFromKeyEvent(self, key: int, modifiers: int) -> str:
+    @Slot(bool)
+    def setHotkeyRecording(self, recording: bool) -> None:
+        self.hotkeyRecordingChanged.emit(recording)
+
+    @Slot(int, int, int, result=str)
+    def sequenceFromKeyEvent(self, key: int, modifiers: int, scan_code: int = 0) -> str:
         from PySide6.QtCore import Qt
         from ddtool.hotkeys import format_hotkey
 
+        if sys.platform == "win32" and scan_code:
+            import ctypes
+
+            vk = ctypes.windll.user32.MapVirtualKeyW(scan_code, 1)  # MAPVK_VSC_TO_VK
+            key = qt_key_from_windows_vk(vk) or key
         if key in {
             int(Qt.Key.Key_Control), int(Qt.Key.Key_Shift), int(Qt.Key.Key_Alt),
             int(Qt.Key.Key_Meta), int(Qt.Key.Key_unknown),
@@ -635,13 +650,68 @@ class Workbench(QObject):
         except ValueError:
             return ""
 
+    @Slot(str, bool, str, result=str)
+    def setActionAutomation(self, key: str, run_on_startup: bool, schedule: str) -> str:
+        try:
+            if not any(entry.id == key for entry in self._actions):
+                raise ValueError("该操作已不存在。")
+            expression = cron.validate(schedule) if schedule.strip() else ""
+            if actions.set_action_fields(key, run_on_startup=run_on_startup, schedule=expression) is None:
+                raise ValueError("该操作已不存在。")
+        except (OSError, ValueError) as exc:
+            self._record("error", str(exc))
+            return str(exc)
+        self.refresh_actions()
+        self._record("info", "自动运行设置已更新")
+        return ""
+
+    @Slot(str, result="QVariantMap")
+    def cronPreview(self, expression: str) -> dict:
+        try:
+            runs = cron.next_runs(" ".join(expression.split()), 3)
+        except ValueError as exc:
+            return {"valid": False, "label": "", "message": str(exc)}
+        weekdays = "一二三四五六日"
+        times = "；".join(f"{run:%m-%d} 周{weekdays[run.weekday()]} {run:%H:%M}" for run in runs)
+        return {"valid": True, "label": cron.describe(expression),
+                "message": f"接下来：{times}" if times else "未来 5 年内不会触发"}
+
+    def run_startup_actions(self) -> None:
+        for action in [entry for entry in self._actions if entry.run_on_startup]:
+            self._record("info", f"启动时运行：{action.name}")
+            self._run_action(action, automatic=True)
+
+    def _tick_schedule(self) -> None:
+        minute = datetime.now().replace(second=0, microsecond=0)
+        if minute == self._last_schedule_minute:
+            return
+        self._last_schedule_minute = minute
+        for action in self._actions:
+            if not action.schedule:
+                continue
+            try:
+                due = cron.CronExpression.parse(action.schedule).matches(minute)
+            except ValueError:
+                continue
+            if due:
+                self._record("info", f"定时运行：{action.name}")
+                self._run_action(action, automatic=True)
+
+    def _sync_schedule_timer(self) -> None:
+        if any(action.schedule for action in self._actions):
+            if not self._schedule_timer.isActive():
+                self._last_schedule_minute = datetime.now().replace(second=0, microsecond=0)
+                self._schedule_timer.start()
+        else:
+            self._schedule_timer.stop()
+
     @Slot(str)
     def runAction(self, key: str) -> None:
         action = next((action for action in self._actions if action.id == key), None)
         if action is not None:
             self._run_action(action)
 
-    def _run_action(self, action: actions.QuickAction, folder: Path | None = None) -> None:
+    def _run_action(self, action: actions.QuickAction, folder: Path | None = None, *, automatic: bool = False) -> None:
         if action.command == actions.BUILTIN_COMMAND_KEEP_AWAKE:
             self.navigate.emit("power")
         elif action.command == actions.BUILTIN_COMMAND_POSTPONE_LOCK:
@@ -662,7 +732,10 @@ class Workbench(QObject):
                     self._reported.emit("error", "\n".join(errors))
                 else:
                     self._reported.emit("info", f"已发起：{action.name}（不跟踪命令退出状态）")
-            self._submit(action.name, run)
+            if automatic:
+                self._auto_executor.submit(run)
+            else:
+                self._submit(action.name, run)
 
     @Slot(str)
     def runDevice(self, operation: str) -> None:
@@ -808,7 +881,9 @@ class Workbench(QObject):
 
     def close(self) -> None:
         self._timer.stop()
+        self._schedule_timer.stop()
         self._cancel_update.set()
+        self._auto_executor.shutdown(wait=False, cancel_futures=True)
         self._executor.shutdown(wait=True, cancel_futures=True)
         self._update_executor.shutdown(wait=False, cancel_futures=True)
         callbacks = [self.lock_screen.cancel, self.keep_awake.stop, self.mirror.stop, self.forward.stop]

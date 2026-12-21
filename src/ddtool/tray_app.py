@@ -55,6 +55,7 @@ class Desktop:
         try:
             self.hotkeys = HotkeyService(app)
             self.hotkeys.activated.connect(self.bridge.runAction)
+            self.bridge.hotkeyRecordingChanged.connect(self._pause_hotkeys)
         except OSError:
             self.hotkeys = None
         self._rebuild_menu()
@@ -108,6 +109,11 @@ class Desktop:
         for message in errors:
             self.bridge._record("error", f"全局快捷键注册失败：{message}")
 
+    def _pause_hotkeys(self, paused: bool) -> None:
+        if self.hotkeys is not None:
+            for message in self.hotkeys.set_paused(paused):
+                self.bridge._record("error", f"全局快捷键注册失败：{message}")
+
     def _run_device(self, operation: str) -> None:
         self.show("activity")
         self.bridge.runDevice(operation)
@@ -159,6 +165,7 @@ def main() -> int:
     if not desktop.window.isVisible() and not desktop.window.property("canHide"):
         desktop.show()
     QTimer.singleShot(2500, desktop.bridge.auto_check_updates)
+    QTimer.singleShot(3000, desktop.bridge.run_startup_actions)
     try:
         return app.exec()
     finally:
@@ -217,6 +224,8 @@ def ui_smoke_test() -> int:
                 warnings.append("The shortcut did not receive the folder context.")
         window.setProperty("page", "actions")
         app.processEvents()
+        if window.findChild(QObject, "automationDialog") is None:
+            warnings.append("The automation dialog was not created.")
         group_key = bridge.editGroup("", "拖拽目标", "create")
         app.processEvents()
 

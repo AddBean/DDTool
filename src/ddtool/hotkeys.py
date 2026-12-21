@@ -127,10 +127,25 @@ class HotkeyService(QObject):
         self._bindings: dict[str, _Binding] = {}
         self._by_native: dict[int, str] = {}
         self._next_id = 1
+        self._wanted: dict[str, str] = {}
+        self._paused = False
         self._backend = _create_backend(self._on_native)
+
+    def set_paused(self, paused: bool) -> list[str]:
+        """Temporarily release all hotkeys, e.g. while the user records a new one."""
+        if paused == self._paused:
+            return []
+        self._paused = paused
+        if paused:
+            self.clear()
+            return []
+        return self.sync(self._wanted)
 
     def sync(self, bindings: dict[str, str]) -> list[str]:
         """Apply action_id -> sequence map. Returns human-readable errors."""
+        self._wanted = dict(bindings)
+        if self._paused:
+            return []
         errors: list[str] = []
         desired: dict[str, str] = {}
         for action_id, raw in bindings.items():
@@ -147,13 +162,12 @@ class HotkeyService(QObject):
                 continue
             seen[sequence] = action_id
 
-        current = {binding.action_id: binding.sequence for binding in self._bindings.values()}
-        for action_id, sequence in list(self._bindings.items()):
-            if desired.get(action_id) != sequence:
+        for action_id, binding in list(self._bindings.items()):
+            if desired.get(action_id) != binding.sequence:
                 self._unregister(action_id)
 
         for action_id, sequence in desired.items():
-            if current.get(action_id) == sequence and action_id in self._bindings:
+            if action_id in self._bindings:
                 continue
             try:
                 self._register(action_id, sequence)
@@ -229,9 +243,7 @@ class _WindowsBackend(_Backend):
         self._wintypes = wintypes
 
     def register(self, native_id: int, mods: Qt.KeyboardModifier, key: int) -> None:
-        import ctypes
-
-        flags = 0
+        flags = 0x4000  # MOD_NOREPEAT
         if mods & Qt.KeyboardModifier.AltModifier:
             flags |= 0x0001
         if mods & Qt.KeyboardModifier.ControlModifier:
@@ -257,9 +269,9 @@ class _WindowsHotkeyFilter(QAbstractNativeEventFilter):
         self._callback = callback
 
     def nativeEventFilter(self, eventType, message):  # noqa: N802
-        if eventType not in {b"windows_generic_MSG", b"windows_dispatcher_MSG", "windows_generic_MSG", "windows_dispatcher_MSG"}:
+        # PySide6 passes a QByteArray, which hashes differently from bytes.
+        if not is_windows_message_event(eventType):
             return False, 0
-        import ctypes
         from ctypes import wintypes
 
         msg = wintypes.MSG.from_address(int(message))
@@ -267,6 +279,23 @@ class _WindowsHotkeyFilter(QAbstractNativeEventFilter):
             self._callback(int(msg.wParam))
             return True, 0
         return False, 0
+
+
+def is_windows_message_event(event_type) -> bool:
+    try:
+        name = bytes(event_type)
+    except TypeError:
+        name = str(event_type).encode()
+    return name in {b"windows_generic_MSG", b"windows_dispatcher_MSG"}
+
+
+def qt_key_from_windows_vk(vk: int) -> int:
+    """Map layout-independent Windows virtual keys back to Qt keys (e.g. Shift+1 → Key_1)."""
+    if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
+        return vk
+    if 0x70 <= vk <= 0x87:
+        return int(Qt.Key.Key_F1) + vk - 0x70
+    return 0
 
 
 def _qt_key_to_windows_vk(key: int) -> int:

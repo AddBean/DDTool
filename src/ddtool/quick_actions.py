@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import tempfile
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,8 @@ class QuickAction:
     shell: str = DEFAULT_SHELL
     terminal: str = TERMINAL_AUTO
     hotkey: str = ""
+    run_on_startup: bool = False
+    schedule: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "QuickAction | None":
@@ -82,6 +84,8 @@ class QuickAction:
             shell=shell,
             terminal=_normalize_terminal(data.get("terminal")),
             hotkey=str(data.get("hotkey") or "").strip(),
+            run_on_startup=bool(data.get("run_on_startup", False)),
+            schedule=" ".join(str(data.get("schedule") or "").split()),
         )
 
 
@@ -294,16 +298,7 @@ def _relocate_presets(actions: list[QuickAction]) -> tuple[list[QuickAction], bo
     for action in actions:
         preset = presets.get(action.id)
         if preset is not None and action.menu_path == "":
-            action = QuickAction(
-                id=action.id,
-                name=action.name,
-                command=action.command,
-                keep_terminal=action.keep_terminal,
-                menu_path=preset.menu_path,
-                shell=action.shell,
-                terminal=action.terminal,
-                hotkey=action.hotkey,
-            )
+            action = replace(action, menu_path=preset.menu_path)
             changed = True
         updated.append(action)
     return updated, changed
@@ -319,16 +314,7 @@ def _migrate_system_menu_name(actions: list[QuickAction]) -> tuple[list[QuickAct
         path = action.menu_path
         if path == legacy or path.startswith(f"{legacy}/"):
             new_path = target + path[len(legacy) :]
-            action = QuickAction(
-                id=action.id,
-                name=action.name,
-                command=action.command,
-                keep_terminal=action.keep_terminal,
-                menu_path=new_path,
-                shell=action.shell,
-                terminal=action.terminal,
-                hotkey=action.hotkey,
-            )
+            action = replace(action, menu_path=new_path)
             changed = True
         updated.append(action)
     return updated, changed
@@ -424,15 +410,14 @@ def update_quick_action(
         if action.id != action_id:
             actions.append(action)
             continue
-        updated = QuickAction(
-            id=action.id,
+        updated = replace(
+            action,
             name=name,
             command=_normalize_command(command),
             keep_terminal=keep_terminal,
             menu_path=menu_path,
             shell=_normalize_shell(shell),
             terminal=_normalize_terminal(terminal),
-            hotkey=action.hotkey,
         )
         actions.append(updated)
     if updated is None:
@@ -442,23 +427,16 @@ def update_quick_action(
 
 
 def set_action_hotkey(action_id: str, hotkey: str) -> QuickAction | None:
+    return set_action_fields(action_id, hotkey=hotkey)
+
+
+def set_action_fields(action_id: str, **changes: Any) -> QuickAction | None:
     updated: QuickAction | None = None
     actions: list[QuickAction] = []
     for action in load_quick_actions():
-        if action.id != action_id:
-            actions.append(action)
-            continue
-        updated = QuickAction(
-            id=action.id,
-            name=action.name,
-            command=action.command,
-            keep_terminal=action.keep_terminal,
-            menu_path=action.menu_path,
-            shell=action.shell,
-            terminal=action.terminal,
-            hotkey=hotkey,
-        )
-        actions.append(updated)
+        if action.id == action_id:
+            action = updated = replace(action, **changes)
+        actions.append(action)
     if updated is None:
         return None
     save_quick_actions(actions)
@@ -489,16 +467,7 @@ def replace_custom_order(custom: list[QuickAction]) -> None:
             continue
         seen.add(action.id)
         if original.menu_path != action.menu_path:
-            original = QuickAction(
-                id=original.id,
-                name=original.name,
-                command=original.command,
-                keep_terminal=original.keep_terminal,
-                menu_path=action.menu_path,
-                shell=original.shell,
-                terminal=original.terminal,
-                hotkey=original.hotkey,
-            )
+            original = replace(original, menu_path=action.menu_path)
         ordered.append(original)
     for action in current:
         if action.id not in preset_ids and action.id not in seen:

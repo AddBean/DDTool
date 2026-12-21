@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,6 +95,36 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(preset["hotkey"], "Meta+Shift+1")
         self.assertIn("重复", self.bridge.setActionHotkey(action, "Meta+Shift+1"))
         self.assertEqual(self.bridge.setActionHotkey(action, ""), "")
+
+    def test_automation_settings_persist_and_trigger_runs(self) -> None:
+        action = self.bridge.saveAction("", "开发/自动任务", "echo auto", "zsh", "auto", False)
+        self.bridge.setActionHotkey(action, "Ctrl+Shift+A")
+        self.assertIn("5 段", self.bridge.setActionAutomation(action, True, "0 9 * *"))
+        self.assertEqual(self.bridge.setActionAutomation(action, True, " 0  9 * * 1-5 "), "")
+        item = next(entry for entry in self.bridge.actionItems if entry["key"] == action)
+        self.assertEqual((item["runOnStartup"], item["schedule"], item["hotkey"]), (True, "0 9 * * 1-5", "Ctrl+Shift+A"))
+        self.bridge.saveAction(action, "开发/自动任务", "echo changed", "zsh", "auto", False)
+        item = next(entry for entry in self.bridge.actionItems if entry["key"] == action)
+        self.assertEqual(item["schedule"], "0 9 * * 1-5")
+        self.assertTrue(self.bridge._schedule_timer.isActive())
+        self.assertTrue(self.bridge.cronPreview("*/5 * * * *")["valid"])
+        self.assertFalse(self.bridge.cronPreview("99 * * * *")["valid"])
+
+        with patch.object(self.bridge, "_run_action") as run:
+            self.bridge.run_startup_actions()
+            self.assertEqual([call.args[0].id for call in run.call_args_list], [action])
+            run.reset_mock()
+            monday = datetime(2026, 12, 21, 9, 0, 20)
+            with patch("ddtool.workbench.datetime") as clock:
+                clock.now.return_value = monday
+                self.bridge._last_schedule_minute = None
+                self.bridge._tick_schedule()
+                self.bridge._tick_schedule()
+            self.assertEqual([call.args[0].id for call in run.call_args_list], [action])
+            self.assertTrue(run.call_args.kwargs["automatic"])
+
+        self.assertEqual(self.bridge.setActionAutomation(action, False, ""), "")
+        self.assertFalse(self.bridge._schedule_timer.isActive())
 
     def test_phone_screenshot_copies_on_gui_thread(self) -> None:
         png = b"\x89PNG\r\n\x1a\n" + b"x"
