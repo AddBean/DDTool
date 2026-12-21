@@ -13,6 +13,7 @@ Basic.ApplicationWindow {
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
     height: Math.min(Math.max(minimumHeight, workbench.layoutValue("height")), Math.max(minimumHeight, Screen.desktopAvailableHeight))
     color: Theme.canvas
+    property bool recording: false
     property bool canHide: false
     property string page: "actions"
     property var history: ["actions"]
@@ -49,6 +50,7 @@ Basic.ApplicationWindow {
     }
     Connections {
         target: workbench
+        function onHotkeyRecordingChanged(active) { window.recording = active }
         function onShellRunRequested(name, directory) {
             shellRunPrompt.message = name + "\n\n工作目录：" + directory
             shellRunPrompt.open()
@@ -122,9 +124,9 @@ Basic.ApplicationWindow {
     Binding { target: Theme; property: "accentName"; value: workbench.accent }
     Binding { target: Theme; property: "compact"; value: workbench.compact }
     Timer { id: saveTimer; interval: 350; onTriggered: window.persist() }
-    Shortcut { sequence: "Ctrl+K"; onActivated: window.openPalette() }
-    Shortcut { sequences: [StandardKey.Close]; onActivated: window.close() }
-    Shortcut { sequences: [StandardKey.Quit]; onActivated: { window.persist(); window.quitRequested() } }
+    Shortcut { enabled: !window.recording; sequence: "Ctrl+K"; onActivated: window.openPalette() }
+    Shortcut { enabled: !window.recording; sequences: [StandardKey.Close]; onActivated: window.close() }
+    Shortcut { enabled: !window.recording; sequences: [StandardKey.Quit]; onActivated: { window.persist(); window.quitRequested() } }
 
     ColumnLayout {
         anchors.fill: parent

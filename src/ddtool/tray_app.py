@@ -322,9 +322,13 @@ def ui_smoke_test() -> int:
             button = visual_child(window.contentItem(), name)
             if button is None:
                 raise RuntimeError(f"Missing control {name}")
+            # Popup and ScrollView content may still be moving after opening.
+            QTest.qWait(120)
             point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=point)
-            QTest.qWait(35)
+            QTest.qWait(80)
+            if name == "recordChord" and not bridge.recorder.active:
+                warnings.append(f"Recorder did not start on click at {point}, button visible={button.isVisible()}.")
 
         library.setProperty("organizing", False)
         window.resize(900, 560)
@@ -337,7 +341,7 @@ def ui_smoke_test() -> int:
         QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
         expected = "Meta+K" if bridge.mac else "Ctrl+K"
         if editor.property("hotkey") != expected or bridge.recorder.active:
-            warnings.append("Recording Ctrl+K did not take precedence over search.")
+            warnings.append(f"Expected {expected}, got {editor.property('hotkey')!r}, recording={bridge.recorder.active}.")
         click_control("recordChord")
         QTest.keyClick(window, Qt.Key.Key_Escape)
         if bridge.recorder.active or editor.property("hotkey") != expected or command.property("text") != "echo draft":

@@ -16,6 +16,7 @@ jobs:
       PYTHONPATH: src
       PIP_INDEX_URL: https://pypi.org/simple
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
