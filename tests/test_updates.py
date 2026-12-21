@@ -22,7 +22,7 @@ class UpdateTests(unittest.TestCase):
                 patch("ssl.create_default_context", return_value=context), \
                 patch.object(context, "load_verify_locations") as load:
             self.assertIs(download_context(), context)
-            load.assert_called_once_with(cafile="/etc/ssl/cert.pem")
+            load.assert_called_once_with(cafile=str(Path("/etc/ssl/cert.pem")))
             self.assertTrue(context.check_hostname)
             self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
