@@ -6,6 +6,7 @@ Basic.ScrollView {
     id: root
     objectName: "mirrorConnect"
     property int mode: 0
+    readonly property bool chosen: mirrorView.selected >= 0
     readonly property bool apple: mode === 2
     readonly property bool available: !workbench.busy && !workbench.mirroring && !mirrorView.recording
     clip: true
@@ -54,6 +55,14 @@ Basic.ScrollView {
                 onClicked: workbench.checkPhone()
             }
         }
+        Choice {
+            visible: !root.apple && mirrorView.devices.length > 1
+            Layout.fillWidth: true
+            model: mirrorView.devices
+            currentIndex: mirrorView.selected
+            displayText: currentIndex < 0 ? "请选择要镜像的手机" : currentText
+            onActivated: i => mirrorView.selectDevice(i)
+        }
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: Math.max(178, info.implicitHeight + 42)
@@ -87,7 +96,7 @@ Basic.ScrollView {
                     x: 24; y: parent.height / 2 - 21
                     color: Theme.accent; border.width: 3; border.color: Theme.panel
                     Rectangle { anchors.centerIn: parent; width: 14; height: 3; radius: 2; color: Theme.accentInk; anchors.verticalCenterOffset: -35 }
-                    Icon { anchors.centerIn: parent; size: 21; tint: Theme.accentInk; name: !root.apple && workbench.connected ? "check" : "arrow-up-right" }
+                    Icon { anchors.centerIn: parent; size: 21; tint: Theme.accentInk; name: !root.apple && root.chosen ? "check" : "arrow-up-right" }
                 }
             }
             ColumnLayout {
@@ -96,31 +105,32 @@ Basic.ScrollView {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - 246; spacing: 10
                 RowLayout {
-                    Rectangle { width: 8; height: 8; radius: 4; color: !root.apple && workbench.connected ? Theme.accent : Theme.muted }
+                    Rectangle { width: 8; height: 8; radius: 4; color: !root.apple && root.chosen ? Theme.accent : Theme.muted }
                     Text {
                         color: Theme.accent; font.pixelSize: 12; font.weight: Font.DemiBold
-                        text: root.apple ? "AirPlay  ·  测试版" : workbench.connected ? "Android  ·  " + workbench.phoneTransport + "已连接" : "Android  ·  等待连接"
+                        text: root.apple ? "AirPlay  ·  测试版" : root.chosen ? "Android  ·  " + workbench.phoneTransport + "已连接" : "Android  ·  等待连接"
                     }
                 }
                 Heading {
                     font.pixelSize: 22; maximumLineCount: 2; elide: Text.ElideRight
-                    text: root.apple ? "iPhone 屏幕镜像" : workbench.connected ? workbench.phoneStatus.split(" · ")[0] : root.mode ? "无线连接手机" : "通过 USB 连接手机"
+                    text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.mode ? "无线连接手机" : "通过 USB 连接手机"
                 }
                 Note {
                     text: root.apple ? "AirPlay 仅支持观看，需安装 UxPlay 和 GStreamer。" :
-                          workbench.connected ? "支持鼠标操作、键盘输入和文件传输。" :
-                          root.mode ? "在同一网络下，使用手机的无线调试功能。" : workbench.phoneStatus
+                          root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
+                          root.mode ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }
                 RowLayout {
                     Layout.topMargin: 5
                     enabled: root.available
                     WorkButton {
                         primary: true; iconName: "arrow-right"
+                        enabled: root.apple || mirrorView.devices.length < 2 || root.chosen
                         text: root.apple ? "启动 AirPlay" : "启动镜像"
                         onClicked: root.apple ? mirrorView.airplay() : mirrorView.start()
                     }
                     WorkButton {
-                        visible: !root.apple || mirrorView.mac
+                        visible: root.apple ? mirrorView.mac : mirrorView.devices.length < 2
                         text: root.apple ? "系统镜像" : "备用窗口"
                         onClicked: root.apple ? mirrorView.iphone() : workbench.runDevice("mirror")
                     }

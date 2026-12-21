@@ -53,6 +53,8 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
         engine.warnings.connect(lambda errors: warnings.extend(error.toString() for error in errors))
     engine.rootContext().setContextProperty("workbench", bridge)
     engine.rootContext().setContextProperty("mirrorView", bridge.mirror_view)
+    engine.rootContext().setContextProperty("mobile", bridge.mirror_view.manager)
+    engine.rootContext().setContextProperty("gestures", bridge.mirror_view.gestures)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Main.qml")))
     roots = engine.rootObjects()
     if not roots or not isinstance(roots[0], QQuickWindow):

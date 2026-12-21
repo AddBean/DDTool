@@ -11,10 +11,31 @@ ColumnLayout {
     property bool pinned: true
     spacing: 10
     property bool focused: false
+    property string section: ""
+    property bool macro: false
+    readonly property bool managing: section !== ""
+    onVisibleChanged: if (!visible) gestures.stop()
+    Connections {
+        target: page.Window.window
+        function onVisibleChanged() { if (!page.Window.window.visible) gestures.stop() }
+    }
+    Timer {
+        interval: 5000; repeat: true; triggeredOnStart: true
+        running: page.visible && mirrorView.android && mirrorView.ready
+        onTriggered: workbench.checkPhone()
+    }
     readonly property bool shortWindow: height < 495
     Connections {
         target: mirrorView
-        function onChanged() { if (!mirrorView.ready) { page.detached = false; page.focused = false } }
+        function onChanged() {
+            if (mirrorView.ready) return
+            page.detached = false
+            page.focused = false
+            page.section = ""
+            page.macro = false
+            replay.close()
+            transfer.close()
+        }
     }
     FileDialog {
         id: saveVideo
@@ -132,13 +153,14 @@ ColumnLayout {
             }
         }
         WorkButton {
-            visible: mirrorView.ready && !page.detached
+            visible: mirrorView.ready && !page.detached && !page.managing
+            enabled: gestures.state === "idle"
             text: page.focused ? "显示工具" : "专注"
             iconName: page.focused ? "minimize-2" : "maximize-2"
             onClicked: page.focused = !page.focused
         }
         WorkButton {
-            visible: mirrorView.ready
+            visible: mirrorView.ready && !page.managing && gestures.state === "idle"
             iconName: "arrow-up-right"
             text: page.detached ? "收回小窗" : "独立小窗"
             onClicked: page.detached = !page.detached
@@ -154,6 +176,67 @@ ColumnLayout {
             danger: true; onClicked: mirrorView.stop()
         }
     }
+    RowLayout {
+        visible: mirrorView.android && mirrorView.ready && !page.detached && !page.focused
+        spacing: 4
+        Repeater {
+            model: [{key:"", name:"镜像"}, {key:"apps", name:"应用"}, {key:"files", name:"文件"}, {key:"info", name:"设备信息"}]
+            WorkButton {
+                required property var modelData
+                text: modelData.name; primary: page.section === modelData.key
+                quiet: !primary; enabled: !workbench.busy && gestures.state === "idle"
+                onClicked: { page.macro = false; page.section = modelData.key }
+            }
+        }
+        Item { Layout.fillWidth: true }
+        WorkButton {
+            visible: !page.managing
+            text: page.macro ? "收起回放" : "操作回放"
+            enabled: gestures.state === "idle"
+            onClicked: page.macro = !page.macro
+        }
+        Choice {
+            Layout.preferredWidth: 152
+            visible: mirrorView.devices.length > 1
+            model: mirrorView.devices
+            currentIndex: mirrorView.selected
+            enabled: !workbench.busy && !mirrorView.recording && gestures.state === "idle"
+            onActivated: i => mirrorView.selectDevice(i)
+        }
+    }
+    DevicePanel {
+        visible: page.managing
+        section: page.section
+        Layout.fillWidth: true; Layout.fillHeight: true
+    }
+    RowLayout {
+        visible: page.macro && !page.detached
+        WorkButton {
+            text: gestures.state === "capture" ? "停止采集" : gestures.count ? "重新采集" : "采集手势"
+            enabled: gestures.state !== "playing"
+            onClicked: gestures.state === "capture" ? gestures.stop() : gestures.begin()
+        }
+        Text {
+            Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.muted
+            text: gestures.count ? "已记录 " + gestures.count + " 个手势" : "仅记录点击与滑动，断开后清空"
+        }
+        NumberBox { id: loops; from: 1; to: 10; value: 1; enabled: gestures.state === "idle" }
+        Text { text: "次"; color: Theme.muted }
+        WorkButton {
+            text: gestures.state === "playing" ? "停止回放" : "回放"
+            enabled: gestures.count > 0 && gestures.state !== "capture"
+            primary: true
+            onClicked: gestures.state === "playing" ? gestures.stop() : replay.open()
+        }
+        WorkButton { text: "清空"; enabled: gestures.state === "idle" && gestures.count; onClicked: gestures.clear() }
+    }
+    Prompt {
+        id: replay
+        title: "在当前手机上回放？"
+        message: "将在 " + mirrorView.device + " 上重复 " + loops.value + " 次。请确认手机已回到起始画面，避免误触。"
+        confirmText: "开始回放"
+        onAccepted: gestures.play(loops.value)
+    }
     component GroupTitle: Text {
         Layout.topMargin: page.shortWindow ? 0 : 4
         font.pixelSize: 12; font.weight: Font.DemiBold; color: Theme.muted
@@ -164,7 +247,7 @@ ColumnLayout {
         implicitHeight: page.shortWindow ? 27 : 32
     }
     RowLayout {
-        visible: mirrorView.ready && !page.detached
+        visible: mirrorView.ready && !page.detached && !page.managing
         Layout.fillHeight: true; Layout.fillWidth: true; spacing: 12
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -234,7 +317,7 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        visible: mirrorView.ready && !page.detached && (!page.focused || mirrorView.status !== "")
+        visible: mirrorView.ready && !page.detached && !page.managing && (!page.focused || mirrorView.status !== "")
         textFormat: Text.PlainText; elide: Text.ElideRight
         font.pixelSize: 12; color: mirrorView.status ? Theme.accent : Theme.muted
         text: mirrorView.status || (mirrorView.android ? "点击画面后可输入   ·   右键返回   ·   拖入文件发送到手机" : "AirPlay 仅支持观看")

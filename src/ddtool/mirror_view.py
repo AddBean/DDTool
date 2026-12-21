@@ -13,6 +13,8 @@ from PySide6.QtQuick import QQuickPaintedItem
 
 from ddtool import mirror_components
 from ddtool.airplay import AirPlay
+from ddtool.mobile_manager import MobileManager
+from ddtool.gesture_replay import GestureReplay
 from ddtool.mirror_record import Recording
 from ddtool.mirror_session import PROFILES, Session, keypress, paste, touch
 from ddtool.platform import IS_MACOS, subprocess_creation_flags
@@ -40,6 +42,7 @@ class MirrorView(QObject):
     statsChanged = Signal()
     profileChanged = Signal()
     componentsChanged = Signal()
+    devicesChanged = Signal()
     _message = Signal(str)
     _finished = Signal(str)
     _saved = Signal(str)
@@ -52,6 +55,11 @@ class MirrorView(QObject):
             self._profile = 1
         self._started = self._record_start = self._sample = 0
         self._frames, self._fps = 0, -1
+        self._devices = []
+        self._selected = ""
+        self._switch = ""
+        self.manager = MobileManager(self)
+        self.gestures = GestureReplay(self)
         self.session = None
         self.worker = None
         self.recorder = None
@@ -177,9 +185,39 @@ class MirrorView(QObject):
     def airplay(self):
         self._launch(AirPlay())
 
+    @Property("QVariantList", notify=devicesChanged)
+    def devices(self):
+        return self._devices
+
+    @Property(int, notify=devicesChanged)
+    def selected(self):
+        return next((i for i, item in enumerate(self._devices) if item["key"] == self._selected), -1)
+
+    @Slot(object)
+    def updateDevices(self, rows):
+        self._devices = rows
+        if self.selected < 0 and not self.active:
+            self._selected = rows[0]["key"] if len(rows) == 1 else ""
+        self.devicesChanged.emit()
+
+    @Slot(int)
+    def selectDevice(self, index):
+        if self.recording or self.gestures.state != "idle" or self.parent().busy or not 0 <= index < len(self._devices):
+            return
+        target = self._devices[index]["key"]
+        if self.active:
+            if self.ready and self.android and target != self.device:
+                self._switch = target
+                self.stop()
+            return
+        self._selected = target
+        self.devicesChanged.emit()
+
     @Slot()
     def start(self):
-        self._launch(Session(self._clipboard.emit, self.profile))
+        session = Session(self._clipboard.emit, self.profile)
+        session.serial = self._selected
+        self._launch(session)
 
     def _launch(self, session):
         if self.active or self.parent().mirroring or self.parent().busy or self.recording:
@@ -221,6 +259,9 @@ class MirrorView(QObject):
         resized = image.size() != self.image.size()
         self.image = image
         if resized:
+            self.gestures.clear()
+            self._selected = self.device if self.android else ""
+            self.devicesChanged.emit()
             self._status("")
             self.statsChanged.emit()
         self.frame.emit()
@@ -229,6 +270,8 @@ class MirrorView(QObject):
     def _done(self, message):
         self.finishRecording()
         self.timer.stop()
+        self.manager.reset()
+        self.gestures.clear()
         self.session = None
         self.componentsChanged.emit()
         self.image = self.latest = QImage()
@@ -236,13 +279,20 @@ class MirrorView(QObject):
         self._status(message)
         self.statsChanged.emit()
 
+        if self._switch:
+            self._selected, self._switch = self._switch, ""
+            self.devicesChanged.emit()
+            self.start()
+
     @Slot()
     def stop(self):
+        self.gestures.stop()
         if self.session:
             self.session.cancel()
             self._status("正在断开…")
 
     def close(self):
+        self._switch = ""
         self.stop()
         if self.recorder:
             self.finishRecording()
@@ -253,6 +303,9 @@ class MirrorView(QObject):
     @Slot(int, float, float)
     def pointer(self, action, x, y):
         if self.ready and self.android:
+            if self.gestures.state == "playing":
+                self.gestures.stop()
+            self.gestures.capture(action, x, y)
             self.session.commands.put(touch(action, x, y, self.image.width(), self.image.height()))
 
     @Slot(int)

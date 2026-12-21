@@ -30,6 +30,7 @@ from ddtool.notices import Reporter
 from ddtool.hotkeys import ShortcutRecorder, normalize_hotkey
 from ddtool.phone_forward import ForwardController
 from ddtool.mirror_view import MirrorView
+from ddtool.mobile_manager import devices
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
@@ -75,6 +76,7 @@ class Workbench(QObject):
     dashboardChanged = Signal()
     phoneChanged = Signal()
     _phoneResult = Signal(str, str)
+    _devices = Signal(object)
 
 
     def __init__(self) -> None:
@@ -117,6 +119,7 @@ class Workbench(QObject):
         reporter = Reporter(self._reported.emit)
         self.mirror = MirrorController(self._config, reporter=reporter)
         self.mirror_view = MirrorView(self)
+        self._devices.connect(self.mirror_view.updateDevices)
         self.mirror_view.changed.connect(self.phoneChanged)
         self.forward = ForwardController(self._config, reporter=reporter)
         self.network = NetworkController(self._config, reporter=reporter)
@@ -968,12 +971,14 @@ class Workbench(QObject):
             try:
                 adb = _find_adb()
                 if not adb:
+                    self._devices.emit([])
                     self._phoneResult.emit("未找到 ADB，请先打开手机镜像并启动 Android 镜像。", "")
                     return
                 result = subprocess.run([str(adb), "devices", "-l"], capture_output=True, timeout=6,
                                         creationflags=subprocess_creation_flags(), check=True)
                 rows = [line.split() for line in result.stdout.decode(errors="replace").splitlines()
                         if line.strip() and not line.startswith(("List of devices", "*"))]
+                self._devices.emit(devices(rows))
                 if len(rows) != 1 or len(rows[0]) < 2 or rows[0][1] != "device":
                     message = "请只连接一台设备" if len(rows) > 1 else (
                         "设备未授权或离线，请在手机上允许 USB 调试" if rows else "连接 Android 手机并打开 USB 调试")
@@ -982,6 +987,7 @@ class Workbench(QObject):
                 model = next((part[6:].replace("_", " ") for part in rows[0] if part.startswith("model:")), "Android")
                 self._phoneResult.emit(f"{model} · 已连接", rows[0][0])
             except (OSError, subprocess.SubprocessError) as exc:
+                self._devices.emit([])
                 self._phoneResult.emit(f"检测失败：{exc}", "")
         self._executor.submit(probe)
 
@@ -1245,13 +1251,14 @@ class Workbench(QObject):
             self._record("info", success)
         return result
 
-    def _submit(self, name: str, callback: Callable[[], None]) -> None:
+    def _submit(self, name: str, callback: Callable[[], None], *, quiet=False) -> None:
         if self._busy:
             self._record("info", "请等待正在处理的操作。")
             return
         self._busy = True
         self.busyChanged.emit()
-        self._record("info", f"正在处理：{name}")
+        if not quiet:
+            self._record("info", f"正在处理：{name}")
 
         def run() -> None:
             try:

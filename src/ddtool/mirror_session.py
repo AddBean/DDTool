@@ -101,6 +101,8 @@ class Session:
             return result.stdout.decode(errors="replace").strip()
 
         rows = [row.split() for row in call("devices").splitlines()[1:] if row.strip()]
+        if self.serial:
+            rows = [row for row in rows if row[0] == self.serial]
         if len(rows) != 1 or rows[0][1:] != ["device"]:
             raise RuntimeError("请只连接一台 Android 设备，开启 USB 调试并在手机上允许授权")
         self.serial = serial = rows[0][0]
