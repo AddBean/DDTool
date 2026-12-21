@@ -11,7 +11,7 @@ a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
     binaries=[],
-    datas=[('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
+    datas=[('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
            ('assets/app.ico', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
     hiddenimports=[],
     hookspath=[],

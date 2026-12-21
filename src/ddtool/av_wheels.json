@@ -1,0 +1,62 @@
+{
+  "cp310-macosx_11_0_x86_64": [
+    "https://files.pythonhosted.org/packages/97/51/2217a9249409d2e88e16e3f16f7c0def9fd3e7ffc4238b2ec211f9935bdb/av-16.1.0-cp310-cp310-macosx_11_0_x86_64.whl",
+    "2395748b0c34fe3a150a1721e4f3d4487b939520991b13e7b36f8926b3b12295"
+  ],
+  "cp310-macosx_14_0_arm64": [
+    "https://files.pythonhosted.org/packages/bf/cd/a7070f4febc76a327c38808e01e2ff6b94531fe0b321af54ea3915165338/av-16.1.0-cp310-cp310-macosx_14_0_arm64.whl",
+    "72d7ac832710a158eeb7a93242370aa024a7646516291c562ee7f14a7ea881fd"
+  ],
+  "cp310-win_amd64": [
+    "https://files.pythonhosted.org/packages/fa/31/acc946c0545f72b8d0d74584cb2a0ade9b7dfe2190af3ef9aa52a2e3c0b1/av-16.1.0-cp310-cp310-win_amd64.whl",
+    "358ab910fef3c5a806c55176f2b27e5663b33c4d0a692dafeb049c6ed71f8aff"
+  ],
+  "cp311-macosx_11_0_x86_64": [
+    "https://files.pythonhosted.org/packages/48/d0/b71b65d1b36520dcb8291a2307d98b7fc12329a45614a303ff92ada4d723/av-16.1.0-cp311-cp311-macosx_11_0_x86_64.whl",
+    "e88ad64ee9d2b9c4c5d891f16c22ae78e725188b8926eb88187538d9dd0b232f"
+  ],
+  "cp311-macosx_14_0_arm64": [
+    "https://files.pythonhosted.org/packages/2f/79/720a5a6ccdee06eafa211b945b0a450e3a0b8fc3d12922f0f3c454d870d2/av-16.1.0-cp311-cp311-macosx_14_0_arm64.whl",
+    "cb296073fa6935724de72593800ba86ae49ed48af03960a4aee34f8a611f442b"
+  ],
+  "cp311-win_amd64": [
+    "https://files.pythonhosted.org/packages/2f/4a/fa2a38ee9306bf4579f556f94ecbc757520652eb91294d2a99c7cf7623b9/av-16.1.0-cp311-cp311-win_amd64.whl",
+    "273a3e32de64819e4a1cd96341824299fe06f70c46f2288b5dc4173944f0fd62"
+  ],
+  "cp312-macosx_11_0_x86_64": [
+    "https://files.pythonhosted.org/packages/9c/84/2535f55edcd426cebec02eb37b811b1b0c163f26b8d3f53b059e2ec32665/av-16.1.0-cp312-cp312-macosx_11_0_x86_64.whl",
+    "640f57b93f927fba8689f6966c956737ee95388a91bd0b8c8b5e0481f73513d6"
+  ],
+  "cp312-macosx_14_0_arm64": [
+    "https://files.pythonhosted.org/packages/b6/17/ffb940c9e490bf42e86db4db1ff426ee1559cd355a69609ec1efe4d3a9eb/av-16.1.0-cp312-cp312-macosx_14_0_arm64.whl",
+    "ae3fb658eec00852ebd7412fdc141f17f3ddce8afee2d2e1cf366263ad2a3b35"
+  ],
+  "cp312-win_amd64": [
+    "https://files.pythonhosted.org/packages/c8/b9/275df9607f7fb44317ccb1d4be74827185c0d410f52b6e2cd770fe209118/av-16.1.0-cp312-cp312-win_amd64.whl",
+    "f49243b1d27c91cd8c66fdba90a674e344eb8eb917264f36117bf2b6879118fd"
+  ],
+  "cp313-macosx_11_0_x86_64": [
+    "https://files.pythonhosted.org/packages/75/2a/63797a4dde34283dd8054219fcb29294ba1c25d68ba8c8c8a6ae53c62c45/av-16.1.0-cp313-cp313-macosx_11_0_x86_64.whl",
+    "ce2a1b3d8bf619f6c47a9f28cfa7518ff75ddd516c234a4ee351037b05e6a587"
+  ],
+  "cp313-macosx_14_0_arm64": [
+    "https://files.pythonhosted.org/packages/d2/c4/0b49cf730d0ae8cda925402f18ae814aef351f5772d14da72dd87ff66448/av-16.1.0-cp313-cp313-macosx_14_0_arm64.whl",
+    "408dbe6a2573ca58a855eb8cd854112b33ea598651902c36709f5f84c991ed8e"
+  ],
+  "cp313-win_amd64": [
+    "https://files.pythonhosted.org/packages/fc/7a/22158fb923b2a9a00dfab0e96ef2e8a1763a94dd89e666a5858412383d46/av-16.1.0-cp313-cp313-win_amd64.whl",
+    "565093ebc93b2f4b76782589564869dadfa83af5b852edebedd8fee746457d06"
+  ],
+  "cp314-macosx_11_0_x86_64": [
+    "https://files.pythonhosted.org/packages/df/18/8812221108c27d19f7e5f486a82c827923061edf55f906824ee0fcaadf50/av-16.1.0-cp314-cp314-macosx_11_0_x86_64.whl",
+    "39a634d8e5a87e78ea80772774bfd20c0721f0d633837ff185f36c9d14ffede4"
+  ],
+  "cp314-macosx_14_0_arm64": [
+    "https://files.pythonhosted.org/packages/38/ef/49d128a9ddce42a2766fe2b6595bd9c49e067ad8937a560f7838a541464e/av-16.1.0-cp314-cp314-macosx_14_0_arm64.whl",
+    "0ba32fb9e9300948a7fa9f8a3fc686e6f7f77599a665c71eb2118fdfd2c743f9"
+  ],
+  "cp314-win_amd64": [
+    "https://files.pythonhosted.org/packages/1c/cf/d32bc6bbbcf60b65f6510c54690ed3ae1c4ca5d9fafbce835b6056858686/av-16.1.0-cp314-cp314-win_amd64.whl",
+    "53585986fd431cd436f290fba662cfb44d9494fbc2949a183de00acc5b33fa88"
+  ]
+}

@@ -31,7 +31,7 @@
 
 ## 功能
 
-- 镜像手机：使用 `scrcpy` 显示并控制 Android 手机
+- 手机镜像：内嵌控制 Android 手机，支持独立置顶小窗和无声录屏
 - 快捷截屏：通过 `adb` 截取手机屏幕，并自动复制图片到系统剪贴板
 - 安装手机 MCP：通过 `adb forward` 映射手机端口，并写入 Cursor、Claude Code 和 Codex 配置
 - 共享网络：使用 `gnirehtet` 通过 USB 将电脑网络共享给手机
@@ -45,13 +45,21 @@
 | 能力 | Windows | macOS |
 | --- | --- | --- |
 | 托盘/菜单栏 | 支持 | 支持 |
-| scrcpy 镜像 | 内置 Windows 版本 | 使用 Homebrew/系统安装版本 |
+| Android 镜像 | 自带 ADB 和 scrcpy，按需下载解码器 | 内置服务端，按需下载 ADB 和解码器 |
 | ADB 与 MCP | 支持 | 支持 |
 | gnirehtet 共享网络 | 支持 | 需要安装 macOS 版本 |
 | 快捷命令 | CMD / PowerShell | zsh / Terminal |
 | 开机启动 | 注册表启动项 | LaunchAgent |
 
 macOS 支持 Apple Silicon。Intel Mac 可在 Intel runner 上使用同一构建配置生成对应架构的应用。
+
+## 手机镜像
+
+- 在「手机镜像」连接一台已授权 USB 调试的 Android 手机。托盘「手机镜像」可直接启动。首次使用需要联网，缺少 ADB 时 Mac 会从 Google 下载 Platform Tools，解码器从 PyPI 下载。下载包经过 SHA-256 校验后存入配置目录下的 `mirror-components`。解码器加载后需重启应用才能移除。Apple Silicon 内嵌解码要求 macOS 14 或更高。
+- 无线调试先填配对地址和六位配对码，再填无线调试主页显示的连接地址，清空配对码，连接后启动镜像。记住上次输入的连接地址，不保存配对码。请勿同时通过 USB 和无线连接同一手机。
+- 左键点击或拖动，右键返回。点击画面后可输入，中文建议用「粘贴到手机」。「复制到电脑」按需读取手机剪贴板。部分厂商需额外允许调试输入。单个文件可拖到上方提示区，确认后发送至手机 Download 目录。
+- 切换工作台页面不会断开。关闭小窗会收回画面，点「断开」结束。截图复制当前镜像帧，录屏保存为无声 MP4。Android 镜像最长边 1280 像素，最高 30 FPS。原有配置 `scrcpy_path` 和 `scrcpy_args` 适用于「备用窗口」，使用该窗口时 Mac 需要已安装 scrcpy。
+- Mac「系统镜像」打开苹果自带的 iPhone 镜像应用。AirPlay 内嵌接收仍在测试，需自行安装支持 `-vrtp` 的 UxPlay（可从 PATH 找到）、Bonjour 和带 H.264、RTP、JPEG 及 TCP 插件的 GStreamer。在同一可信网络内选择「AirPlay 测试版」，再从 iPhone 控制中心的屏幕镜像选择 DDTool，按提示输入配对码。仅支持观看，不支持反控。受保护画面可能无法显示。
 
 ## 开发运行
 
@@ -68,7 +76,7 @@ $env:PYTHONPATH = ".\src"
 
 ### macOS
 
-先安装外部工具：
+如需备用 scrcpy 窗口、手动管理 ADB 或使用共享网络，可安装外部工具：
 
 ```bash
 brew install --cask android-platform-tools

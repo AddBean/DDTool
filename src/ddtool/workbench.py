@@ -29,6 +29,7 @@ from ddtool.keep_awake import DURATION_PRESETS, END_ACTION_LABELS, EndAction, Ke
 from ddtool.notices import Reporter
 from ddtool.hotkeys import ShortcutRecorder, normalize_hotkey
 from ddtool.phone_forward import ForwardController
+from ddtool.mirror_view import MirrorView
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
@@ -115,6 +116,8 @@ class Workbench(QObject):
         self._update_message = "尚未检查更新"
         reporter = Reporter(self._reported.emit)
         self.mirror = MirrorController(self._config, reporter=reporter)
+        self.mirror_view = MirrorView(self)
+        self.mirror_view.changed.connect(self.phoneChanged)
         self.forward = ForwardController(self._config, reporter=reporter)
         self.network = NetworkController(self._config, reporter=reporter)
         self.keep_awake = KeepAwakeController()
@@ -934,7 +937,7 @@ class Workbench(QObject):
 
     @Property(bool, notify=phoneChanged)
     def mirroring(self):
-        return self.mirror.process is not None and self.mirror.process.poll() is None
+        return self.mirror_view.active or (self.mirror.process is not None and self.mirror.process.poll() is None)
 
     @Property(bool, notify=phoneChanged)
     def sharing(self):
@@ -957,7 +960,7 @@ class Workbench(QObject):
             try:
                 adb = _find_adb()
                 if not adb:
-                    self._phoneResult.emit("未找到 ADB，请检查手机工具配置。", "")
+                    self._phoneResult.emit("未找到 ADB，请先打开手机镜像并启动 Android 镜像。", "")
                     return
                 result = subprocess.run([str(adb), "devices", "-l"], capture_output=True, timeout=6,
                                         creationflags=subprocess_creation_flags(), check=True)
@@ -1118,6 +1121,10 @@ class Workbench(QObject):
 
     @Slot(str)
     def runDevice(self, operation: str) -> None:
+        if self.mirror_view.active and operation in ("mirror", "stop-mirror"):
+            if operation == "stop-mirror":
+                self.mirror_view.stop()
+            return
         operations = {
             "mirror": ("启动手机镜像", self.mirror.start),
             "stop-mirror": ("停止手机镜像", self.mirror.stop),
@@ -1265,6 +1272,7 @@ class Workbench(QObject):
         self.latestChanged.emit()
 
     def close(self) -> None:
+        self.mirror_view.close()
         self.recorder.stop()
         self._timer.stop()
         self._schedule_timer.stop()

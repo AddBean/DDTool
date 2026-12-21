@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 ColumnLayout {
     id: view
     signal showActivity()
+    signal showMirror()
     spacing: 15
     FileDialog {
         id: apk
@@ -25,7 +26,7 @@ ColumnLayout {
     }
     Repeater {
         model: [
-            {"title": "手机镜像", "description": "在电脑上显示并操作连接的 Android 手机。", "button": "启动镜像", "key": "mirror"},
+            {"title": "手机镜像", "description": "连接 Android 手机或打开 iPhone 投屏。", "button": "打开镜像", "key": "mirror"},
             {"title": "快捷截屏", "description": "截取当前手机屏幕，并自动复制图片到剪贴板，方便直接粘贴。", "button": "截屏并复制", "key": "screenshot"},
             {"title": "手机 MCP", "description": "映射手机端口，并写入 Cursor、Claude Code 和 Codex 配置。", "button": "安装 MCP", "key": "mcp"},
             {"title": "共享网络", "description": "通过 USB 把电脑网络共享给手机。", "button": "启动共享", "key": "network"}
@@ -35,7 +36,7 @@ ColumnLayout {
             required property var modelData
             readonly property bool running: (modelData.key === "network" && workbench.sharing)
                 || (modelData.key === "mcp" && workbench.forwarding && workbench.connected)
-                || (modelData.key === "mirror" && workbench.mirroring)
+
             Layout.fillWidth: true
             Layout.preferredHeight: body.implicitHeight + 27
             color: Theme.panel
@@ -55,9 +56,9 @@ ColumnLayout {
                 Text { visible: device.running; text: "运行中"; color: Theme.accent; font.pixelSize: 12 }
                 WorkButton {
                     text: device.running ? "停止" : device.modelData.button
-                    enabled: !workbench.busy && (device.running || workbench.connected)
+                    enabled: !workbench.busy && (device.modelData.key === "mirror" || device.running || workbench.connected)
                     primary: !device.running
-                    onClicked: workbench.runDevice((device.running ? "stop-" : "") + device.modelData.key)
+                    onClicked: device.modelData.key === "mirror" ? view.showMirror() : workbench.runDevice((device.running ? "stop-" : "") + device.modelData.key)
                 }
             }
         }

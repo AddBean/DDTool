@@ -28,6 +28,10 @@ def find_executable(name: str) -> Path | None:
     bundled = bundled_scrcpy_dir() / f"{name}{suffix}"
     if bundled.exists():
         return bundled
+    if name == "adb" and IS_MACOS:
+        cached = mirror_cache() / "platform-tools" / "adb"
+        if cached.is_file():
+            return cached
     found = shutil.which(name, path=executable_search_path())
     return Path(found) if found else None
 
@@ -42,3 +46,8 @@ def bundled_icon_ico() -> Path:
 
 def bundled_icon_icns() -> Path:
     return app_base_dir() / "assets" / "app.icns"
+
+
+def mirror_cache() -> Path:
+    from ddtool.config import get_config_dir
+    return get_config_dir() / "mirror-components"

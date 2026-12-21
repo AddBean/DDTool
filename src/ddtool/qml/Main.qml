@@ -32,7 +32,8 @@ Basic.ApplicationWindow {
     property bool collapsed: workbench.layoutValue("collapsed") !== 0
     readonly property var pages: [
         {"key": "actions", "label": "工具库", "icon": "library"},
-        {"key": "devices", "label": "手机工具", "icon": "smartphone"},
+        {"key": "devices", "label": "手机工具", "icon": "wrench"},
+        {"key": "mirror", "label": "手机镜像", "icon": "smartphone"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
         {"key": "automation", "label": "自动化", "icon": "clock"},
         {"key": "activity", "label": "运行动态", "icon": "activity"},
@@ -299,8 +300,9 @@ Basic.ApplicationWindow {
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
-                    DevicesPage { width: parent.width; onShowActivity: window.page = "activity" }
+                    DevicesPage { onShowMirror: window.page = "mirror"; width: parent.width; onShowActivity: window.page = "activity" }
                 }
+                MirrorPage { }
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true

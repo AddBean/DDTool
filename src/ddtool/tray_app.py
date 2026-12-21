@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, QMetaObject, QObject, QTimer, Qt, QUrl
 from PySide6.QtGui import QCursor, QIcon
 from PySide6.QtNetwork import QLocalServer
-from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -23,6 +23,9 @@ from ddtool.quick_actions import MenuTree
 from ddtool.resources import bundled_icon_png
 from ddtool.shell_shortcuts import Activation, ShortcutConfig
 from ddtool.workbench import Workbench
+from ddtool.mirror_view import MirrorSurface
+
+qmlRegisterType(MirrorSurface, "DDTool.Mirror", 1, 0, "MirrorSurface")
 
 
 def _style_workbench_frame(window: QQuickWindow) -> None:
@@ -49,6 +52,7 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     if warnings is not None:
         engine.warnings.connect(lambda errors: warnings.extend(error.toString() for error in errors))
     engine.rootContext().setContextProperty("workbench", bridge)
+    engine.rootContext().setContextProperty("mirrorView", bridge.mirror_view)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Main.qml")))
     roots = engine.rootObjects()
     if not roots or not isinstance(roots[0], QQuickWindow):
@@ -190,6 +194,9 @@ class Desktop:
     def _run_tool(self, key):
         if key == "search":
             self.open_launcher()
+        elif key == "mirror":
+            self.show("mirror")
+            self.bridge.mirror_view.start()
         elif key == "power":
             self.show("power")
         elif key == "lock":
@@ -346,7 +353,7 @@ def ui_smoke_test() -> int:
         test_action = bridge.saveAction("", "冒烟/测试操作", "echo DDTool", "zsh" if bridge.mac else "cmd", "auto", False)
         if not test_action:
             warnings.append("Could not add the smoke-test action.")
-        for page in ("shortcuts", "automation", "actions", "devices", "power", "activity", "settings", "context"):
+        for page in ("shortcuts", "automation", "actions", "devices", "mirror", "power", "activity", "settings", "context"):
             window.setProperty("page", page)
             app.processEvents()
         save_button = window.findChild(QObject, "saveShellShortcuts")

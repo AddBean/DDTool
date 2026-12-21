@@ -1,0 +1,88 @@
+import hashlib
+import io
+from pathlib import Path
+import struct
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+from PySide6.QtCore import QBuffer, QIODevice
+from PySide6.QtGui import QImage
+
+from ddtool import airplay, mirror_components
+from ddtool.mirror_session import Session, decode, keypress, paste, touch, recv_exact
+
+
+class MirrorTests(unittest.TestCase):
+    def test_touch_uses_video_coordinates_and_clamps_outside(self):
+        data = touch(1, 1.1, -.1, 570, 1280)
+        self.assertEqual(struct.unpack(">BBqIIHHHII", data),
+                         (2, 1, -2, 569, 0, 570, 1280, 0, 0, 0))
+
+    def test_control_packets(self):
+        self.assertEqual(keypress(3), struct.pack(">BBIIIBBIII", 0, 0, 3, 0, 0, 0, 1, 3, 0, 0))
+        self.assertEqual(paste("中"), struct.pack(">BQBI", 9, 0, 1, 3) + "中".encode())
+        with self.assertRaises(ValueError):
+            paste("a" * 262144)
+
+    def test_truncated_and_oversized_frames(self):
+        with self.assertRaises(ConnectionError):
+            decode(io.BytesIO(b"h264"), Mock(), Mock())
+        with self.assertRaises(ValueError):
+            decode(io.BytesIO(b"h264" + struct.pack(">QI", 0, 0xffffffff)), Mock(), Mock())
+
+    def test_rotation_resets_decoder(self):
+        av = Mock()
+        av.CodecContext.create.return_value.decode.return_value = []
+        session = struct.pack(">III", 1 << 31, 570, 1280)
+        config = struct.pack(">QI", 1 << 62, 1) + b"A"
+        packet = struct.pack(">QI", 1 << 61, 1) + b"B"
+        with self.assertRaises(ConnectionError):
+            decode(io.BytesIO(b"h264" + session + config + packet + session + packet), av, Mock())
+        self.assertEqual(av.CodecContext.create.call_count, 2)
+        self.assertEqual([x.args[0] for x in av.Packet.call_args_list], [b"AB", b"B"])
+
+    def test_clipboard_packet_split(self):
+        sock = Mock()
+        sock.recv.side_effect = [b"a", b"bc", b""]
+        self.assertEqual(recv_exact(sock, 3), b"abc")
+        with self.assertRaises(ConnectionError):
+            recv_exact(sock, 1)
+
+    def test_cancel_interrupts_socket(self):
+        session = Session()
+        session.video = Mock()
+        session.cancel()
+        self.assertTrue(session.stop.is_set())
+        session.video.shutdown.assert_called_once()
+
+    def test_component_integrity_and_cache(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("av/test", b"test")
+        raw = data.getvalue()
+        stop = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, patch("urllib.request.urlopen", side_effect=lambda *a, **kw: io.BytesIO(raw)) as fetch:
+            dest = Path(tmp) / "test"
+            with self.assertRaises(ValueError):
+                mirror_components.install(dest, ("url", "wrong"), stop, Mock())
+            self.assertFalse(dest.exists())
+            for _ in range(2):
+                mirror_components.install(dest, ("url", hashlib.sha256(raw).hexdigest()), stop, Mock())
+            self.assertEqual((dest / "av/test").read_bytes(), b"test")
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_airplay_stream_split_and_combined_jpegs(self):
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        image = QImage(32, 16, QImage.Format_RGB888)
+        image.fill(0)
+        self.assertTrue(image.save(buf, "JPEG"))
+        data = bytes(buf.data())
+        client = Mock()
+        client.recv.side_effect = [data[:-1], data[-1:] + data, b""]
+        frames = []
+        airplay.receive(client, threading.Event(), frames.append)
+        self.assertEqual([frame.size() for frame in frames], [image.size()] * 2)

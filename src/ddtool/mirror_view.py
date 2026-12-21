@@ -1,0 +1,281 @@
+"""Qt bridge shared by the workbench and the floating mirror window."""
+import ipaddress
+from pathlib import Path
+import struct
+import subprocess
+import threading
+
+from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl
+from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtQml import QQmlEngine
+from PySide6.QtQuick import QQuickPaintedItem
+
+from ddtool import mirror_components
+from ddtool.airplay import AirPlay
+from ddtool.mirror_record import Recording
+from ddtool.mirror_session import Session, keypress, paste, touch
+from ddtool.platform import IS_MACOS, subprocess_creation_flags
+
+
+class MirrorSurface(QQuickPaintedItem):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.image = QImage()
+
+    @Slot()
+    def refresh(self):
+        self.image = QQmlEngine.contextForObject(self).contextProperty("mirrorView").image
+        self.update()
+
+    def paint(self, painter):
+        if not self.image.isNull():
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.drawImage(self.boundingRect(), self.image)
+
+
+class MirrorView(QObject):
+    changed = Signal()
+    frame = Signal()
+    _message = Signal(str)
+    _finished = Signal(str)
+    _saved = Signal(str)
+    _clipboard = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.session = None
+        self.worker = None
+        self.recorder = None
+        self._clipboard.connect(self._copy)
+        self._saved.connect(self._recorded)
+        self.image = self.latest = QImage()
+        self.message = ""
+        self._message.connect(self._status)
+        self._finished.connect(self._done)
+        self.timer = QTimer(self, interval=30)
+        self.timer.timeout.connect(self._refresh)
+
+    @Property(bool, notify=changed)
+    def active(self):
+        return self.session is not None
+
+    @Property(bool, notify=changed)
+    def ready(self):
+        return not self.image.isNull()
+
+    @Property(float, notify=changed)
+    def aspect(self):
+        return self.image.width() / self.image.height() if self.ready else .5
+
+    @Property(str, notify=changed)
+    def status(self):
+        return self.message
+
+    @Property(bool, constant=True)
+    def mac(self):
+        return IS_MACOS
+
+    @Slot(str)
+    def _status(self, text):
+        self.message = text
+        self.changed.emit()
+
+    @Property(bool, notify=changed)
+    def android(self):
+        return isinstance(self.session, Session)
+
+    @Property(bool, notify=changed)
+    def recording(self):
+        return self.recorder is not None
+
+    @Slot(QUrl)
+    def record(self, url):
+        if self.ready and not self.recorder and url.isLocalFile():
+            self.recorder = Recording(url.toLocalFile(), self._saved.emit)
+            self.recorder.submit(self.image)
+            self.changed.emit()
+
+    @Slot()
+    def finishRecording(self):
+        if self.recorder:
+            self.recorder.stop.set()
+
+    @Slot(str)
+    def _recorded(self, message):
+        self.recorder = None
+        self._status(message)
+
+    @Slot()
+    def airplay(self):
+        self._launch(AirPlay())
+
+    @Slot()
+    def start(self):
+        self._launch(Session(self._clipboard.emit))
+
+    def _launch(self, session):
+        if self.active or self.parent().mirroring or self.parent().busy or self.recording:
+            return
+        self.session = session
+        self._status("正在检测设备…")
+        self.timer.start()
+        self.worker = threading.Thread(target=self._run, args=(self.session,), daemon=True)
+        self.worker.start()
+
+    def _run(self, session):
+        message = "镜像已停止"
+        try:
+            session.run(self._message.emit, self._receive)
+        except Exception as exc:
+            if not session.stop.is_set():
+                message = str(exc) or "连接失败，请重试"
+        self._finished.emit(message)
+
+    def _receive(self, image):
+        self.latest = image
+
+    def _refresh(self):
+        image = self.latest
+        if self.recorder and not image.isNull():
+            self.recorder.submit(image)
+        if image is self.image:
+            return
+        resized = image.size() != self.image.size()
+        self.image = image
+        if resized:
+            self._status(f"{image.width()} × {image.height()}")
+        self.frame.emit()
+
+    @Slot(str)
+    def _done(self, message):
+        self.finishRecording()
+        self.timer.stop()
+        self.session = None
+        self.image = self.latest = QImage()
+        self.frame.emit()
+        self._status(message)
+
+    @Slot()
+    def stop(self):
+        if self.session:
+            self.session.cancel()
+            self._status("正在断开…")
+
+    def close(self):
+        self.stop()
+        if self.recorder:
+            self.finishRecording()
+            self.recorder.worker.join(timeout=5)
+        if self.worker:
+            self.worker.join(timeout=4)
+
+    @Slot(int, float, float)
+    def pointer(self, action, x, y):
+        if self.ready and self.android:
+            self.session.commands.put(touch(action, x, y, self.image.width(), self.image.height()))
+
+    @Slot(int)
+    def key(self, code):
+        if self.ready and self.android:
+            self.session.commands.put(keypress(code))
+
+    @Slot(str)
+    def typeText(self, text):
+        if self.ready and self.android and text:
+            data = text.encode("utf8")
+            if text.isascii() and len(data) <= 300:
+                self.session.commands.put(struct.pack(">BI", 1, len(data)) + data)
+            else:
+                self.insert(text)
+
+    @Slot(QUrl)
+    def push(self, url):
+        if not self.ready or not self.android or not url.isLocalFile():
+            return
+        path = Path(url.toLocalFile())
+        serial = self.session.serial
+        if not path.is_file():
+            self._status("请选择单个文件")
+            return
+
+        def send():
+            adb = mirror_components.find_executable("adb")
+            subprocess.run([str(adb), "-s", serial, "push", str(path), "/sdcard/Download/"],
+                           timeout=180, check=True, capture_output=True,
+                           creationflags=subprocess_creation_flags())
+            self._message.emit("已发送至手机 Download 文件夹")
+
+        self.parent()._submit("发送文件", send)
+
+    @Slot(str)
+    def insert(self, text):
+        if self.ready and self.android and text:
+            try:
+                self.session.commands.put(paste(text))
+            except ValueError as exc:
+                self._status(str(exc))
+
+    @Slot()
+    def copyClipboard(self):
+        if self.ready and self.android:
+            self.session.commands.put(bytes((8, 0)))
+
+    @Slot(str)
+    def _copy(self, text):
+        if self.ready and self.android and text:
+            QGuiApplication.clipboard().setText(text)
+            self._status("已复制手机剪贴板文字")
+
+    @Slot()
+    def pasteClipboard(self):
+        self.insert(QGuiApplication.clipboard().text())
+
+    @Slot()
+    def screenshot(self):
+        if self.ready:
+            QGuiApplication.clipboard().setImage(self.image)
+            self._status("已复制截图")
+
+    @Slot()
+    def uninstall(self):
+        if not self.active and not self.recording and not self.parent().busy:
+            try:
+                mirror_components.uninstall()
+                self._status("已移除下载的镜像组件")
+            except (OSError, RuntimeError) as exc:
+                self._status(str(exc))
+
+    @Slot()
+    def iphone(self):
+        if IS_MACOS:
+            try:
+                subprocess.run(["/usr/bin/open", "-a", "iPhone Mirroring"], check=True, timeout=4)
+            except (OSError, subprocess.SubprocessError):
+                self._status("无法打开 iPhone 镜像，请检查系统版本与设备支持情况")
+
+    @Property(str, constant=True)
+    def lastAddress(self):
+        return self.parent()._settings.value("mirror/address", "")
+
+    @Slot(str, str)
+    def wireless(self, address, pin):
+        try:
+            host, port = address.strip().rsplit(":", 1)
+            endpoint = f"{ipaddress.IPv4Address(host)}:{int(port)}"
+            if not 0 < int(port) < 65536 or (pin and (not pin.isdigit() or len(pin) != 6)):
+                raise ValueError
+        except ValueError:
+            self._status("请填入手机上显示的 IPv4 地址和端口，配对码为六位数字")
+            return
+
+        def connect():
+            adb = mirror_components.ensure_adb(threading.Event(), self._message.emit)
+            result = subprocess.run([str(adb), "pair" if pin else "connect", endpoint],
+                                    input=(pin + "\n").encode(), capture_output=True, timeout=20,
+                                    creationflags=subprocess_creation_flags())
+            self._message.emit((result.stdout + result.stderr).decode(errors="replace").strip())
+
+        if not self.active and not self.parent().busy:
+            if not pin:
+                self.parent()._settings.setValue("mirror/address", endpoint)
+            self.parent()._submit("无线调试", connect)
