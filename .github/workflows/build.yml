@@ -42,6 +42,31 @@ jobs:
           version=0.0.0
           if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then version="${BASH_REMATCH[1]}"; fi
           echo "DDTOOL_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Prepare Windows AirPlay build tools
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-libplist
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+      - name: Compile Windows receiver
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: msys2 {0}
+        run: bash scripts/win-airplay/build.sh
+      - name: Package and test Windows AirPlay
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /EHsc /std:c++17 /MT /LD /O2 scripts\win-airplay\dnssd.cpp dnsapi.lib ws2_32.lib /link /OUT:build\win-airplay\dnssd.dll || exit /b 1
+          python scripts/win-airplay/package.py || exit /b 1
+          python scripts/win-airplay/check.py || exit /b 1
       - name: Build Windows
         if: runner.os == 'Windows'
         shell: pwsh

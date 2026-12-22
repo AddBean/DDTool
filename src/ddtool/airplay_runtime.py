@@ -1,4 +1,4 @@
-"""Load the version-pinned private UxPlay runtime on Apple Silicon."""
+"""Load the version-pinned private UxPlay runtime on Apple Silicon and Windows x64."""
 import json
 import os
 from pathlib import Path
@@ -11,9 +11,18 @@ from ddtool.updates import Release, current_version, version_tuple
 ASSET = "DDTool-macOS-arm64.airplay.zip"
 
 
+WINDOWS_ASSET = "DDTool-Windows-x64.airplay.zip"
+
+
+def binaries():
+    if sys.platform == "win32":
+        return "bin/uxplay.exe", "bin/gst-plugin-scanner.exe"
+    return "bin/uxplay", "libexec/gstreamer-1.0/gst-plugin-scanner"
+
+
 def manifest():
     path = app_base_dir() / "airplay" / "runtime.json"
-    if sys.platform == "darwin" and path.is_file():
+    if sys.platform in ("darwin", "win32") and path.is_file():
         return json.loads(path.read_text(encoding="utf8"))
     return None
 
@@ -24,7 +33,7 @@ def describe():
         return "需安装支持 -vrtp 的 UxPlay 和 GStreamer。"
     if data["embedded"]:
         return "组件已内置，首次使用时自动解压。"
-    if (mirror_cache() / data["directory"] / "bin/uxplay").is_file():
+    if (mirror_cache() / data["directory"] / binaries()[0]).is_file():
         return "投屏组件已就绪。"
     return f"首次使用自动下载投屏组件（{data['size']/1000000:.1f} MB）。"
 
@@ -38,18 +47,20 @@ def resolve(stop, report):
         return executable, None
 
     root = mirror_cache() / data["directory"]
+    executable, scanner = binaries()
+    asset = WINDOWS_ASSET if sys.platform == "win32" else ASSET
     if data["embedded"]:
-        source = app_base_dir() / "airplay" / ASSET
+        source = app_base_dir() / "airplay" / asset
     else:
         version = current_version()
         version_tuple(version)
-        source = Release("v" + version, ASSET, data["size"], data["sha256"]).url
+        source = Release("v" + version, asset, data["size"], data["sha256"]).url
     install(root, (source, data["sha256"]), stop, report,
-            executable_paths=("bin/uxplay", "libexec/gstreamer-1.0/gst-plugin-scanner"),
+            executable_paths=(executable, scanner),
             expected_size=data["size"])
     plugins = str(root / "lib/gstreamer-1.0")
     env = os.environ.copy()
     env.update(GST_PLUGIN_PATH_1_0="", GST_PLUGIN_SYSTEM_PATH_1_0=plugins,
                GST_REGISTRY_1_0=str(root / "registry.bin"),
-               GST_PLUGIN_SCANNER_1_0=str(root / "libexec/gstreamer-1.0/gst-plugin-scanner"))
-    return root / "bin/uxplay", env
+               GST_PLUGIN_SCANNER_1_0=str(root / scanner))
+    return root / executable, env
