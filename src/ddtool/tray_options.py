@@ -1,5 +1,7 @@
 """Stable tray identifiers, independent of editable tool names and groups."""
 
+from ddtool.platform import IS_WINDOWS
+
 PHONE = {
     "mirror": ("手机镜像", "smartphone"),
     "screenshot": ("快捷截屏", "maximize-2"),
@@ -15,4 +17,6 @@ POWER = {
     "lock": ("立即锁屏", "lock"),
 }
 TOOLS = {**PHONE, **POWER, "search": ("快速搜索", "search")}
+if IS_WINDOWS:
+    TOOLS["hotspot"] = ("移动热点", "wifi")
 DEFAULTS = ["mirror", "screenshot", "power", "lock"]

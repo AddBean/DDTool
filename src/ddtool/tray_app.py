@@ -23,6 +23,7 @@ from ddtool.quick_actions import MenuTree
 from ddtool.resources import bundled_icon_png
 from ddtool.shell_shortcuts import Activation, ShortcutConfig
 from ddtool.workbench import Workbench
+from ddtool.hotspot import Hotspot
 from ddtool.mirror_view import MirrorSurface
 
 qmlRegisterType(MirrorSurface, "DDTool.Mirror", 1, 0, "MirrorSurface")
@@ -54,6 +55,8 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     from ddtool.mcp_bridge import McpBridge
     bridge.mcp = McpBridge(bridge)
     engine.rootContext().setContextProperty("ddMcp", bridge.mcp)
+    bridge.hotspot = Hotspot(bridge)
+    engine.rootContext().setContextProperty("hotspot", bridge.hotspot)
     engine.rootContext().setContextProperty("workbench", bridge)
     engine.rootContext().setContextProperty("mirrorView", bridge.mirror_view)
     engine.rootContext().setContextProperty("mobile", bridge.mirror_view.manager)
@@ -163,6 +166,8 @@ class Desktop:
         tree = self.bridge.tray_tree()
         if tree.has_items:
             self._add_nodes(self.menu.group(self._icon("terminal"), "快捷操作"), tree)
+        if "hotspot" in tray_options.TOOLS and "hotspot" not in pins:
+            self._add_tool(self.menu, "hotspot", *tray_options.TOOLS["hotspot"])
         if "search" not in pins:
             self._add_tool(self.menu, "search", *tray_options.TOOLS["search"])
         self.menu.addSeparator()
@@ -202,8 +207,8 @@ class Desktop:
         elif key == "mirror":
             self.show("mirror")
             self.bridge.mirror_view.start()
-        elif key == "power":
-            self.show("power")
+        elif key in ("power", "hotspot"):
+            self.show(key)
         elif key == "lock":
             self.bridge.lockNow()
         elif key == "postpone":

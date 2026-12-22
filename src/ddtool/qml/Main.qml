@@ -34,6 +34,7 @@ Basic.ApplicationWindow {
         {"key": "actions", "label": "工具库", "icon": "library"},
         {"key": "devices", "label": "手机工具", "icon": "wrench"},
         {"key": "mirror", "label": "手机镜像", "icon": "smartphone"},
+        {"key": "hotspot", "label": "移动热点", "icon": "wifi"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
         {"key": "automation", "label": "自动化", "icon": "clock"},
         {"key": "activity", "label": "运行动态", "icon": "activity"},
@@ -43,6 +44,60 @@ Basic.ApplicationWindow {
         {"key": "settings", "label": "设置", "icon": "settings"},
         {"key": "tray", "label": "托盘菜单", "icon": "pin"}
     ]
+    component NavButton: Basic.ItemDelegate {
+        id: nav
+        required property string pageKey
+        readonly property var modelData: window.pages.find(item => item.key === pageKey)
+        objectName: "nav-" + pageKey
+        Layout.fillWidth: true
+        implicitHeight: window.height < 640 ? 31 : 37
+        horizontalPadding: 11
+        text: modelData.label
+        Accessible.name: modelData.label
+        hoverEnabled: true
+        activeFocusOnTab: true
+        onClicked: { if (modelData.key === "actions") actionPage.resetFilter(); window.page = modelData.key }
+        background: Rectangle {
+            radius: 9
+            color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
+            border.color: nav.visualFocus ? Theme.accent : "transparent"
+            Behavior on color { ColorAnimation { duration: 110 } }
+        }
+        contentItem: RowLayout {
+            spacing: 10
+            Icon { name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
+            Text { Layout.fillWidth: true; visible: !window.collapsed && window.width >= 910; text: nav.modelData.label; color: window.page === nav.pageKey ? Theme.accent : Theme.ink; font.pixelSize: 13 }
+        }
+        Basic.ToolTip.visible: hovered && (window.collapsed || window.width < 910)
+        Basic.ToolTip.delay: 500
+        Basic.ToolTip.text: modelData.label
+    }
+
+    component NavSection: ColumnLayout {
+        id: section
+        required property string heading
+        required property var entries
+        readonly property bool compact: window.collapsed || window.width < 910 || window.height < 640
+        Layout.fillWidth: true
+        spacing: 2
+        Text {
+            visible: !section.compact
+            text: section.heading; color: Theme.muted; font.pixelSize: 11
+            font.weight: Font.DemiBold; leftPadding: 10; topPadding: 5; bottomPadding: 2
+        }
+        Rectangle {
+            visible: section.compact && section.entries[0] !== "actions"
+            Layout.fillWidth: true; Layout.margins: 3; height: 1; color: Theme.line
+        }
+        Repeater {
+            model: section.entries
+            delegate: NavButton {
+                required property int index
+                pageKey: section.entries[index]
+            }
+        }
+    }
+
     signal quitRequested()
 
     Prompt {
@@ -199,46 +254,9 @@ Basic.ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 9
                     spacing: 4
-                    Text {
-                        visible: !window.collapsed && window.width >= 910
-                        text: "工作台"
-                        color: Theme.muted
-                        leftPadding: 10
-                        topPadding: 8
-                        bottomPadding: 6
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-                    Repeater {
-                        model: window.pages
-                        delegate: Basic.ItemDelegate {
-                            id: nav
-                            visible: modelData.key !== "tray" && modelData.key !== "context" && modelData.key !== "activity"
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: 39
-                            horizontalPadding: 11
-                            text: modelData.label
-                            Accessible.name: modelData.label
-                            hoverEnabled: true
-                            activeFocusOnTab: true
-                            onClicked: { if (modelData.key === "actions") actionPage.resetFilter(); window.page = modelData.key }
-                            background: Rectangle {
-                                radius: 9
-                                color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
-                                border.color: nav.visualFocus ? Theme.accent : "transparent"
-                                Behavior on color { ColorAnimation { duration: 110 } }
-                            }
-                            contentItem: RowLayout {
-                                spacing: 10
-                                Icon { name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
-                                Text { Layout.fillWidth: true; visible: !window.collapsed && window.width >= 910; text: nav.modelData.label; color: Theme.ink; font.pixelSize: 13 }
-                            }
-                            Basic.ToolTip.visible: hovered && (window.collapsed || window.width < 910)
-                            Basic.ToolTip.delay: 500
-                            Basic.ToolTip.text: modelData.label
-                        }
-                    }
+                    NavSection { heading: "工作台"; entries: ["actions", "automation", "shortcuts"] }
+                    NavSection { heading: "设备与网络"; entries: hotspot.supported ? ["mirror", "devices", "hotspot"] : ["mirror", "devices"] }
+                    NavSection { heading: "系统与集成"; entries: ["power", "mcp"] }
                     Rectangle { Layout.fillWidth: true; Layout.margins: 6; height: 1; color: Theme.line }
                     ListView {
                         id: sidebarGroups
@@ -282,6 +300,7 @@ Basic.ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true; visible: window.collapsed || window.width < 910 }
+                    NavButton { pageKey: "settings" }
                 }
             }
             StackLayout {
@@ -304,6 +323,7 @@ Basic.ApplicationWindow {
                     DevicesPage { onShowMirror: window.page = "mirror"; width: parent.width; onShowActivity: window.page = "activity" }
                 }
                 MirrorPage { }
+                HotspotPage { }
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
@@ -417,7 +437,7 @@ Basic.ApplicationWindow {
                     const query = commandSearch.text.trim().toLowerCase()
                     const tools = workbench.actionItems.slice().sort((a,b) =>
                         (recent.includes(a.key) ? recent.indexOf(a.key) : 100) - (recent.includes(b.key) ? recent.indexOf(b.key) : 100))
-                    return tools.concat(window.pages.map(p => ({name:p.label,group:"前往页面",key:p.key,page:true})))
+                    return tools.concat(window.pages.filter(p => p.key !== "hotspot" || hotspot.supported).map(p => ({name:p.label,group:"前往页面",key:p.key,page:true})))
                          .filter(item => {
                             if (!query) return true
                             const terms = workbench.searchTerms(item.name, item.group)
