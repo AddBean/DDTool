@@ -8,7 +8,11 @@ ColumnLayout {
     id: page
     objectName: "mirrorPage"
     property bool detached: false
-    property bool pinned: true
+    onDetachedChanged: {
+        if (detached) popup.open()
+        else if (popup.visible) { popup.remember(); popup.hide() }
+    }
+    function record() { if (mirrorView.recording) mirrorView.finishRecording(); else saveVideo.open() }
     spacing: 10
     property bool focused: false
     property string section: ""
@@ -28,7 +32,7 @@ ColumnLayout {
         running: page.visible && mirrorView.android && mirrorView.ready
         onTriggered: workbench.checkPhone()
     }
-    readonly property bool shortWindow: height < 495
+    readonly property bool shortWindow: height < 610
     Connections {
         target: mirrorView
         function onChanged() {
@@ -57,60 +61,20 @@ ColumnLayout {
         message: "将 " + workbench.pathOf(url) + " 复制到手机 Download 文件夹。已有同名文件会被覆盖。"
         onAccepted: mirrorView.push(url)
     }
-    Window {
+    MirrorFloat {
         id: popup
-        objectName: "mirrorPopup"
-        transientParent: null
-        title: "豆荚工具 · " + (mirrorView.recording ? "录制中 " + mirrorView.elapsed : mirrorView.device)
-        visible: page.detached
-        color: Theme.canvas
-        width: 380; height: 680
-        minimumWidth: 350; minimumHeight: 300
-        flags: Qt.Window | (page.pinned ? Qt.WindowStaysOnTopHint : 0)
-        onClosing: event => { event.accepted = false; page.detached = false }
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 8
-            MarkBar { visible: mirrorView.android }
-            ScreenArea { Layout.fillWidth: true; Layout.fillHeight: true }
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
-                WorkButton { visible: mirrorView.android; text: "返回"; onClicked: mirrorView.key(4) }
-                WorkButton { visible: mirrorView.android; text: "主页"; onClicked: mirrorView.key(3) }
-                WorkButton { iconName: "camera"; Accessible.name: "复制截图"; onClicked: mirrorView.screenshot() }
-                WorkButton { text: page.pinned ? "取消置顶" : "置顶"; onClicked: page.pinned = !page.pinned }
-                WorkButton { text: "收回"; onClicked: page.detached = false }
-            }
-        }
+        controller: page
+        ScreenArea { anchors.fill: parent }
     }
-    component MarkBar: RowLayout {
-        Layout.fillWidth: true
-        WorkButton {
-            objectName: "markToggle"
-            text: page.marking ? "退出标注" : "UI 标注"
-            primary: page.marking
-            enabled: gestures.state === "idle"
-            onClicked: page.marking = !page.marking
-        }
-        Text {
-            Layout.fillWidth: true; elide: Text.ElideRight
-            color: Theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
-            text: page.marking ? (page.marks.message || "右键点选 · 回车保存") + (page.marks.app ? "  ·  " + page.marks.app : "") : ""
-        }
-        WorkButton {
-            visible: page.marking
-            objectName: "markList"
-            text: "列表 · " + page.marks.todo
-            onClicked: history.open()
-        }
-        WorkButton {
-            visible: page.marking
-            enabled: page.marks.todo > 0 && !page.marks.busy
-            primary: true
-            text: "复制给 AI"
-            onClicked: page.notes.copy()
-        }
-        AnnotationList { id: history; store: page.notes }
+    AnnotationList { id: history; store: page.notes }
+    component Hint: Text {
+        Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: Theme.muted
+        font.pixelSize: 12; textFormat: Text.PlainText
+    }
+    component Quick: WorkButton {
+        required property string tip
+        quiet: true; Accessible.name: tip
+        Basic.ToolTip.text: tip; Basic.ToolTip.visible: hovered
     }
     component ScreenArea: Item {
         id: area
@@ -177,115 +141,6 @@ ColumnLayout {
         visible: !mirrorView.active
         Layout.fillWidth: true; Layout.fillHeight: true
     }
-    RowLayout {
-        visible: mirrorView.active
-        spacing: 9
-        Rectangle {
-            width: 9; height: 9; radius: 5
-            color: mirrorView.recording ? Theme.error : mirrorView.ready ? Theme.accent : Theme.muted
-        }
-        ColumnLayout {
-            Layout.fillWidth: true; spacing: 3
-            Text {
-                Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
-                text: mirrorView.ready ? mirrorView.device : "准备镜像"
-                color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold
-            }
-            Text {
-                Layout.fillWidth: true; elide: Text.ElideRight
-                visible: mirrorView.ready
-                text: mirrorView.resolution + "   ·   " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps === 0 ? "画面静止" : mirrorView.fps + " fps") + "   ·   " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
-                color: mirrorView.recording ? Theme.error : Theme.muted; font.pixelSize: 12
-            }
-        }
-        WorkButton {
-            visible: mirrorView.ready && !page.detached && !page.managing
-            enabled: gestures.state === "idle"
-            text: page.focused ? "显示工具" : "专注"
-            iconName: page.focused ? "minimize-2" : "maximize-2"
-            onClicked: page.focused = !page.focused
-        }
-        WorkButton {
-            visible: mirrorView.ready && !page.managing && gestures.state === "idle"
-            iconName: "arrow-up-right"
-            text: page.detached ? "收回小窗" : "独立小窗"
-            onClicked: page.detached = !page.detached
-        }
-        WorkButton {
-            visible: mirrorView.ready
-            iconName: "record"; danger: mirrorView.recording
-            text: mirrorView.recording ? "结束录屏" : "录屏"
-            onClicked: mirrorView.recording ? mirrorView.finishRecording() : saveVideo.open()
-        }
-        WorkButton {
-            text: mirrorView.ready ? "断开" : "取消"
-            danger: true; onClicked: mirrorView.stop()
-        }
-    }
-    RowLayout {
-        visible: mirrorView.android && mirrorView.ready && !page.detached && !page.focused
-        spacing: 4
-        Repeater {
-            model: [{key:"", name:"镜像"}, {key:"apps", name:"应用"}, {key:"files", name:"文件"}, {key:"info", name:"设备信息"}]
-            WorkButton {
-                required property var modelData
-                text: modelData.name; primary: page.section === modelData.key
-                quiet: !primary; enabled: !workbench.busy && gestures.state === "idle"
-                onClicked: { page.macro = false; page.section = modelData.key }
-            }
-        }
-        Item { Layout.fillWidth: true }
-        WorkButton {
-            objectName: "markToggle"
-            visible: !page.managing && !page.macro && !page.marking
-            enabled: gestures.state === "idle"
-            text: "UI 标注"
-            onClicked: page.marking = true
-        }
-        WorkButton {
-            visible: !page.managing && !page.marking
-            text: page.macro ? "收起回放" : "操作回放"
-            enabled: gestures.state === "idle"
-            onClicked: { page.marking = false; page.macro = !page.macro }
-        }
-        Choice {
-            Layout.preferredWidth: 152
-            visible: mirrorView.devices.length > 1
-            model: mirrorView.devices
-            currentIndex: mirrorView.selected
-            enabled: !workbench.busy && !mirrorView.recording && gestures.state === "idle"
-            onActivated: i => mirrorView.selectDevice(i)
-        }
-    }
-    MarkBar {
-        visible: (page.marking || page.focused) && mirrorView.android && mirrorView.ready && !page.detached && !page.managing && !page.macro
-    }
-    DevicePanel {
-        visible: page.managing
-        section: page.section
-        Layout.fillWidth: true; Layout.fillHeight: true
-    }
-    RowLayout {
-        visible: page.macro && !page.detached
-        WorkButton {
-            text: gestures.state === "capture" ? "停止采集" : gestures.count ? "重新采集" : "采集手势"
-            enabled: gestures.state !== "playing"
-            onClicked: gestures.state === "capture" ? gestures.stop() : gestures.begin()
-        }
-        Text {
-            Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.muted
-            text: gestures.count ? "已记录 " + gestures.count + " 个手势" : "仅记录点击与滑动，断开后清空"
-        }
-        NumberBox { id: loops; from: 1; to: 10; value: 1; enabled: gestures.state === "idle" }
-        Text { text: "次"; color: Theme.muted }
-        WorkButton {
-            text: gestures.state === "playing" ? "停止回放" : "回放"
-            enabled: gestures.count > 0 && gestures.state !== "capture"
-            primary: true
-            onClicked: gestures.state === "playing" ? gestures.stop() : replay.open()
-        }
-        WorkButton { text: "清空"; enabled: gestures.state === "idle" && gestures.count; onClicked: gestures.clear() }
-    }
     Prompt {
         id: replay
         title: "在当前手机上回放？"
@@ -303,12 +158,18 @@ ColumnLayout {
         implicitHeight: page.shortWindow ? 27 : 32
     }
     RowLayout {
-        visible: mirrorView.ready && !page.detached && !page.managing
+        visible: mirrorView.ready && !page.detached
         Layout.fillHeight: true; Layout.fillWidth: true; spacing: 12
+        DevicePanel {
+            visible: page.managing
+            section: page.section
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 0
+        }
         Rectangle {
+            visible: !page.managing
             Layout.fillWidth: true; Layout.fillHeight: true
             color: Theme.dark ? "#101317" : "#e6ebf0"; radius: 12
-            ScreenArea { anchors.fill: parent; anchors.margins: 9 }
+            ScreenArea { anchors.fill: parent; anchors.margins: 2 }
             DropArea {
                 anchors.fill: parent
                 enabled: mirrorView.android && !workbench.busy
@@ -327,56 +188,159 @@ ColumnLayout {
             }
         }
         Rectangle {
-            visible: !page.focused
-            Layout.preferredWidth: 204; Layout.fillHeight: true
+            Layout.preferredWidth: page.focused ? 54 : 218
+            Layout.fillHeight: true
             color: Theme.panel; radius: 12; border.color: Theme.line
-            Basic.ScrollView {
-                id: rail
-                anchors.fill: parent; anchors.margins: page.shortWindow ? 8 : 12
-                contentWidth: availableWidth; clip: true
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: page.focused ? 8 : 10
+                spacing: 7
                 ColumnLayout {
-                    width: rail.availableWidth; spacing: page.shortWindow ? 4 : 8
-                    ColumnLayout {
-                        visible: mirrorView.android
-                        Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
-                        GroupTitle { text: "手机控制" }
-                        RowLayout {
-                            Tool { iconName: "left"; text: "返回"; onClicked: mirrorView.key(4) }
-                            Tool { iconName: "home"; text: "主页"; onClicked: mirrorView.key(3) }
-                        }
-                        RowLayout {
-                            Tool { iconName: "rows"; text: "任务"; onClicked: mirrorView.key(187) }
-                            Tool { iconName: "rotate"; text: "旋转"; onClicked: mirrorView.rotate() }
-                        }
-                        RowLayout {
-                            Tool { iconName: "minus"; Accessible.name: "降低音量"; onClicked: mirrorView.key(25) }
-                            Icon { name: "volume"; tint: Theme.muted; size: 16 }
-                            Tool { iconName: "plus"; Accessible.name: "提高音量"; onClicked: mirrorView.key(24) }
-                        }
-                    }
-                    GroupTitle { text: "截图" }
+                    visible: !page.focused
+                    Layout.fillWidth: true
                     RowLayout {
-                        Tool { iconName: "camera"; text: "复制"; onClicked: mirrorView.screenshot() }
-                        Tool { iconName: "download"; text: "保存"; onClicked: saveImage.open() }
+                        Rectangle { width: 8; height: 8; radius: 4; color: mirrorView.recording ? Theme.error : Theme.accent }
+                        Text {
+                            Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
+                            text: mirrorView.device; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
+                        }
                     }
+                    Hint {
+                        color: mirrorView.recording ? Theme.error : Theme.muted
+                        text: mirrorView.resolution + " · " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps + " fps") + " · " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
+                    }
+                    Choice {
+                        Layout.fillWidth: true
+                        visible: mirrorView.android && mirrorView.devices.length > 1
+                        model: mirrorView.devices; currentIndex: mirrorView.selected
+                        enabled: !workbench.busy && !mirrorView.recording && gestures.state === "idle"
+                        onActivated: i => mirrorView.selectDevice(i)
+                    }
+                    GridLayout {
+                        visible: mirrorView.android; columns: 2
+                        Layout.fillWidth: true
+                        Repeater {
+                            model: [{key:"", name:"镜像"}, {key:"apps", name:"应用"}, {key:"files", name:"文件"}, {key:"info", name:"设备信息"}]
+                            Tool {
+                                required property var modelData
+                                text: modelData.name; primary: page.section === modelData.key
+                                quiet: !primary; enabled: !workbench.busy && gestures.state === "idle"
+                                onClicked: { page.macro = false; page.marking = false; page.section = modelData.key }
+                            }
+                        }
+                    }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
+                }
+                Basic.ScrollView {
+                    id: rail
+                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
+                    contentWidth: availableWidth; clip: true
                     ColumnLayout {
-                        visible: mirrorView.android
-                        Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
-                        GroupTitle { text: "剪贴板与文件" }
-                        Tool { iconName: "copy"; text: "复制到电脑"; onClicked: mirrorView.copyClipboard() }
-                        Tool { iconName: "paste"; text: "粘贴到手机"; onClicked: mirrorView.pasteClipboard() }
-                        Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
+                        width: rail.availableWidth; spacing: 6
+                        ColumnLayout {
+                            visible: page.focused
+                            Quick { iconName: "minimize-2"; tip: "显示工具"; onClicked: page.focused = false }
+                            Quick { iconName: "camera"; tip: "截图"; onClicked: mirrorView.screenshot() }
+                            Quick { iconName: "record"; danger: mirrorView.recording; tip: danger ? "结束录屏" : "录屏"; onClicked: page.record() }
+                            Quick { visible: mirrorView.android; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
+                            Quick { visible: mirrorView.android; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
+                            Quick { visible: mirrorView.android; iconName: "mouse-pointer-2"; tip: "UI 标注"; onClicked: { page.focused = false; page.marking = true } }
+                            Quick { iconName: "arrow-up-right"; tip: "独立小窗"; onClicked: page.detached = true }
+                        }
+                        ColumnLayout {
+                            visible: !page.focused
+                            Layout.fillWidth: true
+                            RowLayout {
+                                visible: mirrorView.android && !page.managing
+                                Tool {
+                                    objectName: "markToggle"; visible: !page.macro
+                                    text: page.marking ? "退出标注" : "UI 标注"; primary: page.marking
+                                    onClicked: page.marking = !page.marking
+                                }
+                                Tool {
+                                    visible: !page.marking
+                                    text: page.macro ? "收起回放" : "操作回放"
+                                    enabled: gestures.state === "idle"
+                                    onClicked: page.macro = !page.macro
+                                }
+                            }
+                            ColumnLayout {
+                                visible: page.marking
+                                Hint { text: (page.marks.message || "右键点选 · 回车保存") + " " + (page.marks.app || "") }
+                                RowLayout {
+                                    Tool { objectName: "markList"; text: "列表 · " + page.marks.todo; onClicked: history.open() }
+                                    Tool { enabled: page.marks.todo > 0 && !page.marks.busy; primary: true; text: "复制给 AI"; onClicked: page.notes.copy() }
+                                }
+                                Hint { text: "复制包含完整控件树，请注意隐私" }
+                            }
+                            ColumnLayout {
+                                visible: page.macro
+                                Hint { text: gestures.count ? "已记录 " + gestures.count + " 个手势" : "仅记录点击与滑动，断开后清空" }
+                                Tool {
+                                    text: gestures.state === "capture" ? "停止采集" : gestures.count ? "重新采集" : "采集手势"
+                                    enabled: gestures.state !== "playing"
+                                    onClicked: gestures.state === "capture" ? gestures.stop() : gestures.begin()
+                                }
+                                RowLayout {
+                                    NumberBox { id: loops; from: 1; to: 10; value: 1; enabled: gestures.state === "idle" }
+                                    Hint { text: "次" }
+                                }
+                                RowLayout {
+                                    Tool {
+                                        text: gestures.state === "playing" ? "停止回放" : "回放"
+                                        enabled: gestures.count > 0 && gestures.state !== "capture"
+                                        primary: true
+                                        onClicked: gestures.state === "playing" ? gestures.stop() : replay.open()
+                                    }
+                                    Tool { text: "清空"; enabled: gestures.state === "idle" && gestures.count; onClicked: gestures.clear() }
+                                }
+                            }
+                            ColumnLayout {
+                                visible: mirrorView.android && !page.managing
+                                Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
+                                GroupTitle { text: "手机控制" }
+                                RowLayout {
+                                    Tool { iconName: "left"; text: "返回"; onClicked: mirrorView.key(4) }
+                                    Tool { iconName: "home"; text: "主页"; onClicked: mirrorView.key(3) }
+                                }
+                                RowLayout {
+                                    Tool { iconName: "rows"; text: "任务"; onClicked: mirrorView.key(187) }
+                                    Tool { iconName: "rotate"; text: "旋转"; onClicked: mirrorView.rotate() }
+                                }
+                                RowLayout {
+                                    Tool { iconName: "minus"; Accessible.name: "降低音量"; onClicked: mirrorView.key(25) }
+                                    Icon { name: "volume"; tint: Theme.muted; size: 16 }
+                                    Tool { iconName: "plus"; Accessible.name: "提高音量"; onClicked: mirrorView.key(24) }
+                                }
+                            }
+                            GroupTitle { text: "截图与录屏" }
+                            Tool { iconName: "record"; danger: mirrorView.recording; text: mirrorView.recording ? "结束录屏" : "录屏"; onClicked: page.record() }
+                            RowLayout {
+                                Tool { iconName: "camera"; text: "复制"; onClicked: mirrorView.screenshot() }
+                                Tool { iconName: "download"; text: "保存"; onClicked: saveImage.open() }
+                            }
+                            ColumnLayout {
+                                visible: mirrorView.android && !page.managing
+                                Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
+                                GroupTitle { text: "剪贴板与文件" }
+                                RowLayout {
+                                    Tool { iconName: "copy"; text: "到电脑"; onClicked: mirrorView.copyClipboard() }
+                                    Tool { iconName: "paste"; text: "到手机"; onClicked: mirrorView.pasteClipboard() }
+                                }
+                                Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
+                            }
+                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : "AirPlay 仅支持观看"; visible: !page.marking && !page.managing }
+                        }
                     }
+                }
+                Hint { visible: !page.focused && mirrorView.status !== ""; text: mirrorView.status; color: Theme.accent; maximumLineCount: 3; elide: Text.ElideRight }
+                RowLayout {
+                    visible: !page.focused
+                    Tool { visible: !page.managing; text: "专注"; enabled: gestures.state === "idle"; onClicked: { page.macro = false; page.marking = false; page.focused = true } }
+                    Tool { visible: !page.managing; text: "小窗"; enabled: gestures.state === "idle"; onClicked: { page.macro = false; page.detached = true } }
+                    Tool { text: "断开"; danger: true; onClicked: mirrorView.stop() }
                 }
             }
         }
-    }
-    Text {
-        Layout.fillWidth: true
-        visible: mirrorView.ready && !page.detached && !page.managing && (!page.focused || mirrorView.status !== "")
-        textFormat: Text.PlainText; elide: Text.ElideRight
-        font.pixelSize: 12; color: mirrorView.status ? Theme.accent : Theme.muted
-        text: page.marking ? "右键标注 · 左键操作手机 · Esc 取消输入 · 复制包含完整控件树，请注意隐私" : mirrorView.status || (mirrorView.android ? "点击画面后可输入   ·   右键返回   ·   拖入文件发送到手机" : "AirPlay 仅支持观看")
     }
     Rectangle {
         visible: mirrorView.active && (!mirrorView.ready || page.detached)
@@ -391,6 +355,12 @@ ColumnLayout {
                 textFormat: Text.PlainText; wrapMode: Text.Wrap
                 color: Theme.ink; font.pixelSize: 15
                 text: page.detached ? "镜像已在独立小窗中打开" : mirrorView.status
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                WorkButton { visible: page.detached; text: "收回小窗"; primary: true; onClicked: page.detached = false }
+                WorkButton { visible: page.detached && mirrorView.recording; text: "停止录屏"; onClicked: mirrorView.finishRecording() }
+                WorkButton { text: page.detached ? "断开" : "取消"; danger: true; onClicked: mirrorView.stop() }
             }
         }
     }

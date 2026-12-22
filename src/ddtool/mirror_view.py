@@ -6,8 +6,8 @@ import subprocess
 import threading
 import time
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtCore import QObject, QPoint, QRect, Property, Signal, Slot, QTimer, QUrl
+from PySide6.QtGui import QGuiApplication, QImage, QPainter, QPainterPath
 from PySide6.QtQml import QQmlEngine
 from PySide6.QtQuick import QQuickPaintedItem
 
@@ -34,6 +34,11 @@ class MirrorSurface(QQuickPaintedItem):
     def paint(self, painter):
         if not self.image.isNull():
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            if self.window() and self.window().objectName() == "mirrorPopup":
+                path = QPainterPath()
+                path.addRoundedRect(self.boundingRect(), 14, 14)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setClipPath(path)
             painter.drawImage(self.boundingRect(), self.image)
 
 
@@ -73,6 +78,23 @@ class MirrorView(QObject):
         self._finished.connect(self._done)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._refresh)
+
+    @Slot(int, int, result=QRect)
+    def desktopBounds(self, x, y):
+        screen = QGuiApplication.screenAt(QPoint(x, y)) or QGuiApplication.primaryScreen()
+        return screen.availableGeometry()
+
+    @Slot(result="QVariantMap")
+    def floatingState(self):
+        settings = self.parent()._settings
+        return {key: settings.value("mirror/float/" + key, value, type=type(value))
+                for key, value in dict(x=100, y=80, length=680, pinned=True, autoHide=True).items()}
+
+    @Slot(int, int, int, bool, bool)
+    def saveFloatingState(self, x, y, length, pinned, auto_hide):
+        settings = self.parent()._settings
+        for key, value in dict(x=x, y=y, length=length, pinned=pinned, autoHide=auto_hide).items():
+            settings.setValue("mirror/float/" + key, value)
 
     @Property(QObject, constant=True)
     def annotations(self):
