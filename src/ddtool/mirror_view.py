@@ -13,6 +13,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 
 from ddtool import airplay_runtime, mirror_components
 from ddtool.airplay import AirPlay
+from ddtool.annotations import Annotations
 from ddtool.mobile_manager import MobileManager
 from ddtool.gesture_replay import GestureReplay
 from ddtool.mirror_record import Recording
@@ -58,6 +59,7 @@ class MirrorView(QObject):
         self._devices = []
         self._selected = ""
         self._switch = ""
+        self._annotations = Annotations(self)
         self.manager = MobileManager(self)
         self.gestures = GestureReplay(self)
         self.session = None
@@ -71,6 +73,10 @@ class MirrorView(QObject):
         self._finished.connect(self._done)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._refresh)
+
+    @Property(QObject, constant=True)
+    def annotations(self):
+        return self._annotations
 
     @Property(str, notify=componentsChanged)
     def airplayDescription(self):
@@ -309,12 +315,14 @@ class MirrorView(QObject):
         if self.ready and self.android:
             if self.gestures.state == "playing":
                 self.gestures.stop()
+            self.annotations.invalidate()
             self.gestures.capture(action, x, y)
             self.session.commands.put(touch(action, x, y, self.image.width(), self.image.height()))
 
     @Slot(int)
     def key(self, code):
         if self.ready and self.android:
+            self.annotations.invalidate()
             self.session.commands.put(keypress(code))
 
     @Slot(str)

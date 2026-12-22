@@ -13,6 +13,10 @@ ColumnLayout {
     property bool focused: false
     property string section: ""
     property bool macro: false
+    property bool marking: false
+    readonly property var notes: mirrorView.annotations
+    readonly property var marks: notes.state
+    onMarkingChanged: if (!marking) notes.cancel()
     readonly property bool managing: section !== ""
     onVisibleChanged: if (!visible) gestures.stop()
     Connections {
@@ -32,6 +36,7 @@ ColumnLayout {
             page.detached = false
             page.focused = false
             page.section = ""
+            page.marking = false
             page.macro = false
             replay.close()
             transfer.close()
@@ -66,6 +71,7 @@ ColumnLayout {
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 8
+            MarkBar { visible: mirrorView.android }
             ScreenArea { Layout.fillWidth: true; Layout.fillHeight: true }
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
@@ -76,6 +82,37 @@ ColumnLayout {
                 WorkButton { text: "收回"; onClicked: page.detached = false }
             }
         }
+    }
+    component MarkBar: RowLayout {
+        Layout.fillWidth: true
+        WorkButton {
+            objectName: "markToggle"
+            text: page.marking ? "退出标注" : "UI 标注"
+            primary: page.marking
+            enabled: gestures.state === "idle"
+            onClicked: page.marking = !page.marking
+        }
+        Text {
+            Layout.fillWidth: true; elide: Text.ElideRight
+            color: Theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
+            text: page.marking ? (page.marks.message || "右键点选 · 回车保存") + (page.marks.app ? "  ·  " + page.marks.app : "") : ""
+        }
+        WorkButton {
+            visible: page.marking
+            objectName: "markList"
+            text: "列表 " + page.marks.rows.length
+            onClicked: history.open()
+        }
+        WorkButton {
+            visible: page.marking
+            enabled: page.marks.rows.length > 0 && !page.marks.busy
+            text: "复制给 AI"
+            onClicked: page.notes.copy()
+        }
+        AnnotationList { id: history; store: page.notes }
+    }
+    MarkBar {
+        visible: mirrorView.android && mirrorView.ready && !page.detached && !page.managing && !page.macro
     }
     component ScreenArea: Item {
         id: area
@@ -88,7 +125,7 @@ ColumnLayout {
             onVisibleChanged: if (visible) refresh()
             Connections {
                 target: mirrorView
-                function onFrame() { if (screen.visible) screen.refresh() }
+                function onFrame() { if (screen.visible && !editor.visible) screen.refresh() }
             }
             Keys.onPressed: event => {
                 if (event.matches(StandardKey.Paste)) mirrorView.pasteClipboard()
@@ -107,12 +144,23 @@ ColumnLayout {
                 function send(action, m) { mirrorView.pointer(action, m.x / width, m.y / height) }
                 onPressed: m => {
                     screen.forceActiveFocus()
+                    if (m.button === Qt.RightButton && page.marking) {
+                        editor.pick(m.x / width, m.y / height)
+                        return
+                    }
                     if (m.button === Qt.RightButton) mirrorView.key(4)
                     else send(0, m)
                 }
                 onPositionChanged: m => { if (pressedButtons & Qt.LeftButton) send(2, m) }
                 onReleased: m => { if (m.button === Qt.LeftButton) send(1, m) }
-                onCanceled: mirrorView.pointer(1, mouseX / width, mouseY / height)
+                onCanceled: if (!editor.visible) mirrorView.pointer(1, mouseX / width, mouseY / height)
+            }
+            AnnotationEditor {
+                id: editor
+                store: page.notes
+                host: area
+                active: page.marking && screen.visible
+                onClosed: { screen.refresh(); screen.forceActiveFocus() }
             }
         }
     }
@@ -193,7 +241,7 @@ ColumnLayout {
             visible: !page.managing
             text: page.macro ? "收起回放" : "操作回放"
             enabled: gestures.state === "idle"
-            onClicked: page.macro = !page.macro
+            onClicked: { page.marking = false; page.macro = !page.macro }
         }
         Choice {
             Layout.preferredWidth: 152
@@ -320,7 +368,7 @@ ColumnLayout {
         visible: mirrorView.ready && !page.detached && !page.managing && (!page.focused || mirrorView.status !== "")
         textFormat: Text.PlainText; elide: Text.ElideRight
         font.pixelSize: 12; color: mirrorView.status ? Theme.accent : Theme.muted
-        text: mirrorView.status || (mirrorView.android ? "点击画面后可输入   ·   右键返回   ·   拖入文件发送到手机" : "AirPlay 仅支持观看")
+        text: page.marking ? "右键标注 · 左键操作手机 · Esc 取消输入 · 复制包含完整控件树，请注意隐私" : mirrorView.status || (mirrorView.android ? "点击画面后可输入   ·   右键返回   ·   拖入文件发送到手机" : "AirPlay 仅支持观看")
     }
     Rectangle {
         visible: mirrorView.active && (!mirrorView.ready || page.detached)
