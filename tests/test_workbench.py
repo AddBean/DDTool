@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QByteArray, QUrl
 from PySide6.QtWidgets import QApplication
 
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, entry_token
@@ -322,6 +322,11 @@ class WorkbenchTests(unittest.TestCase):
 
         self.assertEqual(self.bridge.setActionAutomation(action, False, ""), "")
         self.assertFalse(self.bridge._schedule_timer.isActive())
+
+    def test_phone_screenshot_accepts_qt_byte_array(self):
+        with patch("ddtool.workbench.copy_png_to_clipboard") as copy:
+            self.bridge._apply_phone_screenshot(QByteArray(b"png"))
+            copy.assert_called_once_with(b"png")
 
     def test_phone_screenshot_copies_on_gui_thread(self) -> None:
         png = b"\x89PNG\r\n\x1a\n" + b"x"

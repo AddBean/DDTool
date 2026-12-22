@@ -84,6 +84,7 @@ class MirrorTests(unittest.TestCase):
                 server = socket.return_value.__enter__.return_value
                 server.getsockname.return_value = ("127.0.0.1", 1234)
                 server.accept.side_effect = [(server, None), (server, None)]
+                start.return_value.__enter__.return_value.stdout = io.BytesIO()
                 start.return_value.__enter__.return_value.poll.return_value = None
 
                 def read_stream(client, stop, show):
@@ -108,6 +109,40 @@ class MirrorTests(unittest.TestCase):
                     self.assertNotIn("-pin", cmd)
                     self.assertNotIn("-pw", cmd)
                     self.assertIn("免配对码", messages[-1])
+
+    def test_windows_registration_failure_keeps_code_not_secrets(self):
+        env = {"DDTOOL_AIRPLAY_WAIT_DNS": "1", "GST_REGISTRY_1_0": "existing.bin"}
+        with patch.object(airplay, "resolve", return_value=("uxplay.exe", env)), \
+                patch.object(airplay.subprocess, "Popen") as start:
+            proc = start.return_value.__enter__.return_value
+            proc.stdout = io.BytesIO(b"pin = 9876\nDDTOOL_DNS_ERROR 87\n")
+            proc.poll.return_value = 1
+            messages = []
+            with self.assertRaisesRegex(airplay.ReceiverExit, "系统错误 87") as caught:
+                airplay.AirPlay().run(messages.append, Mock())
+            self.assertNotIn("9876", str(caught.exception))
+            self.assertNotIn("豆荚助手", "".join(messages))
+            start.assert_called_once()
+
+    def test_airplay_fallback_uses_fresh_registry_once(self):
+        env = {"GST_REGISTRY_1_0": "old.bin"}
+        receiver = airplay.AirPlay()
+        failure = airplay.ReceiverExit(1, b"Required gstreamer plugin missing")
+        with patch.object(airplay, "resolve", return_value=("uxplay.exe", env)), \
+                patch.object(receiver, "_serve", side_effect=[failure, failure]) as serve:
+            with self.assertRaises(airplay.ReceiverExit):
+                receiver.run(Mock(), Mock())
+            self.assertEqual(serve.call_count, 2)
+            retry = serve.call_args.args[1]
+            self.assertEqual(retry["GST_REGISTRY_FORK"], "no")
+            self.assertNotEqual(retry["GST_REGISTRY_1_0"], env["GST_REGISTRY_1_0"])
+
+    def test_airplay_diagnostics_are_bounded(self):
+        tail, ready = bytearray(), threading.Event()
+        airplay.read_output(io.BytesIO(b"x" * 30000 + b"\nDDTOOL_AIRPLAY_READY\n"), tail, ready)
+        self.assertTrue(ready.is_set())
+        self.assertLessEqual(len(tail), 16384)
+        self.assertIn("动态库", str(airplay.ReceiverExit(0xc0000135, b"")))
 
     def test_airplay_stream_split_and_combined_jpegs(self):
         buf = QBuffer()

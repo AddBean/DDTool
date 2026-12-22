@@ -63,4 +63,12 @@ def resolve(stop, report):
     env.update(GST_PLUGIN_PATH_1_0="", GST_PLUGIN_SYSTEM_PATH_1_0=plugins,
                GST_REGISTRY_1_0=str(root / "registry.bin"),
                GST_PLUGIN_SCANNER_1_0=str(root / scanner))
+    if sys.platform == "win32":
+        # Plugin loading can otherwise pick up libraries from another GStreamer install.
+        env["PATH"] = str(root / "bin") + os.pathsep + env.get("PATH", "")
+        for key in ("GST_PLUGIN_PATH", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SCANNER",
+                    "GST_REGISTRY", "GST_REGISTRY_UPDATE", "GST_REGISTRY_FORK"):
+            env.pop(key, None)
+        if data.get("registrationSignal"):
+            env["DDTOOL_AIRPLAY_WAIT_DNS"] = "1"
     return root / executable, env

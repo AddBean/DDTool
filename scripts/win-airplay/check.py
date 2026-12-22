@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest = Path("build/win-airplay/manifest/runtime.json")
     (root / "airplay").mkdir(parents=True)
     (root / "airplay/runtime.json").write_bytes(manifest.read_bytes())
-    session = airplay.AirPlay()
+    session = airplay.AirPlay(require_pin=True)
     connected = threading.Event()
 
     def receive(client, stop, display):
@@ -24,14 +24,13 @@ with tempfile.TemporaryDirectory() as tmp:
             connected.set()
         session.cancel()
 
-    timeout = threading.Timer(35, session.cancel)
+    timeout = threading.Timer(65, session.cancel)
     timeout.start()
     try:
         with patch.object(runtime, "app_base_dir", return_value=root), \
              patch.object(runtime, "mirror_cache", return_value=root / "cache"), \
              patch("urllib.request.urlopen", return_value=(Path("dist") / runtime.WINDOWS_ASSET).open("rb")), \
-             patch.object(airplay, "receive", receive), \
-             patch.object(airplay.subprocess, "DEVNULL", None):
+             patch.object(airplay, "receive", receive):
             session.run(lambda _: None, lambda _: None)
         if not connected.is_set():
             raise RuntimeError("Receiver did not keep its video pipeline open")

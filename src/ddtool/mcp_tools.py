@@ -11,6 +11,7 @@ from typing import Callable
 from PySide6.QtCore import QUrl
 from . import mobile_manager as mobile, triggers, quick_actions
 from .annotations import STATUSES
+from .phone_screenshot import capture_phone_png
 from .platform import IS_MACOS, subprocess_creation_flags
 from .resources import find_executable
 
@@ -433,10 +434,7 @@ def register_mobile(add, wb):
         return rows
 
     def screen(a):
-        data = adb("-s", a["serial"], "exec-out", "screencap", "-p")
-        if not data.startswith(b"\x89PNG"):
-            raise ValueError("截屏失败")
-        return data
+        return capture_phone_png(a["serial"])
 
     def transfer(a, mode):
         local = Path(a["local"])

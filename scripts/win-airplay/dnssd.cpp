@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <windns.h>
+#include <cstdio>
 #include <string>
 #include <vector>
 #include "dns_sd.h"
@@ -78,11 +79,23 @@ API int DNSServiceRegister(Registration **out, unsigned, unsigned, const char *n
         (wide(name) + L"." + wide(type) + L".local").c_str(),
         (std::wstring(host) + L".local").c_str(), nullptr, nullptr, ntohs(port),
         0, 0, (DWORD)keys.size(), keys.data(), values.data());
-    if (!r->done || !req.pServiceInstance ||
-        DnsServiceRegister(&req, nullptr) != DNS_REQUEST_PENDING ||
-        WaitForSingleObject(r->done, INFINITE) != WAIT_OBJECT_0 || r->status) {
+    DWORD status = ERROR_INVALID_PARAMETER;
+    if (r->done && req.pServiceInstance) {
+        status = DnsServiceRegister(&req, nullptr);
+        if (status == DNS_REQUEST_PENDING) {
+            WaitForSingleObject(r->done, INFINITE);
+            status = r->status;
+        }
+    }
+    if (status != ERROR_SUCCESS) {
+        fprintf(stderr, "DDTOOL_DNS_ERROR %lu\n", status);
+        fflush(stderr);
         delete r;
         return -1;
+    }
+    if (strcmp(type, "_airplay._tcp") == 0) {
+        fprintf(stderr, "DDTOOL_AIRPLAY_READY\n");
+        fflush(stderr);
     }
     *out = r;
     return 0;

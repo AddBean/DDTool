@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import Property, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QByteArray, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
@@ -1162,8 +1162,8 @@ class Workbench(QObject):
 
     @Slot(object)
     def _apply_phone_screenshot(self, png: object) -> None:
-        if not isinstance(png, (bytes, bytearray)):
-            self._record("error", "截屏数据无效，请重试。")
+        if not isinstance(png, (bytes, bytearray, QByteArray)):
+            self._record("error", "截屏传输失败，剪贴板未收到图片字节。")
             return
         try:
             copy_png_to_clipboard(bytes(png))

@@ -64,7 +64,7 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             z.write(f, f.relative_to(stage))
 with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
-manifest = dict(embedded=False, size=archive.stat().st_size, sha256=digest,
+manifest = dict(embedded=False, registrationSignal=True, size=archive.stat().st_size, sha256=digest,
                 directory="airplay-win-" + digest[:16])
 directory = build / "manifest"
 directory.mkdir(exist_ok=True)
