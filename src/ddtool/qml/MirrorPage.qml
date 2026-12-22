@@ -100,19 +100,17 @@ ColumnLayout {
         WorkButton {
             visible: page.marking
             objectName: "markList"
-            text: "列表 " + page.marks.rows.length
+            text: "列表 · " + page.marks.todo
             onClicked: history.open()
         }
         WorkButton {
             visible: page.marking
-            enabled: page.marks.rows.length > 0 && !page.marks.busy
+            enabled: page.marks.todo > 0 && !page.marks.busy
+            primary: true
             text: "复制给 AI"
             onClicked: page.notes.copy()
         }
         AnnotationList { id: history; store: page.notes }
-    }
-    MarkBar {
-        visible: mirrorView.android && mirrorView.ready && !page.detached && !page.managing && !page.macro
     }
     component ScreenArea: Item {
         id: area
@@ -238,7 +236,14 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         WorkButton {
-            visible: !page.managing
+            objectName: "markToggle"
+            visible: !page.managing && !page.macro && !page.marking
+            enabled: gestures.state === "idle"
+            text: "UI 标注"
+            onClicked: page.marking = true
+        }
+        WorkButton {
+            visible: !page.managing && !page.marking
             text: page.macro ? "收起回放" : "操作回放"
             enabled: gestures.state === "idle"
             onClicked: { page.marking = false; page.macro = !page.macro }
@@ -251,6 +256,9 @@ ColumnLayout {
             enabled: !workbench.busy && !mirrorView.recording && gestures.state === "idle"
             onActivated: i => mirrorView.selectDevice(i)
         }
+    }
+    MarkBar {
+        visible: (page.marking || page.focused) && mirrorView.android && mirrorView.ready && !page.detached && !page.managing && !page.macro
     }
     DevicePanel {
         visible: page.managing

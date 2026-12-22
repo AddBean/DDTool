@@ -74,3 +74,54 @@ class AnnotationTest(unittest.TestCase):
             store.save("修改", 0)
             store._finish(store.last_saved, data.copy())
             self.assertNotIn("xml", store.rows[0])
+
+    def test_migrate_filter_batch_and_keep_numbers_after_delete(self):
+        import json
+        parent = QObject()
+        with tempfile.TemporaryDirectory() as tmp, patch("ddtool.annotations.get_config_dir", return_value=Path(tmp)):
+            folder = Path(tmp) / "annotations"
+            folder.mkdir()
+            def legacy(key, package):
+                row = dict(parse_screen(RAW, .5, .3, False), key=key, note="修改" + key,
+                           level=0, package=package, image="test.png", x=.5, y=.3)
+                (folder / (key + ".json")).write_text(json.dumps(row), encoding="utf8")
+            legacy("a", "demo")
+            legacy("b", "demo")
+            legacy("c", "other")
+            store = Annotations(parent)
+            store.choose("demo")
+            self.assertEqual(store.state["todo"], 2)
+            text = store.preview([], False)
+            self.assertEqual(text.count(".Main"), 1)
+            self.assertIn("#001 修改a | edit", text)
+            self.assertNotIn("hierarchy", text)
+            self.assertNotIn("test.png", text)
+            store.setStatus(["a", "b", "c"], "暂不处理")
+            self.assertEqual(store.preview([], False), "")
+            self.assertIn("#002", store.preview(["b"], False))
+            self.assertNotIn("#001", store.preview(["b"], False))
+            self.assertIn("<hierarchy>", store.preview(["a"], True))
+            store.setStatus(["a"], "已解决")
+            store.setStatus(["b"], "不处理")
+            store.setStatus(["b"], "无效")
+            store = Annotations(parent)
+            self.assertEqual([r["status"] for r in store.rows], ["未处理", "不处理", "已解决"])
+            store.remove("c")
+            legacy("d", "demo")
+            store = Annotations(parent)
+            self.assertEqual([r["number"] for r in store.rows], [4, 2, 1])
+            self.assertIn("#004", store.preview([], False))
+
+    def test_ambiguous_and_missing_locators(self):
+        from ddtool.annotations import locator
+        raw = RAW.replace('class="Container"', 'resource-id="demo:id/list"').replace(
+            'password="true" text="secret"', 'resource-id="demo.app:id/edit" text="昵称"')
+        row = dict(parse_screen(raw, .5, .3, False), x=.5, y=.3, level=0, image="screen.png")
+        self.assertIn("附近 昵称", locator(row))
+        self.assertIn("父级 list", locator(row))
+        row.update(parse_screen(RAW.replace('resource-id="demo.app:id/edit"', ''), .5, .3, False))
+        self.assertIn("编辑", locator(row))
+        self.assertNotIn("secret", locator(row))
+        row.update(nodes=[], warning="无控件")
+        self.assertIn("screen.png", locator(row))
+        self.assertIn("50.0%", locator(row))
