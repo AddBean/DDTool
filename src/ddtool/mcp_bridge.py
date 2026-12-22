@@ -32,6 +32,7 @@ class McpBridge(QObject):
         self.data = dict(
             port=0,
             enabled=False,
+            confirmSensitive=False,
             tokens={k: secrets.token_urlsafe(32) for k in CLIENTS},
             published={},
             paused={},
@@ -130,10 +131,22 @@ class McpBridge(QObject):
             connected=self.connected,
             tools=tools,
             enabled=self.data["enabled"],
+            confirmSensitive=self.data["confirmSensitive"],
             grants=[dict(key=k, **v) for k, v in self.data["grants"].items()],
             logs=self.data["logs"],
             published=self.data["published"],
         )
+
+    @Slot(bool)
+    def setConfirmSensitive(self, value):
+        previous = self.data["confirmSensitive"]
+        self.data["confirmSensitive"] = value
+        try:
+            self.save()
+        except OSError:
+            self.data["confirmSensitive"] = previous
+            self.message = "权限设置保存失败，请检查配置目录权限"
+        self.changed.emit()
 
     @Slot(str)
     def revoke(self, key):
@@ -281,6 +294,8 @@ class McpBridge(QObject):
         current = self.available().get(tool.name)
         if not current or current.schema != tool.schema:
             raise ValueError("工具已变更")
+        if not self.data["confirmSensitive"] or not current.sensitive:
+            return (current, None) if current.background else (None, current.handler(args))
         version = current.version(args)
         details = json.dumps(
             [args, version], ensure_ascii=False, sort_keys=True, indent=2
@@ -314,7 +329,7 @@ class McpBridge(QObject):
                 self.changed.emit()
             return (live, None) if live.background else (None, live.handler(args))
 
-        if not current.sensitive or fingerprint in self.data["grants"]:
+        if fingerprint in self.data["grants"]:
             return execute()
         if self.prompt:
             raise PermissionError("另一项请求正在等待确认")

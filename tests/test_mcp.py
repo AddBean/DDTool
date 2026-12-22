@@ -151,7 +151,8 @@ async def exercise(bridge):
                 if os.environ.get("DDTOOL_TEST_DEVICE"):
                     assert len(await call("list_devices")) >= 1
                 assert (await session.call_tool("create_action", {})).isError
-                assert (await session.call_tool("list_run_history", {})).isError
+                await call("list_run_history")
+                assert (await session.call_tool("get_device_info", {"serial": "abc"})).isError
                 cmd = (
                     'echo "$DDTOOL_MODE"'
                     if sys.platform == "darwin"
@@ -169,6 +170,11 @@ async def exercise(bridge):
                     t.name for t in (await session.list_tools()).tools
                 }
                 assert (await session.call_tool("user_sample", {"MODE": "bad"})).isError
+                if sys.platform in ("darwin", "win32"):
+                    assert (await call("user_sample", MODE="demo"))["exitCode"] == 0
+                assert not bridge.data["grants"]
+                bridge.setConfirmSensitive(True)
+                assert (await session.call_tool("list_run_history", {})).isError
                 if sys.platform in ("darwin", "win32"):
                     for _ in range(2):
                         assert (await call("user_sample", MODE="demo"))[
@@ -232,7 +238,10 @@ def session_test():
             store.rows.append(row)
             (store.folder / (row["key"] + ".png")).write_bytes(b"image")
         bridge = McpBridge(wb)
-        bridge.enableTool("get_device_info", False)
+        assert not bridge.state["confirmSensitive"]
+        bridge.path.write_text('{"disabled":["get_device_info"]}', encoding="utf-8")
+        bridge = McpBridge(wb)
+        assert not bridge.state["confirmSensitive"]
         assert "get_device_info" in McpBridge(wb).data["disabled"]
         assert not bridge.state["enabled"]
         stack.callback(wb.close)
@@ -251,6 +260,7 @@ def session_test():
                 app.processEvents()
                 box = bridge.prompt
                 if box:
+                    assert bridge.state["confirmSensitive"], box.text()
                     prompts.append(box.text())
                     choice = "拒绝" if "list_run_history" in box.text() else "始终允许"
                     next(b for b in box.buttons() if b.text() == choice).click()
@@ -262,6 +272,9 @@ def session_test():
             assert sum("user_sample" in text for text in prompts) == 2
         assert "DDTOOL_MODE" not in json.dumps(bridge.data["logs"])
         assert McpBridge(wb).state["enabled"]
+        assert McpBridge(wb).state["confirmSensitive"]
+        bridge.setConfirmSensitive(False)
+        assert not McpBridge(wb).state["confirmSensitive"]
         bridge.enable(False)
         with patch.dict(CLIENTS, {c: path / c for c in CLIENTS}):
             old = bridge.data["tokens"]["Codex"]

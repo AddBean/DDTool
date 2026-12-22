@@ -11,7 +11,7 @@ ColumnLayout {
         Section {
             Layout.fillWidth: true
             title: "MCP 服务  ·  " + page.info.status
-            description: page.info.url + "  ·  仅限本机，记住开关状态"
+            description: page.info.url + "  ·  仅限本机  ·  " + (page.info.confirmSensitive ? "敏感操作需确认" : "默认全部允许")
         }
         WorkButton {
             primary: !page.info.enabled
@@ -48,10 +48,16 @@ ColumnLayout {
         Layout.fillWidth: true; visible: !page.tab
         placeholderText: "搜索工具、分组或描述 · 在工具库编辑快捷指令可发布自定义工具"
     }
+    Toggle {
+        visible: page.tab === 2
+        text: "敏感操作需要确认"
+        checked: page.info.confirmSensitive
+        onClicked: ddMcp.setConfirmSensitive(checked)
+    }
     Text {
         visible: page.tab > 0; color: Theme.muted; font.pixelSize: 13
         Layout.fillWidth: true; wrapMode: Text.Wrap
-        text: ["","将本机地址与专属令牌写入客户端配置。移除会撤销该端授权并重启服务。","始终允许仅对相同客户端、参数和工具内容有效。","保留最近 200 次调用。仅记录参数名和结果状态。"][page.tab]
+        text: ["","将本机地址与专属令牌写入客户端配置。移除会撤销该端授权并重启服务。",page.info.confirmSensitive ? "始终允许仅对相同客户端、参数和工具内容有效。" : "已认证客户端可直接调用全部已启用工具，包括执行脚本、删除数据和操作手机。","保留最近 200 次调用。仅记录参数名和结果状态。"][page.tab]
     }
     Rectangle {
         Layout.fillWidth: true; Layout.fillHeight: true
@@ -62,7 +68,7 @@ ColumnLayout {
             clip: true; spacing: 5
             Basic.ScrollBar.vertical: Basic.ScrollBar {}
             model: page.tab === 0 ? page.info.tools.filter(t => (t.group+t.name+t.description).toLowerCase().includes(query.text.trim().toLowerCase()))
-                   : page.tab === 1 ? page.info.clients : page.tab === 2 ? page.info.grants : page.info.logs
+                   : page.tab === 1 ? page.info.clients : page.tab === 2 ? (page.info.confirmSensitive ? page.info.grants : []) : page.info.logs
             delegate: Rectangle {
                 id: entry
                 required property var modelData
@@ -82,7 +88,7 @@ ColumnLayout {
                             Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             color: Theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
                             property var d: entry.modelData
-                            text: d.group ? d.group + " · " + (d.sensitive ? "需授权" : "直接调用") + " · " + d.description
+                            text: d.group ? d.group + " · " + (page.info.confirmSensitive && d.sensitive ? "需授权" : "直接调用") + " · " + d.description
                                 : d.note || (d.client + " · " + d.time + (d.result ? " · " + d.result + " · " + d.ms + " ms  " + d.params : ""))
                         }
                     }
@@ -102,7 +108,7 @@ ColumnLayout {
         }
         Text {
             visible: !list.count; anchors.centerIn: parent; color: Theme.muted
-            text: ["没有匹配的工具","暂无客户端","尚无持久授权","暂无调用记录"][page.tab]
+            text: ["没有匹配的工具","暂无客户端",page.info.confirmSensitive ? "尚无持久授权" : "默认全部允许","暂无调用记录"][page.tab]
         }
     }
 }
