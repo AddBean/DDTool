@@ -74,6 +74,41 @@ class MirrorTests(unittest.TestCase):
             self.assertEqual((dest / "av/test").read_bytes(), b"test")
             self.assertEqual(fetch.call_count, 2)
 
+    def test_airplay_name_pin_and_early_video_reconnect(self):
+        for protected in (False, True):
+            with self.subTest(protected=protected), \
+                    patch.object(airplay, "resolve", return_value=("uxplay", None)), \
+                    patch.object(airplay.subprocess, "Popen") as start, \
+                    patch.object(airplay.socket, "socket") as socket, \
+                    patch.object(airplay, "receive") as receive:
+                server = socket.return_value.__enter__.return_value
+                server.getsockname.return_value = ("127.0.0.1", 1234)
+                server.accept.side_effect = [(server, None), (server, None)]
+                start.return_value.__enter__.return_value.poll.return_value = None
+
+                def read_stream(client, stop, show):
+                    if receive.call_count == 1:
+                        raise ConnectionResetError()
+                    show("frame")
+
+                receive.side_effect = read_stream
+                messages, frames = [], []
+                receiver = airplay.AirPlay(True) if protected else airplay.AirPlay()
+                receiver.run(messages.append, frames.append)
+                cmd = start.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("-n") + 1], "豆荚助手")
+                self.assertIn("-nh", cmd)
+                self.assertIn("豆荚助手", messages[-1])
+                self.assertEqual(frames, ["frame"])
+                if protected:
+                    pin = cmd[cmd.index("-pin") + 1]
+                    self.assertRegex(pin, r"^\d{4}$")
+                    self.assertIn(pin, messages[-1])
+                else:
+                    self.assertNotIn("-pin", cmd)
+                    self.assertNotIn("-pw", cmd)
+                    self.assertIn("免配对码", messages[-1])
+
     def test_airplay_stream_split_and_combined_jpegs(self):
         buf = QBuffer()
         buf.open(QIODevice.WriteOnly)

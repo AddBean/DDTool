@@ -120,6 +120,12 @@ Basic.ScrollView {
                           root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
                           root.mode ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }
+                Toggle {
+                    id: requirePin
+                    visible: root.apple
+                    enabled: root.available
+                    text: "要求输入配对码"
+                }
                 RowLayout {
                     Layout.topMargin: 5
                     enabled: root.available
@@ -127,7 +133,7 @@ Basic.ScrollView {
                         primary: true; iconName: "arrow-right"
                         enabled: root.apple || mirrorView.devices.length < 2 || root.chosen
                         text: root.apple ? "启动 AirPlay" : "启动镜像"
-                        onClicked: root.apple ? mirrorView.airplay() : mirrorView.start()
+                        onClicked: root.apple ? mirrorView.airplay(requirePin.checked) : mirrorView.start()
                     }
                     WorkButton {
                         visible: root.apple ? mirrorView.mac : mirrorView.devices.length < 2
@@ -198,7 +204,7 @@ Basic.ScrollView {
                 anchors.fill: parent; anchors.margins: 16; spacing: 11
                 Heading { text: root.apple ? "如何投屏" : "连接提示" }
                 Repeater {
-                    model: root.apple ? ["让 iPhone 和电脑接入同一可信网络，启动 AirPlay。", "打开控制中心，在「屏幕镜像」中选择 DDTool，输入配对码。", mirrorView.mac ? "需要反控时，使用受支持的 Mac 自带的「系统镜像」。" : "受保护的内容可能无法显示。"] :
+                    model: root.apple ? [requirePin.checked ? "让 iPhone 和电脑接入同一网络，启动 AirPlay。" : "免码时同一网络的其他设备也能投屏，请仅在可信网络启动 AirPlay。", "打开 iPhone 控制中心，在「屏幕镜像」中选择「豆荚助手」" + (requirePin.checked ? "，输入电脑显示的配对码。" : "。"), mirrorView.mac ? "需要反控时，使用受支持的 Mac 自带的「系统镜像」。" : "受保护的内容可能无法显示。"] :
                            root.mode === 1 ? ["打开开发者选项中的「无线调试」，选择使用配对码配对。", "配对和连接的端口通常不同。连接成功后点击「启动镜像」。"] :
                            ["用支持数据传输的 USB 线连接一台 Android 手机。", "在开发者选项中打开 USB 调试，并在手机上允许这台电脑访问。", "首次启动会按需下载 ADB 和解码器，请保持电脑联网。"]
                     RowLayout {

@@ -191,9 +191,9 @@ class MirrorView(QObject):
         self._status(message)
         self.statsChanged.emit()
 
-    @Slot()
-    def airplay(self):
-        self._launch(AirPlay())
+    @Slot(bool)
+    def airplay(self, require_pin):
+        self._launch(AirPlay(require_pin))
 
     @Property("QVariantList", notify=devicesChanged)
     def devices(self):
