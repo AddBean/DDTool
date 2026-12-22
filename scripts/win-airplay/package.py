@@ -28,7 +28,8 @@ for name in PLUGINS:
     pending.append(next((prefix / "lib/gstreamer-1.0").glob("*gst" + name + ".dll")))
 while pending:
     path = pending.pop()
-    dest = (plugins if path.parent.name == "gstreamer-1.0" else binary) / path.name
+    is_plugin = path.parent == prefix / "lib/gstreamer-1.0" and path.suffix == ".dll"
+    dest = (plugins if is_plugin else binary) / path.name
     if dest.exists():
         continue
     shutil.copyfile(path, dest)
@@ -38,6 +39,10 @@ while pending:
             dll = prefix / "bin" / entry.dll.decode()
             if dll.is_file() and dll.name.lower() != "dnssd.dll":
                 pending.append(dll)
+
+for name in ("uxplay.exe", "dnssd.dll", scanner):
+    if not (binary / name).is_file():
+        raise FileNotFoundError(binary / name)
 
 env = dict(os.environ, PATH=str(Path(os.environ["SystemRoot"]) / "System32"),
            GST_PLUGIN_SYSTEM_PATH_1_0=str(plugins), GST_PLUGIN_PATH_1_0="",
