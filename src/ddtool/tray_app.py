@@ -51,6 +51,9 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     engine = QQmlApplicationEngine()
     if warnings is not None:
         engine.warnings.connect(lambda errors: warnings.extend(error.toString() for error in errors))
+    from ddtool.mcp_bridge import McpBridge
+    bridge.mcp = McpBridge(bridge)
+    engine.rootContext().setContextProperty("ddMcp", bridge.mcp)
     engine.rootContext().setContextProperty("workbench", bridge)
     engine.rootContext().setContextProperty("mirrorView", bridge.mirror_view)
     engine.rootContext().setContextProperty("mobile", bridge.mirror_view.manager)
@@ -291,6 +294,8 @@ def main() -> int:
         desktop.activate(activation)
     if not desktop.window.isVisible() and not desktop.window.property("canHide"):
         desktop.show()
+    desktop.bridge.mcp.start()
+    app.aboutToQuit.connect(desktop.bridge.mcp.shutdown)
     app.aboutToQuit.connect(desktop.bridge.run_exit_actions)
     QTimer.singleShot(2500, desktop.bridge.auto_check_updates)
     QTimer.singleShot(3000, desktop.bridge.run_startup_actions)
@@ -355,7 +360,7 @@ def ui_smoke_test() -> int:
         test_action = bridge.saveAction("", "冒烟/测试操作", "echo DDTool", "zsh" if bridge.mac else "cmd", "auto", False)
         if not test_action:
             warnings.append("Could not add the smoke-test action.")
-        for page in ("shortcuts", "automation", "actions", "devices", "mirror", "power", "activity", "settings", "context"):
+        for page in ("mcp", "shortcuts", "automation", "actions", "devices", "mirror", "power", "activity", "settings", "context"):
             window.setProperty("page", page)
             app.processEvents()
         save_button = window.findChild(QObject, "saveShellShortcuts")
@@ -493,6 +498,16 @@ def ui_smoke_test() -> int:
         editor = window.findChild(QObject, "actionEditor")
         command = window.findChild(QObject, "draftCommand")
         command.setProperty("text", "echo draft")
+        publication = window.findChild(QObject, "mcpPublication")
+        spec = dict(name="smoke", description="测试", params=[
+            dict(key="MODE", kind="enum", options="Debug,Release", hint="构建类型")])
+        bridge.mcp.publish(test_action, spec)
+        publication.load(test_action)
+        QTest.qWait(30)
+        if publication.save(test_action) or bridge.mcp.state["published"].get(test_action) != spec:
+            warnings.append("MCP publication round trip failed.")
+        publication.load("")
+        bridge.mcp.publish(test_action, {})
         click_control("recordChord")
         QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
         expected = "Meta+K" if bridge.mac else "Ctrl+K"

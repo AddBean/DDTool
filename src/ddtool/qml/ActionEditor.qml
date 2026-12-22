@@ -46,6 +46,7 @@ Basic.Dialog {
         startup = !!actionKey && item.runOnStartup
         schedule = actionKey ? item.schedule : ""
         initialPin = !!actionKey && workbench.shellConfig.targets.includes("action:" + actionKey)
+        publication.load(actionKey)
         pin.checked = initialPin
         error.text = ""
         advanced.checked = keep.checked || shell.currentIndex > 0
@@ -62,6 +63,10 @@ Basic.Dialog {
             hotkey: hotkey, startup: startup, events: events, schedule: schedule})
         if (result.error) { error.text = result.error; return }
         actionKey = result.key
+        if (!preset) {
+            const issue = publication.save(actionKey)
+            if (issue) { error.text = "操作已保存，MCP 未更新：" + issue; return }
+        }
         if (generated) { command.text = script; kind.currentIndex = 0; if (!workbench.mac) shell.currentIndex = 1 }
         saved(actionKey)
         if (result.warning) { error.text = result.warning; return }
@@ -174,6 +179,7 @@ Basic.Dialog {
                         onClicked: automation.openFor({key: editor.actionKey, name: nameField.text, runOnStartup: editor.startup, events: editor.events, schedule: editor.schedule})
                     }
                 }
+                McpPublication { id: publication; visible: !editor.preset; Layout.fillWidth: true }
                 Toggle { id: pin; text: "固定到系统右键菜单"; visible: workbench.shellSupported }
                 Toggle { id: advanced; text: "显示高级设置"; visible: !editor.builtin && !editor.preset && !kind.currentIndex }
                 RowLayout {

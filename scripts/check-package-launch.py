@@ -1,13 +1,47 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import secrets
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
 from ddtool.shell_shortcuts import ShortcutConfig
+
+
+async def check_mcp(port: int, token: str) -> None:
+    url = f"http://127.0.0.1:{port}/mcp"
+    async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
+        for attempt in range(100):
+            try:
+                response = await client.get(url)
+                break
+            except httpx.ConnectError:
+                if attempt == 99:
+                    raise
+                await asyncio.sleep(0.2)
+        if response.status_code != 401:
+            raise RuntimeError("Packaged MCP did not require authentication.")
+        client.headers["Authorization"] = "Bearer " + token
+        async with streamable_http_client(url, http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                names = {tool.name for tool in (await session.list_tools()).tools}
+                required = {"list_actions", "list_devices", "list_automations", "list_annotations", "publish_action"}
+                if missing := required - names:
+                    raise RuntimeError(f"Missing packaged MCP tools: {missing}")
+                result = await session.call_tool("list_actions", {})
+                if result.isError or not isinstance(json.loads(result.content[0].text), list):
+                    raise RuntimeError("Packaged list_actions failed.")
 
 
 def check_launch(executable: Path) -> None:
@@ -19,6 +53,13 @@ def check_launch(executable: Path) -> None:
         base = profile if windows else profile / "Library" / "Application Support"
         config = base / "DDTool"
         ShortcutConfig(True, mode="devices").save(config / "shell-shortcuts.json")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        token = secrets.token_urlsafe(32)
+        (config / "ddtool-mcp.json").write_text(json.dumps({
+            "enabled": True, "port": port, "tokens": {"Codex": token},
+        }), encoding="utf-8")
         env = {**os.environ, "HOME": directory, "APPDATA": directory,
                "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software"}
         options = ["--shell-shortcut", "directory" if windows else "finder", str(folder)]
@@ -34,6 +75,7 @@ def check_launch(executable: Path) -> None:
                         time.sleep(0.05)
                     if not lock.is_file():
                         raise RuntimeError(f"Cold start did not hold its lock (exit: {primary.poll()}).")
+                    asyncio.run(asyncio.wait_for(check_mcp(port, token), timeout=45))
                     subprocess.run([str(executable), *options], env=env, timeout=15, check=True,
                                    stdout=stream, stderr=subprocess.STDOUT)
                     if primary.poll() is not None:
@@ -47,7 +89,7 @@ def check_launch(executable: Path) -> None:
         output = log.read_text(encoding="utf-8", errors="replace")
         if "Traceback (most recent call last)" in output:
             raise RuntimeError(output)
-    print("Packaged cold launch and second shortcut activation passed.")
+    print("Packaged MCP, cold launch and second shortcut activation passed.")
 
 
 if __name__ == "__main__":

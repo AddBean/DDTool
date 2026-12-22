@@ -162,6 +162,20 @@ Basic.Popup {
                                     text: entry.modelData.target; textFormat: Text.PlainText
                                     font.pixelSize: 11
                                 }
+                                WorkButton {
+                                    visible: entry.modelData.history.length > 0
+                                    text: expanded ? "收起记录" : "处理记录 · " + entry.modelData.history.length
+                                    quiet: true
+                                    property bool expanded: false
+                                    id: historyButton
+                                    onClicked: expanded = !expanded
+                                }
+                                Text {
+                                    Layout.fillWidth: true; visible: historyButton.expanded
+                                    wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText
+                                    color: Theme.muted; font.pixelSize: 12
+                                    text: entry.modelData.history.map(h => h.time + " " + h.source + " " + h.previous + " → " + h.status + " " + h.comment + (h.note ? " · " + h.oldNote + " → " + h.note : "")).join("\n")
+                                }
                             }
                             RowLayout {
                                 Layout.columnSpan: dialog.narrow ? 2 : 1

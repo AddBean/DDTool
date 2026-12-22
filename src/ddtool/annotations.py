@@ -78,7 +78,7 @@ def collect(serial, x, y, landscape):
     return parse_screen(raw, x, y, landscape)
 
 
-STATUSES = ("未处理", "暂不处理", "已解决", "不处理")
+STATUSES = ("未处理", "处理中", "待验证", "已解决", "暂不处理", "不处理")
 
 
 def locator(row):
@@ -207,7 +207,7 @@ class Annotations(QObject):
                     todo=sum(r["package"] == self.app and r["status"] == STATUSES[0] for r in self.rows), busy=any("note" in r for r in self.pending.values()),
                     apps=[dict(key=a, label=a) for a in dict.fromkeys(r["package"] for r in self.rows)],
                     rows=[dict(key=r["key"], number=f"#{r['number']:03d}", status=r["status"],
-                               label=r["note"], page=r["activity"] or "未知页面",
+                               history=r.get("history", []), label=r["note"], page=r["activity"] or "未知页面",
                                target=r["warning"] or r["nodes"][r["level"]]["label"])
                           for r in self.rows if r["package"] == self.app],
                     nodes=draft.get("nodes", []), hint=draft.get("warning", "正在识别，可直接回车保存"))
@@ -322,6 +322,16 @@ class Annotations(QObject):
                 self.message = f"已保存 #{row['number']:03d} · " + (row["warning"] or row["nodes"][row["level"]]["label"])
         self.changed.emit()
 
+    def edit(self, row, status, note, comment, source):
+        event = dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), source=source,
+                     previous=row["status"], status=status, comment=comment)
+        if note != row.get("note", ""):
+            event.update(oldNote=row["note"], note=note)
+        updated = dict(row, status=status, note=note, history=[*row.get("history", []), event])
+        self._write(updated)
+        row.update(updated)
+        self.changed.emit()
+
     @Slot("QStringList", str)
     def setStatus(self, keys, status):
         if not keys or status not in STATUSES:
@@ -331,11 +341,9 @@ class Annotations(QObject):
         for row in self.rows:
             if row["package"] == self.app and row["key"] in selected:
                 try:
-                    self._write(dict(row, status=status))
+                    self.edit(row, status, row.get("note",""), "", "桌面")
                 except OSError:
                     failed += 1
-                else:
-                    row["status"] = status
         self.message = f"{failed} 条状态未保存，请检查目录权限" if failed else ""
         self.changed.emit()
 

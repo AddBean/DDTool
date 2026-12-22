@@ -23,7 +23,7 @@ a = Analysis(
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
            ('assets/tray_icon.png', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
-    hiddenimports=[],
+    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -39,6 +39,7 @@ Basic.ApplicationWindow {
         {"key": "activity", "label": "运行动态", "icon": "activity"},
         {"key": "context", "label": "系统右键", "icon": "mouse-pointer-2"},
         {"key": "shortcuts", "label": "全局快捷键", "icon": "keyboard"},
+        {"key": "mcp", "label": "MCP", "icon": "terminal"},
         {"key": "settings", "label": "设置", "icon": "settings"},
         {"key": "tray", "label": "托盘菜单", "icon": "pin"}
     ]
@@ -312,6 +313,7 @@ Basic.ApplicationWindow {
                 ActivityPage { }
                 ContextPage { }
                 ShortcutsPage { id: shortcuts }
+                McpPage { }
                 SettingsPage { onNavigate: key => window.page = key }
                 TrayPage { }
             }

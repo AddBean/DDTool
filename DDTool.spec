@@ -14,7 +14,7 @@ a = Analysis(
     binaries=[],
     datas=([(airplay, "airplay")] if airplay else []) + [('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
            ('assets/app.ico', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
-    hiddenimports=[],
+    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
