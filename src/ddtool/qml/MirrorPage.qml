@@ -24,20 +24,35 @@ ColumnLayout {
     readonly property real displayRatio: frozen ? marks.aspect : mirrorView.aspect
     property bool hideMarks: false
     onFrozenChanged: hideMarks = false
-    function toggleMarks() {
-        if (marking && frozen && marks.drafts.length) {
+    property bool exitAfterDiscard: false
+    function cancelBatch(exitMode) {
+        exitAfterDiscard = exitMode
+        if (marks.drafts.length) {
             if (detached) popup.askDiscard()
             else cancelGroup.open()
             return
         }
-        if (frozen) notes.discard()
-        marking = !marking
+        finishDiscard()
+    }
+    function finishDiscard() {
+        notes.discard()
+        marking = !exitAfterDiscard
+    }
+    function toggleMarks() {
+        if (frozen) cancelBatch(true)
+        else marking = !marking
     }
     onMarkingChanged: if (!marking) notes.cancel()
+    Timer {
+        interval: 4000; repeat: true; triggeredOnStart: true
+        running: page.marking && mirrorView.android && mirrorView.ready && !page.frozen
+                 && (page.visible || page.detached) && !projectField.activeFocus && !popup.editingProject
+        onTriggered: page.notes.detectProject()
+    }
     Prompt {
         id: cancelGroup; title: "放弃本组标注？"; danger: true
         message: "尚未完成的标注会被删除。"; confirmText: "放弃"
-        onAccepted: { page.notes.discard(); page.marking = false }
+        onAccepted: page.finishDiscard()
     }
     readonly property bool managing: section !== ""
     onVisibleChanged: if (!visible) gestures.stop()
@@ -280,52 +295,100 @@ ColumnLayout {
                         ColumnLayout {
                             visible: !page.focused
                             Layout.fillWidth: true
-                            RowLayout {
-                                visible: !page.managing
-                                Tool {
-                                    objectName: "markToggle"; visible: !page.macro
-                                    text: page.marking ? "退出标注" : "UI 标注"; primary: page.marking
-                                    onClicked: page.toggleMarks()
-                                }
-                                Tool {
-                                    visible: mirrorView.android && !page.marking
-                                    text: page.macro ? "收起回放" : "操作回放"
-                                    enabled: gestures.state === "idle"
-                                    onClicked: page.macro = !page.macro
+                            Rectangle {
+                                visible: !page.managing && !page.macro
+                                Layout.fillWidth: true
+                                implicitHeight: markPanel.implicitHeight + (page.marking ? 20 : 8)
+                                radius: 10
+                                color: page.marking ? Qt.tint(Theme.panel, Qt.alpha(Theme.accent, .08)) : Theme.inset
+                                border.color: page.marking ? Qt.alpha(Theme.accent, .52) : Theme.line
+                                Behavior on color { ColorAnimation { duration: 120 } }
+                                ColumnLayout {
+                                    id: markPanel
+                                    anchors.centerIn: parent; width: parent.width - (page.marking ? 20 : 8)
+                                    spacing: 8
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        Icon { name: "mouse-pointer-2"; tint: Theme.accent; size: 16; Layout.leftMargin: page.marking ? 0 : 6 }
+                                        Text {
+                                            Layout.fillWidth: true; text: "UI 标注"; color: Theme.ink
+                                            font.pixelSize: 14; font.weight: Font.DemiBold
+                                        }
+                                        WorkButton {
+                                            objectName: "markToggle"; quiet: true; implicitHeight: 28
+                                            text: page.marking ? "退出" : "开始"
+                                            Accessible.name: text + "标注"
+                                            iconName: page.marking ? "" : "chevron-right"
+                                            onClicked: page.toggleMarks()
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        visible: page.marking; spacing: 7; Layout.fillWidth: true
+                                        Text {
+                                            objectName: "markMode"; color: Theme.accent; font.pixelSize: 13; font.weight: Font.DemiBold
+                                            text: page.frozen ? "连续标注 · 已冻结" : "快速标注 · 实时画面"
+                                        }
+                                        Hint { text: page.frozen ? "右键点选或拖框，回车添加。\n双击标签编辑，拖动可移位。" : "右键点选或拖框，回车保存。" }
+                                        Field {
+                                            Layout.fillWidth: true; Layout.minimumWidth: 0; visible: !page.frozen
+                                            id: projectField
+                                            maximumLength: 80
+                                            property string saved: page.marks.manualProject
+                                            onSavedChanged: if (!activeFocus) text = saved
+                                            Component.onCompleted: text = saved
+                                            placeholderText: page.marks.projectHint; Accessible.name: "标注项目，留空自动识别"
+                                            onEditingFinished: {
+                                                if (text.trim() !== saved) page.notes.setProject(text)
+                                                text = saved
+                                            }
+                                            onAccepted: focus = false
+                                        }
+                                        Tool { visible: !page.frozen; text: "冻结画面，连续标注"; objectName: "markFreeze"; onClicked: page.notes.freeze() }
+                                        RowLayout {
+                                            visible: page.frozen
+                                            Tool { text: "撤销"; enabled: page.marks.canUndo; onClicked: page.notes.undo() }
+                                            Tool { text: page.hideMarks ? "显示说明" : "仅看编号"; onClicked: page.hideMarks = !page.hideMarks }
+                                        }
+                                        RowLayout {
+                                            visible: page.frozen
+                                            Tool { objectName: "markFinish"; enabled: page.marks.drafts.length > 0; primary: true; text: "完成 · " + page.marks.drafts.length; onClicked: page.notes.complete() }
+                                            Tool { objectName: "markCancel"; text: "取消本组"; quiet: true; onClicked: page.cancelBatch(false) }
+                                        }
+                                        RowLayout {
+                                            visible: page.frozen && page.marks.drafts.length > 0
+                                            Tool { text: "复制图片"; onClicked: mirrorView.screenshot() }
+                                            Tool { text: "导出图片"; onClicked: saveImage.open() }
+                                        }
+                                        Hint {
+                                            visible: !!page.marks.message && page.marks.message !== "画面已冻结"
+                                            text: page.marks.message; color: Theme.ink; maximumLineCount: 2; elide: Text.ElideRight
+                                        }
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(Theme.accent, .28) }
+                                        Hint {
+                                            text: page.frozen ? "已保存记录 · 完成后可复制给 AI" : "待处理 " + page.marks.todo + " 条" + (page.marks.app ? " · " + page.marks.app : "")
+                                            maximumLineCount: 2; elide: Text.ElideRight
+                                        }
+                                        RowLayout {
+                                            Tool { objectName: "markList"; text: "标注列表"; onClicked: history.open() }
+                                            Tool {
+                                                objectName: "markCopyAI"; text: "复制给 AI"
+                                                enabled: !page.frozen && page.marks.todo > 0 && !page.marks.busy
+                                                primary: enabled; onClicked: page.notes.copy()
+                                            }
+                                        }
+                                        Tool {
+                                            objectName: "markCopyLatest"; visible: !page.frozen && !!page.marks.latestKey
+                                            text: "复制标注图 · " + page.marks.latestNumber
+                                            onClicked: page.notes.copyImage(page.marks.latestKey)
+                                        }
+                                    }
                                 }
                             }
-                            ColumnLayout {
-                                visible: page.marking
-                                Field {
-                                    Layout.fillWidth: true; Layout.minimumWidth: 0; enabled: !page.frozen
-                                    text: page.marks.project; maximumLength: 80
-                                    placeholderText: "项目名（可选）"
-                                    onEditingFinished: page.notes.setProject(text)
-                                    onAccepted: focus = false
-                                }
-                                RowLayout {
-                                    Tool { visible: !page.frozen; primary: true; text: "连续标注"; objectName: "markFreeze"; onClicked: page.notes.freeze() }
-                                    Tool { visible: page.frozen; primary: true; text: "完成 · " + page.marks.drafts.length; objectName: "markFinish"; onClicked: page.notes.complete() }
-                                    Tool { visible: page.frozen; text: "撤销"; enabled: page.marks.canUndo; onClicked: page.notes.undo() }
-                                }
-                                RowLayout {
-                                    visible: page.frozen
-                                    Tool { text: page.hideMarks ? "显示标注" : "隐藏标注"; onClicked: page.hideMarks = !page.hideMarks }
-                                    Tool { text: "取消"; onClicked: page.toggleMarks() }
-                                }
-                                Hint { text: (page.frozen ? "已冻结 · 双击标签编辑，拖动调整位置" : "快速模式") + "\n右键点选或拖框 · 回车保存" }
-                                Hint { visible: !!page.marks.message; text: page.marks.message; color: Theme.accent }
-                                RowLayout {
-                                    Tool { objectName: "markList"; text: "列表 · " + page.marks.todo; onClicked: history.open() }
-                                    Tool { enabled: page.marks.todo > 0 && !page.marks.busy; primary: true; text: "复制给 AI"; onClicked: page.notes.copy() }
-                                }
-                                Tool {
-                                    objectName: "markCopyLatest"
-                                    visible: !page.frozen && !!page.marks.latestKey
-                                    text: "复制标注图 · " + page.marks.latestNumber
-                                    onClicked: page.notes.copyImage(page.marks.latestKey)
-                                }
-                                Hint { text: "列表可预览和导出标注图" }
+                            Tool {
+                                visible: mirrorView.android && !page.marking && !page.managing
+                                text: page.macro ? "收起回放" : "操作回放"
+                                enabled: gestures.state === "idle"
+                                onClicked: page.macro = !page.macro
                             }
                             ColumnLayout {
                                 visible: page.macro
@@ -367,11 +430,12 @@ ColumnLayout {
                                     Tool { iconName: "plus"; Accessible.name: "提高音量"; onClicked: mirrorView.key(24) }
                                 }
                             }
-                            GroupTitle { text: "截图与录屏" }
+                            GroupTitle { text: page.frozen ? "实时录屏" : "截图与录屏" }
                             Tool { iconName: "record"; danger: mirrorView.recording; text: mirrorView.recording ? "结束录屏" : "录屏"; onClicked: page.record() }
                             RowLayout {
-                                Tool { iconName: "camera"; text: page.frozen ? "复制标注" : "复制"; onClicked: mirrorView.screenshot() }
-                                Tool { iconName: "download"; text: page.frozen ? "保存标注" : "保存"; onClicked: saveImage.open() }
+                                visible: !page.frozen
+                                Tool { iconName: "camera"; text: "复制"; onClicked: mirrorView.screenshot() }
+                                Tool { iconName: "download"; text: "保存"; onClicked: saveImage.open() }
                             }
                             ColumnLayout {
                                 visible: mirrorView.android && !page.managing && !page.frozen

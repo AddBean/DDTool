@@ -197,3 +197,118 @@ class Sessions(unittest.TestCase):
         self.assertFalse(s.revise(row["key"], "other", "", "old"))
         self.assertEqual(row["note"], "new")
         self.assertEqual(row["history"][-1]["comment"], "反馈")
+
+    def test_both_prompts_request_status_only_for_finished_items(self):
+        self.add("调大")
+        self.add("调小")
+        for full in (False, True):
+            text = self.store.preview([self.store.last_saved], full)
+            for part in (
+                "annotation",
+                "action=update",
+                "params.numbers",
+                "待验证",
+                "params.comment",
+                "未完成",
+                "#002",
+            ):
+                self.assertIn(part, text)
+            self.assertNotIn("#001", text)
+            self.assertTrue(all(row["status"] == "未处理" for row in self.store.rows))
+
+    def test_android_project_tracks_package_and_override(self):
+        self.store.setProject("iPhone 项目")
+        self.view.android = True
+        s = self.store
+
+        def save(package, name):
+            s.begin(0.3, 0.2)
+            s._finish(
+                s.current,
+                dict(
+                    package=package, appName=name, activity="", nodes=[], warning="位置"
+                ),
+            )
+            s.save("调整", 0)
+            return s.rows[0]["project"]
+
+        self.assertEqual(save("demo.a", "应用 A"), "应用 A")
+        s.setProject("我的项目")
+        self.assertEqual(save("demo.b", "应用 B"), "应用 B")
+        self.assertEqual(save("demo.a", "应用 A"), "我的项目")
+        s.setProject("")
+        self.assertEqual(save("demo.a", "应用 A"), "应用 A")
+        self.assertEqual(save("demo.c", ""), "demo.c")
+        s.freeze()
+        self.add()
+        self.add()
+        s._finish(
+            s.group,
+            dict(
+                package="demo.b",
+                appName="应用 B",
+                activity="",
+                nodes=[],
+                warning="位置",
+            ),
+        )
+        s.complete()
+        self.assertEqual([r["project"] for r in s.rows[:2]], ["应用 B"] * 2)
+
+    def test_app_labels_include_long_names_and_system_apps(self):
+        from ddtool.annotation_projects import parse_labels
+
+        raw = (
+            "[server] INFO: List of apps:\r\n * 设置       com.android.settings\r\n - 登录 Demo    demo.app\r\n - "
+            + "A" * 31
+            + "\r\n                                 demo.long\r\n"
+        )
+        self.assertEqual(
+            parse_labels(raw),
+            {
+                "com.android.settings": "设置",
+                "demo.app": "登录 Demo",
+                "demo.long": "A" * 31,
+            },
+        )
+
+    def test_label_cache_and_stale_foreground(self):
+        from ddtool.annotation_projects import AppLabels
+
+        labels = AppLabels("phone", "/data/local/tmp/ddtool-test.jar")
+        with patch(
+            "ddtool.annotation_projects.command", return_value=" - 豆荚工具    app.demo"
+        ) as command:
+            self.assertEqual(labels.lookup("app.demo"), "豆荚工具")
+            self.assertEqual(labels.lookup("app.other"), "")
+            command.assert_called_once()
+        self.view.android = True
+        s = self.store
+        s._probe = labels
+        generation = s._generation
+        s.begin(0.1, 0.2)
+        s._finish(
+            s.current,
+            dict(
+                package="app.demo",
+                appName="豆荚工具",
+                nodes=[],
+                activity="",
+                warning="位置",
+            ),
+        )
+        s._on_detected(labels, "app.old", "旧页面", generation)
+        self.assertEqual(s.state["project"], "豆荚工具")
+        s.save("加宽", 0)
+        s.setProject("豆荚项目")
+        s = Annotations(self.view)
+        s._select_package("app.demo", "豆荚工具")
+        self.assertEqual(s.state["project"], "豆荚项目")
+        self.assertEqual(s.rows[0]["project"], "豆荚工具")
+
+    def test_dense_badges_avoid_each_other(self):
+        self.store.freeze()
+        for _ in range(5):
+            self.add()
+        positions = self.store.badgePositions(320, 640)
+        self.assertEqual(len(set(tuple(p) for p in positions)), 5)

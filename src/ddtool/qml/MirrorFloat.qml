@@ -76,19 +76,20 @@ Window {
         defaultSuffix: "mp4"
         onAccepted: mirrorView.record(selectedFile)
     }
+    readonly property bool editingProject: projectDialog.visible
     function askDiscard() { cancelGroup.open() }
     Prompt {
         id: cancelGroup; title: "放弃本组标注？"; danger: true
         width: Math.min(360, win.width - 10); message: "尚未完成的标注会被删除。"; confirmText: "放弃"
-        onAccepted: { win.controller.notes.discard(); win.controller.marking = false }
+        onAccepted: win.controller.finishDiscard()
     }
     Basic.Popup {
         id: projectDialog; anchors.centerIn: parent; modal: true; focus: true
         width: Math.min(320, win.width - 8); background: FloatingPanel {}
-        onOpened: { project.text = win.controller.marks.project; project.forceActiveFocus() }
+        onOpened: { project.text = win.controller.marks.manualProject; project.forceActiveFocus() }
         contentItem: Column {
             spacing: 6
-            Field { id: project; width: parent.width; placeholderText: "项目名（可选）"; maximumLength: 80; onAccepted: saveProject.click() }
+            Field { id: project; width: parent.width; placeholderText: win.controller.marks.projectHint; maximumLength: 80; onAccepted: saveProject.click() }
             WorkButton { id: saveProject; text: "保存项目"; primary: true; width: parent.width; onClicked: { win.controller.notes.setProject(project.text); projectDialog.close() } }
         }
     }
@@ -174,15 +175,30 @@ Window {
                     Separator {}
                     ActionIcon { iconName: "camera"; tip: "复制截图"; onClicked: mirrorView.screenshot() }
                     ActionIcon { iconName: "record"; tip: mirrorView.recording ? "停止录屏" : "开始录屏"; danger: mirrorView.recording; onClicked: mirrorView.recording ? mirrorView.finishRecording() : video.open() }
-                    ActionIcon { objectName: "markToggle"; iconName: "mouse-pointer-2"; primary: win.controller.marking; tip: primary ? "退出标注" : "右键标注"; onClicked: win.controller.toggleMarks() }
-                    ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "folder"; tip: "关联项目"; onClicked: projectDialog.open() }
-                    ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "plus"; tip: "连续标注 · 冻结画面"; onClicked: win.controller.notes.freeze() }
-                    ActionIcon { visible: win.controller.frozen; iconName: "check"; primary: true; tip: "完成 · " + win.controller.marks.drafts.length; onClicked: win.controller.notes.complete() }
-                    ActionIcon { visible: win.controller.frozen; iconName: "left"; tip: "撤销"; enabled: win.controller.marks.canUndo; onClicked: win.controller.notes.undo() }
-                    ActionIcon { visible: win.controller.frozen; iconName: "rows"; tip: win.controller.hideMarks ? "显示标注" : "隐藏标注"; onClicked: win.controller.hideMarks = !win.controller.hideMarks }
-                    ActionIcon { visible: win.controller.marking; objectName: "markList"; iconName: "library"; tip: "标注列表"; onClicked: history.open() }
-                    ActionIcon { visible: win.controller.marking && !win.controller.frozen && !!win.controller.marks.latestKey; iconName: "download"; tip: "复制标注图 · " + win.controller.marks.latestNumber; onClicked: win.controller.notes.copyImage(win.controller.marks.latestKey) }
-                    ActionIcon { visible: win.controller.marking; iconName: "copy"; tip: "复制给 AI"; enabled: win.controller.marks.todo > 0 && !win.controller.marks.busy; onClicked: win.controller.notes.copy() }
+                    Separator {}
+                    Rectangle {
+                        width: 36; height: markTools.implicitHeight + 6; radius: 9
+                        color: win.controller.marking ? Theme.accentWash : Theme.inset
+                        border.color: win.controller.marking ? Theme.accent : Theme.line
+                        Column {
+                            id: markTools; y: 3; spacing: 2
+                            Text {
+                                width: 36; horizontalAlignment: Text.AlignHCenter
+                                text: win.controller.frozen ? "冻结" : win.controller.marking ? "快速" : "标注"
+                                color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold
+                            }
+                            ActionIcon { objectName: "markToggle"; iconName: "mouse-pointer-2"; tip: win.controller.marking ? "退出标注" : "右键标注"; onClicked: win.controller.toggleMarks() }
+                            ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "folder"; tip: "关联项目"; onClicked: projectDialog.open() }
+                            ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "maximize-2"; tip: "连续标注 · 冻结画面"; onClicked: win.controller.notes.freeze() }
+                            ActionIcon { visible: win.controller.frozen; iconName: "check"; primary: true; enabled: win.controller.marks.drafts.length > 0; tip: "完成 · " + win.controller.marks.drafts.length; onClicked: win.controller.notes.complete() }
+                            ActionIcon { visible: win.controller.frozen; iconName: "refresh"; tip: "撤销"; enabled: win.controller.marks.canUndo; onClicked: win.controller.notes.undo() }
+                            ActionIcon { visible: win.controller.frozen; iconName: "rows"; tip: win.controller.hideMarks ? "显示说明" : "仅看编号"; onClicked: win.controller.hideMarks = !win.controller.hideMarks }
+                            ActionIcon { visible: win.controller.frozen; iconName: "x"; tip: "取消本组，回到快速标注"; onClicked: win.controller.cancelBatch(false) }
+                            ActionIcon { visible: win.controller.marking; objectName: "markList"; iconName: "library"; tip: "标注列表"; onClicked: history.open() }
+                            ActionIcon { visible: win.controller.marking && !win.controller.frozen && !!win.controller.marks.latestKey; iconName: "download"; tip: "复制标注图 · " + win.controller.marks.latestNumber; onClicked: win.controller.notes.copyImage(win.controller.marks.latestKey) }
+                            ActionIcon { visible: win.controller.marking; iconName: "copy"; tip: "复制给 AI"; enabled: !win.controller.frozen && win.controller.marks.todo > 0 && !win.controller.marks.busy; onClicked: win.controller.notes.copy() }
+                        }
+                    }
                     Separator {}
                     ActionIcon { objectName: "mirrorReturn"; iconName: "minimize-2"; tip: "收回主窗口"; onClicked: win.controller.detached = false }
                 }

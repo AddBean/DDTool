@@ -17,8 +17,19 @@ def frame(width=600, height=1000):
 
 
 def mark(**changes):
-    row = dict(number=7, x=.5, y=.4, note="向右移动", level=0, nodes=[
-        dict(rect=[.2, .35, .6, .1], attributes={"text": "保存", "resource-id": "app:id/save"})])
+    row = dict(
+        number=7,
+        x=0.5,
+        y=0.4,
+        note="向右移动",
+        level=0,
+        nodes=[
+            dict(
+                rect=[0.2, 0.35, 0.6, 0.1],
+                attributes={"text": "保存", "resource-id": "app:id/save"},
+            )
+        ],
+    )
     return dict(row, **changes)
 
 
@@ -32,7 +43,7 @@ class AnnotationRenderTest(unittest.TestCase):
         image.setPixelColor(120, 350, QColor("red"))
         image.setPixelColor(479, 449, QColor("blue"))
         row = mark(level=1)
-        row["nodes"].insert(0, dict(rect=[.49, .39, .02, .02]))
+        row["nodes"].insert(0, dict(rect=[0.49, 0.39, 0.02, 0.02]))
         detail = crop(image, row)
         self.assertTrue(360 < detail.width() < 600)
         self.assertTrue(100 < detail.height() < 300)
@@ -43,16 +54,19 @@ class AnnotationRenderTest(unittest.TestCase):
     def test_crop_prioritizes_manual_rect_and_clips_edge_point(self):
         image = frame()
         image.setPixelColor(599, 999, QColor("red"))
-        for row in (mark(rect=[.9, .94, .1, .06]), mark(nodes=[], x=1, y=1)):
+        for row in (mark(rect=[0.9, 0.94, 0.1, 0.06]), mark(nodes=[], x=1, y=1)):
             with self.subTest(row=row):
                 detail = crop(image, row)
                 self.assertTrue(60 < detail.width() < 300)
                 self.assertTrue(60 < detail.height() < 300)
-                self.assertEqual(detail.pixelColor(detail.width()-1, detail.height()-1), QColor("red"))
+                self.assertEqual(
+                    detail.pixelColor(detail.width() - 1, detail.height() - 1),
+                    QColor("red"),
+                )
 
     def test_worker_draws_outline_click_and_leader_to_anchor_on_a_copy(self):
         image = frame()
-        row = mark(rect=[.3, .35, .4, .1], anchor=[.5, .2])
+        row = mark(rect=[0.3, 0.35, 0.4, 0.1], anchor=[0.5, 0.2])
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(render, image, [row]).result()
         self.assertEqual(image, frame())
@@ -74,29 +88,50 @@ class AnnotationRenderTest(unittest.TestCase):
         self.assertNotEqual(name, draw())
         self.assertEqual(name, draw(**{"content-desc": "内容"}))
         self.assertEqual(name, draw(text="内容", **{"content-desc": "其他"}))
-        self.assertEqual(draw(), draw(text="secret", password="true", **{"content-desc": "hidden"}))
+        self.assertEqual(
+            draw(), draw(text="secret", password="true", **{"content-desc": "hidden"})
+        )
         self.assertNotEqual(render(image, [mark()]), render(image, [mark(number=27)]))
 
     def test_two_conflicting_labels_do_not_cover_another_target_or_each_other(self):
         image = frame()
-        rows = [mark(number=n, y=y, rect=[.1, y-.05, .8, .1], anchor=[.5, .4])
-                for n, y in enumerate((.2, .4), 1)]
+        rows = [
+            mark(number=n, y=y, rect=[0.1, y - 0.05, 0.8, 0.1], anchor=[0.5, 0.4])
+            for n, y in enumerate((0.2, 0.4), 1)
+        ]
         result = render(image, rows)
         self.assertEqual(result.size(), image.size())
         for y in (200, 400):
             self.assertEqual(result.pixelColor(275, y), image.pixelColor(275, y))
         # Count the two disjoint bands of dark label background, excluding thin strokes.
-        bands = [sum(result.pixelColor(x, y).lightness() < 100 for x in range(0, 600, 5)) > 8
-                 for y in range(1000)]
+        bands = [
+            sum(result.pixelColor(x, y).lightness() < 100 for x in range(0, 600, 5)) > 8
+            for y in range(1000)
+        ]
         self.assertEqual(sum(b and not a for a, b in zip(bands, bands[1:])), 2)
 
     def test_click_only_at_edges_and_empty_group(self):
         image = frame()
         self.assertEqual(render(image, []), image)
         for edge in (0, 1):
-            result = render(image, [mark(x=edge, y=edge, nodes=[], anchor=[edge, edge])])
+            result = render(
+                image, [mark(x=edge, y=edge, nodes=[], anchor=[edge, edge])]
+            )
             self.assertEqual(result.size(), image.size())
-            self.assertNotEqual(result.pixelColor(edge*599, edge*999), image.pixelColor(0, 0))
+            self.assertNotEqual(
+                result.pixelColor(edge * 599, edge * 999), image.pixelColor(0, 0)
+            )
+
+    def test_badges_stay_at_target_when_notes_move(self):
+        image = frame()
+
+        def badge(number, x):
+            rendered = render(image, [mark(number=number, anchor=[x, 0.12])])
+            # Check the ID itself, excluding the moving leader line and frame.
+            return rendered.copy(123, 312, 55, 27)
+
+        self.assertEqual(badge(7, 0.45), badge(7, 0.75))
+        self.assertNotEqual(badge(7, 0.45), badge(8, 0.45))
 
     def test_long_note_uses_right_panel_and_renders_its_last_line(self):
         image = frame()
@@ -118,14 +153,16 @@ class AnnotationRenderTest(unittest.TestCase):
 
     def test_dense_group_puts_matching_numbers_on_frame_and_panel(self):
         image = frame()
-        rows = [mark(number=n, y=n/6, nodes=[]) for n in range(1, 6)]
+        rows = [mark(number=n, y=n / 6, nodes=[]) for n in range(1, 6)]
         first = render(image, rows)
         self.assertGreater(first.width(), image.width())
         rows[-1]["number"] = 9
         second = render(image, rows)
         self.assertNotEqual(first.copy(image.rect()), second.copy(image.rect()))
-        self.assertNotEqual(first.copy(600, 0, first.width()-600, first.height()),
-                            second.copy(600, 0, second.width()-600, second.height()))
+        self.assertNotEqual(
+            first.copy(600, 0, first.width() - 600, first.height()),
+            second.copy(600, 0, second.width() - 600, second.height()),
+        )
 
     def test_no_inline_room_keeps_click_and_moves_note_off_target(self):
         image = frame(240, 400)

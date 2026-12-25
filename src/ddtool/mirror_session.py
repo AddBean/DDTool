@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage
 
 from ddtool.mirror_components import decoder, ensure_adb
 from ddtool.platform import subprocess_creation_flags
+from ddtool.annotation_projects import AppLabels
 from ddtool.resources import app_base_dir, bundled_scrcpy_dir
 
 
@@ -74,6 +75,7 @@ class Session:
     def __init__(self, clipboard=None, profile=1):
         self.max_size, self.max_fps = PROFILES[profile]
         self.serial = ""
+        self.app_labels = None
         self.clipboard = clipboard
         self.stop = threading.Event()
         self.commands = queue.SimpleQueue()
@@ -123,6 +125,7 @@ class Session:
 
             call("-s", serial, "push", str(server), remote)
             cleanup.callback(remove, "shell", "rm", "-f", remote)
+            self.app_labels = AppLabels(serial, remote)
             port = int(call("-s", serial, "forward", "tcp:0", "localabstract:scrcpy_" + scid))
             cleanup.callback(remove, "forward", "--remove", f"tcp:{port}")
             proc = subprocess.Popen([str(adb), "-s", serial, "shell", "CLASSPATH=" + remote,

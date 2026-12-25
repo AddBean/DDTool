@@ -63,14 +63,17 @@ Item {
         }
         onCanceled: editor.store.cancel()
     }
+    readonly property var drafts: active ? store.state.drafts : []
+    readonly property var badges: drafts.length ? store.badgePositions(width, height) : []
     Repeater {
-        model: editor.active && !editor.hidden ? editor.store.state.drafts : []
+        model: editor.drafts
         delegate: Item {
             id: mark
             required property var modelData
             required property int index
             anchors.fill: parent
             readonly property var r: modelData.rect
+            readonly property var badge: editor.badges[index] || [0,0,40]
             readonly property real tx: modelData.x * width
             readonly property real ty: modelData.y * height
             Rectangle {
@@ -80,6 +83,15 @@ Item {
                 color: Qt.alpha(Theme.accent, .10); border.color: Theme.accent; border.width: 2; radius: 3
             }
             Rectangle {
+                visible: !mark.r.length
+                x: mark.tx; y: mark.ty - 1; height: 2; color: "#cc2842"
+                readonly property real dx: mark.badge[0] + mark.badge[2]/2 - x
+                readonly property real dy: mark.badge[1] + 10 - mark.ty
+                width: Math.sqrt(dx*dx + dy*dy); transformOrigin: Item.Left
+                rotation: Math.atan2(dy,dx) * 180 / Math.PI
+            }
+            Rectangle {
+                visible: !editor.hidden
                 x: mark.tx; y: mark.ty - 1; height: 2; color: Theme.accent
                 readonly property real dx: tag.x + tag.width/2 - x
                 readonly property real dy: tag.y + tag.height/2 - mark.ty
@@ -92,9 +104,12 @@ Item {
             }
             Rectangle {
                 id: tag
+                visible: !editor.hidden
                 readonly property var a: mark.modelData.anchor
                 readonly property real cx: a.length ? a[0]*parent.width : mark.tx
-                readonly property real cy: a.length ? a[1]*parent.height : mark.ty + (mark.ty < 42 ? 32 : -32) - (mark.index%3)*4
+                readonly property real above: Math.min(mark.ty - 32, mark.badge[1] - height/2 - 6)
+                readonly property real below: Math.max(mark.ty + 32, mark.badge[1] + 26 + height/2)
+                readonly property real cy: a.length ? a[1]*parent.height : above >= height/2 ? above : below
                 x: Math.max(0, Math.min(parent.width-width, cx-width/2))
                 y: Math.max(0, Math.min(parent.height-height, cy-height/2))
                 width: Math.min(parent.width, 164, caption.implicitWidth+18); height: 26; radius: 7
@@ -115,6 +130,21 @@ Item {
                         editor.openNote(mark.modelData.x, mark.modelData.y, mark.modelData)
                     }
                 }
+            }
+        }
+    }
+    Repeater {
+        model: editor.drafts
+        Rectangle {
+            required property var modelData
+            required property int index
+            readonly property var pos: editor.badges[index] || [0,0,40]
+            x: pos[0]; y: pos[1]; width: pos[2]; height: 20
+            radius: 5; color: "#cc2842"; border.color: "white"
+            Text {
+                objectName: "fixedMark" + index
+                anchors.centerIn: parent; color: "white"; font.pixelSize: 11; font.bold: true
+                text: parent.modelData.number
             }
         }
     }

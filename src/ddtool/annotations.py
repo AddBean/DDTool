@@ -10,7 +10,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl
+from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QRect, QSize, QPoint
 from PySide6.QtGui import QGuiApplication, QImage
 
 from ddtool.annotation_images import data_url, group_key, image_for, original_path, thumbnail_url
@@ -153,6 +153,14 @@ def _position(row):
     return f"{row['x']:.1%}, {row['y']:.1%}{region}"
 
 
+_STATUS_INSTRUCTION = (
+    "截图中的编号与本次标注一一对应，编号、引导线和说明气泡并非应用界面。\n"
+    "修改完成后，请调用豆荚 MCP annotation（action=update），仅将本次列出且已改完的标注编号"
+    "填入 params.numbers，设置 params.status=待验证，并在 params.comment 简述修改和验证结果。"
+    "未完成的条目保持原状态；若无法回写，请明确说明。"
+)
+
+
 def compact_prompt(rows):
     pages = {}
     for row in rows:
@@ -168,6 +176,7 @@ def compact_prompt(rows):
             control = locator(row, fallback=False)
             target = control or ("框选" if row.get("rect") else "锚点")
             lines.append(f"#{row['number']:03d} {row['note']} | {target} | {_position(row)}")
+    lines.extend(["", _STATUS_INSTRUCTION])
     return "\n".join(lines)
 
 
@@ -194,12 +203,14 @@ def prompt(rows):
             lines.append(f"布局快照 {trees.setdefault(row['xml'], len(trees)+1)}")
     for tree, number in trees.items():
         lines.append(f"\n布局快照 {number}\n{tree}")
+    lines.extend(["", _STATUS_INSTRUCTION])
     return "\n".join(lines)
 
 
 class Annotations(QObject):
     changed = Signal()
     _received = Signal(str, object)
+    _detected = Signal(object, str, str, int)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -213,6 +224,19 @@ class Annotations(QObject):
         self.snapshot = None
         self.drafts = []
         self.undo_stack = []
+        self.android_projects = {}
+        self.project_map = self.folder / "android-projects"
+        self.foreground = self.display_name = self.unbound_project = ""
+        self._probe = None
+        self._generation = 0
+        self._latest_capture = ""
+        self._detected.connect(self._on_detected)
+        try:
+            projects = json.loads(self.project_map.read_text(encoding="utf8"))
+            if isinstance(projects, dict):
+                self.android_projects = {k:v for k,v in projects.items() if isinstance(v,str)}
+        except (OSError, ValueError):
+            pass
         self.project_file = self.folder / "last-project"
         try:
             self.project = self.project_file.read_text(encoding="utf8").strip()
@@ -258,10 +282,15 @@ class Annotations(QObject):
         draft = self.pending.get(self.current, {})
         counts = Counter(map(group_key, self.rows))
         latest = next((r for r in self.rows if r["key"] == self.last_saved), None)
+        android = getattr(self.parent(), "android", False)
+        manual = self.android_projects.get(self.foreground, self.unbound_project) if android else self.project
+        automatic = (self.display_name or self.foreground) if android else ""
         return dict(message=self.message, app=self.app, statuses=list(STATUSES),
                     latestKey=latest["key"] if latest else "",
                     latestNumber=f"#{latest['number']:03d}" if latest else "",
-                    project=self.project, frozen=bool(self.group), canUndo=bool(self.undo_stack),
+                    project=manual or automatic, manualProject=manual,
+                    projectHint=(automatic or "自动识别应用") if android else "项目名（可选）",
+                    frozen=bool(self.group), canUndo=bool(self.undo_stack),
                     aspect=self.frozen.width()/self.frozen.height() if self.group else 0,
                     drafts=[dict(key=r["key"], note=r["note"], number=f"#{r['number']:03d}",
                                  x=r["x"], y=r["y"], anchor=r.get("anchor", []),
@@ -277,6 +306,17 @@ class Annotations(QObject):
                           for r in self.rows if _project(r) == self.app],
                     nodes=draft.get("nodes", []), hint=draft.get("warning", "正在识别，可直接回车保存"))
 
+    @Slot(int, int, result="QVariantList")
+    def badgePositions(self, width, height):
+        from ddtool.annotation_render import badge_boxes
+        marks, sizes = [], []
+        for row in self.drafts:
+            rect = row.get("rect") or (row["nodes"][row["level"]]["rect"] if row.get("nodes") else None)
+            target = QRect(*(round(v*d) for v,d in zip(rect, (width,height,width,height)))) if rect else QRect()
+            marks.append((target, QPoint(round(row["x"]*width), round(row["y"]*height)), None))
+            sizes.append(QSize(16 + 8 * max(3,len(str(row["number"]))), 20))
+        return [[box.x(),box.y(),box.width()] for box in badge_boxes(QRect(0,0,width,height), marks, sizes, 5)]
+
     @Slot(str)
     def choose(self, app):
         self.last_saved = ""
@@ -284,19 +324,78 @@ class Annotations(QObject):
         self.message = ""
         self.changed.emit()
 
+    def _save_projects(self):
+        try:
+            self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temp = self.project_map.with_suffix(".tmp")
+            temp.write_text(json.dumps(self.android_projects, ensure_ascii=False), encoding="utf8")
+            temp.replace(self.project_map)
+        except OSError:
+            self.message = "项目仅本次生效"
+
     @Slot(str)
     def setProject(self, project):
         if self.group:
             return
-        self.project = project.strip()
-        try:
-            self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self.project_file.write_text(self.project, encoding="utf8")
-        except OSError:
-            self.message = "项目仅本次生效"
+        name = project.strip()
+        if getattr(self.parent(), "android", False):
+            if not self.foreground:
+                self.unbound_project = name
+            else:
+                if name:
+                    self.android_projects[self.foreground] = name
+                else:
+                    self.android_projects.pop(self.foreground, None)
+                self._save_projects()
+        else:
+            self.project = name
+            try:
+                self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self.project_file.write_text(self.project, encoding="utf8")
+            except OSError:
+                self.message = "项目仅本次生效"
         self.changed.emit()
 
+    @Slot()
+    def detectProject(self):
+        labels = getattr(getattr(self.parent(), 'session', None), 'app_labels', None)
+        if not labels or self.group or self.current or self._probe:
+            return
+        self._probe = labels
+        generation = self._generation
+
+        def worker():
+            package, name = labels.foreground()
+            self._detected.emit(labels, package, name, generation)
+        threading.Thread(target=worker, daemon=True).start()
+
+    @Slot(object, str, str, int)
+    def _on_detected(self, labels, package, name, generation):
+        if self._probe is not labels:
+            return
+        self._probe = None
+        if generation == self._generation and (package, name) != (self.foreground, self.display_name):
+            self._latest_capture = ""
+            self._select_package(package, name)
+            self.changed.emit()
+
+    def _select_package(self, package, name):
+        self.foreground, self.display_name = package, name
+        if package and self.unbound_project:
+            self.android_projects[package] = self.unbound_project
+            self.unbound_project = ""
+            self._save_projects()
+
+    def _resolve_project(self, key, data):
+        package, name = data.get("package", ""), data.get("appName", "")
+        if key == self._latest_capture and not self.pending.get(key, {}).get("changed"):
+            self._select_package(package, name)
+        return dict(data, project=self.android_projects.get(package) or name or package or self.unbound_project)
+
     def _collect(self, key, image, x, y):
+        self._generation += 1
+        self._latest_capture = key
+        labels = getattr(getattr(self.parent(), 'session', None), 'app_labels', None)
         serial = self.parent().device
         landscape = image.width() > image.height()
 
@@ -305,6 +404,8 @@ class Annotations(QObject):
                 data = collect(serial, x, y, landscape)
             except (OSError, RuntimeError, subprocess.SubprocessError, ET.ParseError, ValueError):
                 data = dict(package="", activity="", nodes=[], warning="采集失败，仅保留截图位置")
+            if labels:
+                data["appName"] = labels.lookup(data.get("package"))
             self._received.emit(key, data)
         threading.Thread(target=worker, daemon=True).start()
 
@@ -329,7 +430,7 @@ class Annotations(QObject):
             return
         key = self.current = f"{time.time_ns()}-{uuid.uuid4().hex}"
         android = self.session_android if self.group else view.android
-        row = self.pending[key] = dict(key=key, x=x, y=y, level=0, project=self.project,
+        row = self.pending[key] = dict(key=key, x=x, y=y, level=0, project=self.unbound_project if android else self.project,
                                        group=self.group or key, platform="android" if android else "ios")
         if not self.group:
             row["frame"] = QImage(view.image)
@@ -440,7 +541,10 @@ class Annotations(QObject):
         self.cancel()
         if self.group:
             self.complete()
-        self.last_saved = ""
+        self.last_saved = self._latest_capture = ""
+        self._generation += 1
+        self._probe = None
+        self.foreground = self.display_name = self.unbound_project = ""
         self.invalidate()
         self.changed.emit()
 
@@ -509,6 +613,8 @@ class Annotations(QObject):
 
     @Slot(str, object)
     def _finish(self, key, data):
+        if key in self.awaiting_groups or key == self.group or key in self.pending:
+            data = self._resolve_project(key, data)
         if key in self.awaiting_groups:
             self.awaiting_groups.remove(key)
             # The user or MCP may already have edited or removed a member.
