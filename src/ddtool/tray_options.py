@@ -3,9 +3,9 @@
 from ddtool.platform import IS_WINDOWS
 
 PHONE = {
-    "mirror": ("手机镜像", "smartphone"),
+    "mirror": ("移动开发", "smartphone"),
     "screenshot": ("快捷截屏", "maximize-2"),
-    "stop-mirror": ("停止手机镜像", "x"),
+    "stop-mirror": ("停止移动开发", "x"),
     "mcp": ("安装手机 MCP", "wrench"),
     "stop-mcp": ("停止 MCP 端口映射", "x"),
     "network": ("启动网络共享", "globe"),

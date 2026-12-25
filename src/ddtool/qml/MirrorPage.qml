@@ -250,20 +250,53 @@ ColumnLayout {
                             text: mirrorView.device; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
                         }
                     }
+                    Rectangle {
+                        id: markEntry
+                        visible: !page.marking && !page.managing && !page.macro
+                        Layout.fillWidth: true; implicitHeight: 40; radius: 10
+                        color: entryArea.pressed ? Qt.darker(Theme.accent, 1.12) : Theme.accent
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Accessible.role: Accessible.Button; Accessible.name: "进入 UI 标注"
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 10; spacing: 8
+                            Icon { name: "mouse-pointer-2"; tint: Theme.accentInk; size: 16 }
+                            Text {
+                                Layout.fillWidth: true; text: "UI 标注"; color: Theme.accentInk
+                                font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight
+                            }
+                            Rectangle {
+                                visible: page.marks.todo > 0
+                                implicitWidth: entryBadge.implicitWidth + 10; implicitHeight: 20; radius: 10
+                                color: Qt.alpha(Theme.accentInk, .22)
+                                Text {
+                                    id: entryBadge; anchors.centerIn: parent
+                                    text: "待处理 " + page.marks.todo
+                                    color: Theme.accentInk; font.pixelSize: 11; font.weight: Font.Medium
+                                }
+                            }
+                            Icon { name: "chevron-right"; tint: Theme.accentInk; size: 16 }
+                        }
+                        MouseArea {
+                            id: entryArea; objectName: "markEnter"
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: page.toggleMarks()
+                        }
+                    }
                     Hint {
+                        visible: !page.marking
                         font.pixelSize: 11
                         color: mirrorView.recording ? Theme.error : Theme.muted
                         text: mirrorView.resolution + " · " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps + " fps") + " · " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
                     }
                     Choice {
                         Layout.fillWidth: true
-                        visible: mirrorView.android && mirrorView.devices.length > 1
+                        visible: mirrorView.android && mirrorView.devices.length > 1 && !page.marking
                         model: mirrorView.devices; currentIndex: mirrorView.selected
                         enabled: !page.frozen && !workbench.busy && !mirrorView.recording && gestures.state === "idle"
                         onActivated: i => mirrorView.selectDevice(i)
                     }
                     GridLayout {
-                        visible: mirrorView.android; columns: 2
+                        visible: mirrorView.android && !page.marking; columns: 2
                         Layout.fillWidth: true
                         Repeater {
                             model: [{key:"", name:"镜像"}, {key:"apps", name:"应用"}, {key:"files", name:"文件"}, {key:"info", name:"设备信息"}]
@@ -297,7 +330,7 @@ ColumnLayout {
                             visible: !page.focused
                             Layout.fillWidth: true
                             Rectangle {
-                                visible: !page.managing && !page.macro
+                                visible: !page.managing && !page.macro && page.marking
                                 Layout.fillWidth: true
                                 implicitHeight: markPanel.implicitHeight + (page.marking ? 20 : 12)
                                 radius: 10
@@ -309,35 +342,6 @@ ColumnLayout {
                                     id: markPanel
                                     anchors.centerIn: parent; width: parent.width - (page.marking ? 20 : 12)
                                     spacing: 8
-                                    // Level 1 entry card
-                                    RowLayout {
-                                        visible: !page.marking
-                                        Layout.fillWidth: true; spacing: 6
-                                        Icon { name: "mouse-pointer-2"; tint: Theme.accent; size: 15; Layout.leftMargin: 4 }
-                                        Text {
-                                            Layout.fillWidth: true; text: "UI 标注"; color: Theme.ink
-                                            font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
-                                        }
-                                        Rectangle {
-                                            visible: page.marks.todo > 0
-                                            implicitWidth: todoBadge.implicitWidth + 10
-                                            implicitHeight: 20; radius: 10
-                                            color: Qt.alpha(Theme.accent, .14)
-                                            Text {
-                                                id: todoBadge
-                                                anchors.centerIn: parent
-                                                text: "待处理 " + page.marks.todo
-                                                color: Theme.accent; font.pixelSize: 11; font.weight: Font.Medium
-                                            }
-                                        }
-                                        WorkButton {
-                                            objectName: "markToggle"; quiet: true; implicitHeight: 26
-                                            text: "进入"
-                                            Accessible.name: "进入标注"
-                                            iconName: "chevron-right"
-                                            onClicked: page.toggleMarks()
-                                        }
-                                    }
                                     // Level 2 & Level 3 header with Back navigation
                                     ColumnLayout {
                                         visible: page.marking; spacing: 8; Layout.fillWidth: true

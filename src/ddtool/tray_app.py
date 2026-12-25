@@ -54,6 +54,7 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
         engine.warnings.connect(lambda errors: warnings.extend(error.toString() for error in errors))
     from ddtool.mcp_bridge import McpBridge
     bridge.mcp = McpBridge(bridge)
+    bridge.mirror_view.annotations.mcp_bridge = bridge.mcp
     engine.rootContext().setContextProperty("ddMcp", bridge.mcp)
     bridge.hotspot = Hotspot(bridge)
     engine.rootContext().setContextProperty("hotspot", bridge.hotspot)
@@ -343,7 +344,7 @@ def ui_smoke_test() -> int:
         # Exercise the installed SVG plugin and custom menu paint path on both platforms.
         style = TrayStyle(bridge)
         popup = TrayMenu(style)
-        sample = popup.addAction(Desktop._icon("smartphone"), "手机镜像")
+        sample = popup.addAction(Desktop._icon("smartphone"), "移动开发")
         popup.ensurePolished()
         popup.resize(popup.sizeHint())
         popup.setActiveAction(sample)

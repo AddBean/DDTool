@@ -972,7 +972,7 @@ class Workbench(QObject):
                 adb = _find_adb()
                 if not adb:
                     self._devices.emit([])
-                    self._phoneResult.emit("未找到 ADB，请先打开手机镜像并启动 Android 镜像。", "")
+                    self._phoneResult.emit("未找到 ADB，请先打开移动开发并启动 Android 镜像。", "")
                     return
                 result = subprocess.run([str(adb), "devices", "-l"], capture_output=True, timeout=6,
                                         creationflags=subprocess_creation_flags(), check=True)
@@ -1140,8 +1140,8 @@ class Workbench(QObject):
                 self.mirror_view.stop()
             return
         operations = {
-            "mirror": ("启动手机镜像", self.mirror.start),
-            "stop-mirror": ("停止手机镜像", self.mirror.stop),
+            "mirror": ("启动移动开发", self.mirror.start),
+            "stop-mirror": ("停止移动开发", self.mirror.stop),
             "mcp": ("安装手机 MCP", self.forward.install),
             "stop-mcp": ("停止 MCP 端口映射", self.forward.stop),
             "network": ("启动网络共享", self.network.start),

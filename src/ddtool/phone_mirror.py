@@ -19,7 +19,7 @@ class MirrorController:
 
     def start(self) -> None:
         if self.process and self.process.poll() is None:
-            self.reporter.info("手机镜像已经在运行。")
+            self.reporter.info("移动开发已经在运行。")
             return
 
         scrcpy = resolve_scrcpy_path(self.config)
@@ -65,13 +65,13 @@ class MirrorController:
         try:
             exit_code = process.wait(timeout=1.5)
         except subprocess.TimeoutExpired:
-            self.reporter.info("手机镜像已启动。")
+            self.reporter.info("移动开发已启动。")
             return
 
         stderr = process.stderr.read() if process.stderr else b""
         message = stderr.decode("utf-8", errors="replace").strip()
         detail = f"退出码 {exit_code}"
-        self.reporter.error(f"手机镜像启动后立即退出：\n{message or detail}")
+        self.reporter.error(f"移动开发启动后立即退出：\n{message or detail}")
 
     def stop(self) -> None:
         if not self.process or self.process.poll() is not None:

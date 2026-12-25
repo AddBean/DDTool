@@ -138,7 +138,7 @@ def _single_device(adb: Path) -> str:
     rows = [line.split() for line in output.splitlines() if len(line.split()) >= 2]
     ready = [row[0] for row in rows if row[1] == "device"]
     if len(ready) > 1:
-        raise RuntimeError("检测到多台设备，请在手机镜像中选择目标设备后截图。")
+        raise RuntimeError("检测到多台设备，请在移动开发中选择目标设备后截图。")
     if ready:
         return ready[0]
     if any(row[1] == "unauthorized" for row in rows):

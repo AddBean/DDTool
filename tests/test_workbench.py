@@ -182,7 +182,7 @@ class WorkbenchTests(unittest.TestCase):
         desktop.show.assert_called_once_with("tray")
         desktop.show.reset_mock()
         items = desktop.menu.actions()[1:5]
-        self.assertEqual([item.text() for item in items], ["手机镜像", "快捷截屏", "防睡眠", "立即锁屏"])
+        self.assertEqual([item.text() for item in items], ["移动开发", "快捷截屏", "防睡眠", "立即锁屏"])
         with patch.object(self.bridge, "runDevice") as device, patch.object(self.bridge, "lockNow") as lock:
             items[1].trigger()
             device.assert_called_once_with("screenshot")

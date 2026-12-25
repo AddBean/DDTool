@@ -141,7 +141,7 @@ class Session:
                 if self.stop.wait(.08):
                     raise InterruptedError
                 if proc.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("手机镜像服务启动失败，请尝试备用窗口")
+                    raise RuntimeError("移动开发服务启动失败，请尝试备用窗口")
                 video = socket.create_connection(addr, timeout=2)
                 try:
                     if video.recv(1) == b"\0":

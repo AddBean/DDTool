@@ -87,7 +87,8 @@ class MirrorAnnotationInput(unittest.TestCase):
         self.app.processEvents()
 
     def test_airplay_annotation_lifecycle(self):
-        self.item("markToggle").click()
+        entry = self.item("markEnter")
+        QTest.mouseClick(self.window, Qt.LeftButton, pos=entry.mapToScene(entry.boundingRect().center()).toPoint())
         self.app.processEvents()
         self.assertIn("实时", self.item("markMode").property("text"))
         self.mark()

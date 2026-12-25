@@ -33,7 +33,7 @@ Basic.ApplicationWindow {
     readonly property var pages: [
         {"key": "actions", "label": "工具库", "icon": "library"},
         {"key": "devices", "label": "手机工具", "icon": "wrench"},
-        {"key": "mirror", "label": "手机镜像", "icon": "smartphone"},
+        {"key": "mirror", "label": "移动开发", "icon": "smartphone"},
         {"key": "hotspot", "label": "移动热点", "icon": "wifi"},
         {"key": "power", "label": "电源与锁屏", "icon": "power"},
         {"key": "automation", "label": "自动化", "icon": "clock"},

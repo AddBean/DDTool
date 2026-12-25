@@ -26,7 +26,7 @@ ColumnLayout {
     }
     Repeater {
         model: [
-            {"title": "手机镜像", "description": "连接 Android 手机或打开 iPhone 投屏。", "button": "打开镜像", "key": "mirror"},
+            {"title": "移动开发", "description": "连接 Android 手机或打开 iPhone 投屏。", "button": "打开镜像", "key": "mirror"},
             {"title": "快捷截屏", "description": "截取当前手机屏幕，并自动复制图片到剪贴板，方便直接粘贴。", "button": "截屏并复制", "key": "screenshot"},
             {"title": "手机 MCP", "description": "映射手机端口，并写入 Cursor、Claude Code 和 Codex 配置。", "button": "安装 MCP", "key": "mcp"},
             {"title": "共享网络", "description": "通过 USB 把电脑网络共享给手机。", "button": "启动共享", "key": "network"}
