@@ -190,10 +190,10 @@ Window {
                             ActionIcon { objectName: "markToggle"; iconName: "mouse-pointer-2"; tip: win.controller.marking ? "退出标注" : "右键标注"; onClicked: win.controller.toggleMarks() }
                             ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "folder"; tip: "关联项目"; onClicked: projectDialog.open() }
                             ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "maximize-2"; tip: "连续标注 · 冻结画面"; onClicked: win.controller.notes.freeze() }
-                            ActionIcon { visible: win.controller.frozen; iconName: "check"; primary: true; enabled: win.controller.marks.drafts.length > 0; tip: "完成 · " + win.controller.marks.drafts.length; onClicked: win.controller.notes.complete() }
+                            ActionIcon { visible: win.controller.frozen; iconName: "check"; primary: true; enabled: win.controller.marks.drafts.length > 0; tip: "完成并复制给 AI · " + win.controller.marks.drafts.length; onClicked: win.controller.notes.completeAndCopy() }
                             ActionIcon { visible: win.controller.frozen; iconName: "refresh"; tip: "撤销"; enabled: win.controller.marks.canUndo; onClicked: win.controller.notes.undo() }
                             ActionIcon { visible: win.controller.frozen; iconName: "rows"; tip: win.controller.hideMarks ? "显示说明" : "仅看编号"; onClicked: win.controller.hideMarks = !win.controller.hideMarks }
-                            ActionIcon { visible: win.controller.frozen; iconName: "x"; tip: "取消本组，回到快速标注"; onClicked: win.controller.cancelBatch(false) }
+                            ActionIcon { visible: win.controller.frozen; iconName: "left"; tip: "返回上一页"; onClicked: win.controller.cancelBatch(false) }
                             ActionIcon { visible: win.controller.marking; objectName: "markList"; iconName: "library"; tip: "标注列表"; onClicked: history.open() }
                             ActionIcon { visible: win.controller.marking && !win.controller.frozen && !!win.controller.marks.latestKey; iconName: "download"; tip: "复制标注图 · " + win.controller.marks.latestNumber; onClicked: win.controller.notes.copyImage(win.controller.marks.latestKey) }
                             ActionIcon { visible: win.controller.marking; iconName: "copy"; tip: "复制给 AI"; enabled: !win.controller.frozen && win.controller.marks.todo > 0 && !win.controller.marks.busy; onClicked: win.controller.notes.copy() }

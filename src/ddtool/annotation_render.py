@@ -22,8 +22,7 @@ def _point(image, x, y):
     )
 
 
-def _target(image, row):
-    rect = row.get("rect") or _node(row).get("rect")
+def _rect(image, rect):
     if not rect:
         return QRect()
     x, y, w, h = rect
@@ -36,6 +35,16 @@ def _target(image, row):
     ).intersected(image.rect())
 
 
+def _target(image, row):
+    return _rect(image, row.get("rect"))
+
+
+def _auto_rect(image, row):
+    if row.get("rect"):
+        return QRect()
+    return _rect(image, _node(row).get("rect"))
+
+
 def _expand(rect, pad):
     return rect.adjusted(-pad, -pad, pad, pad)
 
@@ -45,8 +54,11 @@ def crop(image: QImage, row: dict) -> QImage:
     target = _target(image, row)
     short = min(image.width(), image.height())
     if target.isEmpty():
-        point = _point(image, row["x"], row["y"])
-        target = _expand(QRect(point, point), short // 8)
+        if "x" in row and "y" in row:
+            point = _point(image, row["x"], row["y"])
+            target = _expand(QRect(point, point), short // 8)
+        else:
+            target = _auto_rect(image, row)
     return image.copy(_expand(target, max(12, short // 16)).intersected(image.rect()))
 
 
@@ -130,33 +142,45 @@ def _place(bounds, size, target, click, anchor, blocked, gap):
 
 
 def badge_boxes(bounds, marks, sizes, gap):
-    """Anchor IDs to targets, independently of movable note positions."""
-    points = [_expand(QRect(p, p), gap * 2) for _, p, _ in marks]
+    """Anchor IDs to manual boxes or click points, independently of movable note positions."""
+    points = [_expand(QRect(p, p), gap * 2) for t, p, _ in marks if not t]
     targets = [_expand(t, gap // 2) for t, _, _ in marks if t]
     placed = []
     for (target, click, _), size in zip(marks, sizes):
-        rect = target or QRect(click, click)
         limits = bounds.adjusted(1, 1, -size.width(), -size.height())
-        x, y = rect.left(), rect.top()
-        above, below = y - size.height() - gap, rect.bottom() + gap
-        left, right = x - size.width() - gap, rect.right() + gap
-        choices = [
-            (x, above),
-            (x, below),
-            (right, y),
-            (left, y),
-            (rect.right() - size.width(), above),
-            (rect.right() - size.width(), below),
-        ]
-        # Extra lanes for dense selections and full-screen containers.
-        for step in range(1, len(placed) + 3):
-            for dy in (-1, 1):
+        if target:
+            x, y = target.left(), target.top()
+            above, below = y - size.height() - gap, target.bottom() + gap
+            left, right = x - size.width() - gap, target.right() + gap
+            choices = [
+                (x, above),
+                (x, below),
+                (right, y),
+                (left, y),
+                (target.right() - size.width(), above),
+                (target.right() - size.width(), below),
+            ]
+        else:
+            cx, cy = click.x(), click.y()
+            d = max(gap * 2, size.height() // 2 + gap)
+            choices = [
+                (cx + d, cy - size.height() - d),
+                (cx + d, cy + d),
+                (cx - size.width() - d, cy - size.height() - d),
+                (cx - size.width() - d, cy + d),
+                (cx - size.width() // 2, cy - size.height() - d),
+                (cx - size.width() // 2, cy + d),
+                (cx + d, cy - size.height() // 2),
+                (cx - size.width() - d, cy - size.height() // 2),
+            ]
+        # Extra radial lanes for dense selections.
+        for step in range(1, len(placed) + 4):
+            offset = step * (size.height() + gap)
+            for dx, dy in ((1, -1), (1, 1), (-1, -1), (-1, 1), (0, -1), (0, 1)):
                 choices.append(
                     (
-                        click.x() - size.width() // 2,
-                        click.y()
-                        + dy * step * (size.height() + gap)
-                        - size.height() // 2,
+                        click.x() + dx * offset - size.width() // 2,
+                        click.y() + dy * offset - size.height() // 2,
                     )
                 )
         options = [QRect(_nearest(limits, QPoint(x, y)), size) for x, y in choices]
@@ -210,21 +234,32 @@ def _layout(image, rows, marks, font, pad, panel):
     return size, cards, leaders, list(zip(ids, badges))
 
 
-def _draw_mark(painter, target, click, box, pad, badge):
+def _draw_mark(painter, target, auto_rect, click, box, pad, badge):
     edge = _nearest(target, box.center()) if target else click
     end = _nearest(box, edge)
-    badge_edge = _nearest(target, badge.center()) if target else click
     stroke = max(2, pad // 3)
     painter.setBrush(Qt.NoBrush)
+    if auto_rect and not target:
+        dash_w = max(1, stroke // 2)
+        for color, width in ((QColor(255, 255, 255, 190), dash_w + 2), (QColor(204, 40, 66, 170), dash_w)):
+            pen = QPen(color, width, Qt.DashLine)
+            painter.setPen(pen)
+            painter.drawRect(auto_rect)
     for color, width in ((Qt.white, stroke * 2), (_MARK, stroke)):
         painter.setPen(QPen(color, width))
-        painter.drawLine(edge, end)
-        if box != badge:
-            painter.drawLine(badge_edge, _nearest(badge, badge_edge))
         if target:
             painter.drawRect(target)
-        painter.drawLine(click.x() - pad, click.y(), click.x() + pad, click.y())
-        painter.drawLine(click.x(), click.y() - pad, click.x(), click.y() + pad)
+            if box != badge:
+                painter.drawLine(edge, end)
+        else:
+            painter.drawLine(click, _nearest(badge, click))
+            if box != badge:
+                painter.drawLine(click, end)
+    if not target:
+        radius = max(4, pad // 2)
+        painter.setPen(QPen(Qt.white, max(2, stroke)))
+        painter.setBrush(_MARK)
+        painter.drawEllipse(click, radius, radius)
 
 
 def render(image: QImage, rows) -> QImage:
@@ -236,11 +271,13 @@ def render(image: QImage, rows) -> QImage:
     font = QFont()
     font.setPixelSize(em)
     marks = []
+    auto_rects = []
     for row in rows:
         target = _target(image, row)
         click = _point(image, row["x"], row["y"])
         anchor = _point(image, *row["anchor"]) if row.get("anchor") else None
         marks.append((target, click, anchor))
+        auto_rects.append(_auto_rect(image, row))
 
     size, cards, leaders, badges = _layout(image, rows, marks, font, pad, len(rows) > 4)
     result = QImage(size, QImage.Format_ARGB32_Premultiplied)
@@ -248,8 +285,8 @@ def render(image: QImage, rows) -> QImage:
     with QPainter(result) as painter:
         painter.drawImage(image.rect(), image, image.rect())
         painter.setRenderHint(QPainter.Antialiasing)
-        for (target, click, _), box, (_, badge) in zip(marks, leaders, badges):
-            _draw_mark(painter, target, click, box, pad, badge)
+        for (target, click, _), auto_rect, box, (_, badge) in zip(marks, auto_rects, leaders, badges):
+            _draw_mark(painter, target, auto_rect, click, box, pad, badge)
         for card, box in cards:
             card.draw(painter, box)
         for card, box in badges:

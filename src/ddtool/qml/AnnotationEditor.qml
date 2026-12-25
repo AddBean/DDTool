@@ -73,6 +73,7 @@ Item {
             required property int index
             anchors.fill: parent
             readonly property var r: modelData.rect
+            readonly property bool manual: !!modelData.manual
             readonly property var badge: editor.badges[index] || [0,0,40]
             readonly property real tx: modelData.x * width
             readonly property real ty: modelData.y * height
@@ -80,10 +81,12 @@ Item {
                 visible: mark.r.length > 0
                 x: (mark.r[0] || 0) * parent.width; y: (mark.r[1] || 0) * parent.height
                 width: (mark.r[2] || 0) * parent.width; height: (mark.r[3] || 0) * parent.height
-                color: Qt.alpha(Theme.accent, .10); border.color: Theme.accent; border.width: 2; radius: 3
+                color: mark.manual ? Qt.alpha(Theme.accent, .10) : "transparent"
+                border.color: mark.manual ? "#cc2842" : Qt.alpha("#cc2842", .45)
+                border.width: mark.manual ? 2 : 1; radius: 3
             }
             Rectangle {
-                visible: !mark.r.length
+                visible: !mark.manual
                 x: mark.tx; y: mark.ty - 1; height: 2; color: "#cc2842"
                 readonly property real dx: mark.badge[0] + mark.badge[2]/2 - x
                 readonly property real dy: mark.badge[1] + 10 - mark.ty
@@ -99,8 +102,9 @@ Item {
                 rotation: Math.atan2(dy,dx) * 180 / Math.PI
             }
             Rectangle {
+                visible: !mark.manual
                 x: mark.tx - 5; y: mark.ty - 5; width: 10; height: 10; radius: 5
-                border.color: "white"; border.width: 2; color: Theme.accent
+                border.color: "white"; border.width: 2; color: "#cc2842"
             }
             Rectangle {
                 id: tag

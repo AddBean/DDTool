@@ -89,7 +89,7 @@ class MirrorAnnotationInput(unittest.TestCase):
     def test_airplay_annotation_lifecycle(self):
         self.item("markToggle").click()
         self.app.processEvents()
-        self.assertIn("快速", self.item("markMode").property("text"))
+        self.assertIn("实时", self.item("markMode").property("text"))
         self.mark()
         self.assertEqual(len(self.store.rows), 1)
         self.assertTrue(self.item("markCopyAI").isEnabled())
@@ -102,7 +102,6 @@ class MirrorAnnotationInput(unittest.TestCase):
         self.app.processEvents()
         self.assertIn("冻结", self.item("markMode").property("text"))
         self.assertFalse(self.item("markFinish").isEnabled())
-        self.assertFalse(self.item("markCopyAI").isEnabled())
         self.item("markCancel").click()
         self.app.processEvents()
         self.assertTrue(self.item("mirrorPage").property("marking"))

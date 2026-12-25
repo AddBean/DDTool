@@ -40,14 +40,13 @@ class AnnotationRenderTest(unittest.TestCase):
 
     def test_crop_preserves_source_pixels_and_pads_selected_node(self):
         image = frame()
-        image.setPixelColor(120, 350, QColor("red"))
-        image.setPixelColor(479, 449, QColor("blue"))
+        image.setPixelColor(300, 400, QColor("red"))
         row = mark(level=1)
         row["nodes"].insert(0, dict(rect=[0.49, 0.39, 0.02, 0.02]))
         detail = crop(image, row)
-        self.assertTrue(360 < detail.width() < 600)
-        self.assertTrue(100 < detail.height() < 300)
-        left = (600 - detail.width()) // 2
+        self.assertTrue(150 < detail.width() < 300)
+        self.assertTrue(150 < detail.height() < 300)
+        left = 300 - detail.width() // 2
         top = 400 - detail.height() // 2
         self.assertEqual(detail, image.copy(left, top, detail.width(), detail.height()))
 
@@ -71,10 +70,24 @@ class AnnotationRenderTest(unittest.TestCase):
             result = pool.submit(render, image, [row]).result()
         self.assertEqual(image, frame())
         self.assertEqual(result.size(), image.size())
-        for x, y in [(180, 400), (300, 400), (300, 280), (300, 200)]:
+        for x, y in [(180, 400), (300, 280), (300, 200)]:
             with self.subTest(x=x, y=y):
                 self.assertNotEqual(result.pixelColor(x, y), image.pixelColor(x, y))
         self.assertEqual(result.pixelColor(120, 400), image.pixelColor(120, 400))
+
+    def test_point_badge_anchors_to_click_not_large_auto_container(self):
+        from PySide6.QtCore import QPoint, QRect, QSize
+        from ddtool.annotation_render import badge_boxes
+
+        image = frame()
+        row = mark(x=0.5, y=0.5, nodes=[dict(rect=[0.0, 0.0, 1.0, 1.0], attributes={})])
+        result = render(image, [row])
+        # Solid dot is drawn at the click point.
+        self.assertNotEqual(result.pixelColor(300, 500), image.pixelColor(300, 500))
+        # Badge stays close to the click point rather than jumping to container corner.
+        (box,) = badge_boxes(QRect(0, 0, 600, 1000), [(QRect(), QPoint(300, 500), None)], [QSize(56, 26)], 9)
+        self.assertLess(abs(box.center().x() - 300), 120)
+        self.assertLess(abs(box.center().y() - 500), 120)
 
     def test_selected_name_favors_text_then_description_and_hides_passwords(self):
         image = frame()
@@ -126,7 +139,10 @@ class AnnotationRenderTest(unittest.TestCase):
         image = frame()
 
         def badge(number, x):
-            rendered = render(image, [mark(number=number, anchor=[x, 0.12])])
+            rendered = render(
+                image,
+                [mark(number=number, rect=[0.2, 0.35, 0.6, 0.1], anchor=[x, 0.12])],
+            )
             # Check the ID itself, excluding the moving leader line and frame.
             return rendered.copy(123, 312, 55, 27)
 
@@ -168,7 +184,7 @@ class AnnotationRenderTest(unittest.TestCase):
         image = frame(240, 400)
         result = render(image, [mark(rect=[0, 0, 1, 1])])
         self.assertGreater(result.width(), image.width())
-        self.assertNotEqual(result.pixelColor(120, 160), image.pixelColor(120, 160))
+        self.assertNotEqual(result.pixelColor(0, 160), image.pixelColor(0, 160))
 
 
 # The Windows offscreen QPA used by QML tests can render every character as

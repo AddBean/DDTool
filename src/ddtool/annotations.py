@@ -154,7 +154,8 @@ def _position(row):
 
 
 _STATUS_INSTRUCTION = (
-    "截图中的编号与本次标注一一对应，编号、引导线和说明气泡并非应用界面。\n"
+    "截图中的编号与本次标注一一对应，编号、引导线和说明气泡并非应用界面。"
+    "点选标注的编号通过引导线指向圆点位置，虚线框为自动识别控件仅供参考；框选标注以实线选框范围为准。\n"
     "修改完成后，请调用豆荚 MCP annotation（action=update），仅将本次列出且已改完的标注编号"
     "填入 params.numbers，设置 params.status=待验证，并在 params.comment 简述修改和验证结果。"
     "未完成的条目保持原状态；若无法回写，请明确说明。"
@@ -294,6 +295,7 @@ class Annotations(QObject):
                     aspect=self.frozen.width()/self.frozen.height() if self.group else 0,
                     drafts=[dict(key=r["key"], note=r["note"], number=f"#{r['number']:03d}",
                                  x=r["x"], y=r["y"], anchor=r.get("anchor", []),
+                                 manual=bool(r.get("rect")),
                                  rect=r.get("rect") or (r["nodes"][r["level"]]["rect"] if r.get("nodes") else []))
                             for r in self.drafts],
                     todo=sum(_project(r) == self.app and r["status"] == STATUSES[0] for r in self.rows), busy=bool(self.awaiting_groups) or any("note" in r for r in self.pending.values()),
@@ -311,7 +313,7 @@ class Annotations(QObject):
         from ddtool.annotation_render import badge_boxes
         marks, sizes = [], []
         for row in self.drafts:
-            rect = row.get("rect") or (row["nodes"][row["level"]]["rect"] if row.get("nodes") else None)
+            rect = row.get("rect")
             target = QRect(*(round(v*d) for v,d in zip(rect, (width,height,width,height)))) if rect else QRect()
             marks.append((target, QPoint(round(row["x"]*width), round(row["y"]*height)), None))
             sizes.append(QSize(16 + 8 * max(3,len(str(row["number"]))), 20))
@@ -556,6 +558,12 @@ class Annotations(QObject):
         for row in self.pending.values():
             if "nodes" not in row:
                 row["changed"] = True
+
+    @Slot()
+    def completeAndCopy(self):
+        self.complete()
+        if not self.group:
+            self.copy()
 
     @Slot()
     def cancel(self):
