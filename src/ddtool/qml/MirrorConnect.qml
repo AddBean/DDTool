@@ -116,7 +116,7 @@ Basic.ScrollView {
                     text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.mode ? "无线连接手机" : "通过 USB 连接手机"
                 }
                 Note {
-                    text: root.apple ? "AirPlay 仅支持观看。" + mirrorView.airplayDescription :
+                    text: root.apple ? "AirPlay 支持观看和标注，不支持反控。" + mirrorView.airplayDescription :
                           root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
                           root.mode ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }

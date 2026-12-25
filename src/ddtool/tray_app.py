@@ -506,7 +506,9 @@ def ui_smoke_test() -> int:
         publication = window.findChild(QObject, "mcpPublication")
         spec = dict(name="smoke", description="测试", params=[
             dict(key="MODE", kind="enum", options="Debug,Release", hint="构建类型")])
-        bridge.mcp.publish(test_action, spec)
+        if bridge.mcp.publish(test_action, spec) != dict(tool="custom", action="smoke"):
+            warnings.append("New tools should default to custom.")
+        spec["independent"] = False
         publication.load(test_action)
         QTest.qWait(30)
         if publication.save(test_action) or bridge.mcp.state["published"].get(test_action) != spec:

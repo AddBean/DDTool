@@ -15,7 +15,7 @@ Window {
     property bool suppressed: false
     property bool showing: true
     property int length: 680
-    readonly property real ratio: mirrorView.aspect
+    readonly property real ratio: controller.displayRatio
     readonly property rect bounds: mirrorView.desktopBounds(x + width / 2, y + height / 2)
     readonly property bool hover: phoneHover.hovered || barHover.hovered || grip.pressed
     function fit(px, py, size, left, top) {
@@ -75,6 +75,22 @@ Window {
         nameFilters: ["MP4 视频 (*.mp4)"]
         defaultSuffix: "mp4"
         onAccepted: mirrorView.record(selectedFile)
+    }
+    function askDiscard() { cancelGroup.open() }
+    Prompt {
+        id: cancelGroup; title: "放弃本组标注？"; danger: true
+        width: Math.min(360, win.width - 10); message: "尚未完成的标注会被删除。"; confirmText: "放弃"
+        onAccepted: { win.controller.notes.discard(); win.controller.marking = false }
+    }
+    Basic.Popup {
+        id: projectDialog; anchors.centerIn: parent; modal: true; focus: true
+        width: Math.min(320, win.width - 8); background: FloatingPanel {}
+        onOpened: { project.text = win.controller.marks.project; project.forceActiveFocus() }
+        contentItem: Column {
+            spacing: 6
+            Field { id: project; width: parent.width; placeholderText: "项目名（可选）"; maximumLength: 80; onAccepted: saveProject.click() }
+            WorkButton { id: saveProject; text: "保存项目"; primary: true; width: parent.width; onClicked: { win.controller.notes.setProject(project.text); projectDialog.close() } }
+        }
     }
     AnnotationList { id: history; store: win.controller.notes }
     Rectangle {
@@ -148,18 +164,24 @@ Window {
                     spacing: 3
                     ActionIcon { iconName: "pin"; primary: win.pinned; tip: win.pinned ? "取消置顶" : "置顶"; onClicked: win.pinned = !win.pinned }
                     ActionIcon { iconName: "panel-left"; primary: !win.autoHide; tip: win.autoHide ? "常显工具栏" : "自动隐藏工具栏"; onClicked: { win.autoHide = !win.autoHide; win.reveal() } }
-                    Separator { visible: mirrorView.android }
-                    ActionIcon { visible: mirrorView.android; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
-                    ActionIcon { visible: mirrorView.android; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
-                    ActionIcon { visible: mirrorView.android; iconName: "rows"; tip: "多任务"; onClicked: mirrorView.key(187) }
-                    ActionIcon { visible: mirrorView.android; iconName: "rotate"; tip: "旋转"; onClicked: mirrorView.rotate() }
-                    ActionIcon { visible: mirrorView.android; iconName: "plus"; tip: "提高音量"; onClicked: mirrorView.key(24) }
-                    ActionIcon { visible: mirrorView.android; iconName: "minus"; tip: "降低音量"; onClicked: mirrorView.key(25) }
+                    Separator { visible: mirrorView.android && !win.controller.frozen }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "rows"; tip: "多任务"; onClicked: mirrorView.key(187) }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "rotate"; tip: "旋转"; onClicked: mirrorView.rotate() }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "plus"; tip: "提高音量"; onClicked: mirrorView.key(24) }
+                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "minus"; tip: "降低音量"; onClicked: mirrorView.key(25) }
                     Separator {}
                     ActionIcon { iconName: "camera"; tip: "复制截图"; onClicked: mirrorView.screenshot() }
                     ActionIcon { iconName: "record"; tip: mirrorView.recording ? "停止录屏" : "开始录屏"; danger: mirrorView.recording; onClicked: mirrorView.recording ? mirrorView.finishRecording() : video.open() }
-                    ActionIcon { visible: mirrorView.android; objectName: "markToggle"; iconName: "mouse-pointer-2"; primary: win.controller.marking; tip: primary ? "退出标注" : "右键标注"; onClicked: win.controller.marking = !win.controller.marking }
+                    ActionIcon { objectName: "markToggle"; iconName: "mouse-pointer-2"; primary: win.controller.marking; tip: primary ? "退出标注" : "右键标注"; onClicked: win.controller.toggleMarks() }
+                    ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "folder"; tip: "关联项目"; onClicked: projectDialog.open() }
+                    ActionIcon { visible: win.controller.marking && !win.controller.frozen; iconName: "plus"; tip: "连续标注 · 冻结画面"; onClicked: win.controller.notes.freeze() }
+                    ActionIcon { visible: win.controller.frozen; iconName: "check"; primary: true; tip: "完成 · " + win.controller.marks.drafts.length; onClicked: win.controller.notes.complete() }
+                    ActionIcon { visible: win.controller.frozen; iconName: "left"; tip: "撤销"; enabled: win.controller.marks.canUndo; onClicked: win.controller.notes.undo() }
+                    ActionIcon { visible: win.controller.frozen; iconName: "rows"; tip: win.controller.hideMarks ? "显示标注" : "隐藏标注"; onClicked: win.controller.hideMarks = !win.controller.hideMarks }
                     ActionIcon { visible: win.controller.marking; objectName: "markList"; iconName: "library"; tip: "标注列表"; onClicked: history.open() }
+                    ActionIcon { visible: win.controller.marking && !win.controller.frozen && !!win.controller.marks.latestKey; iconName: "download"; tip: "复制标注图 · " + win.controller.marks.latestNumber; onClicked: win.controller.notes.copyImage(win.controller.marks.latestKey) }
                     ActionIcon { visible: win.controller.marking; iconName: "copy"; tip: "复制给 AI"; enabled: win.controller.marks.todo > 0 && !win.controller.marks.busy; onClicked: win.controller.notes.copy() }
                     Separator {}
                     ActionIcon { objectName: "mirrorReturn"; iconName: "minimize-2"; tip: "收回主窗口"; onClicked: win.controller.detached = false }

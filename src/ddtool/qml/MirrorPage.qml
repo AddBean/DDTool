@@ -20,7 +20,25 @@ ColumnLayout {
     property bool marking: false
     readonly property var notes: mirrorView.annotations
     readonly property var marks: notes.state
+    readonly property bool frozen: marks.frozen
+    readonly property real displayRatio: frozen ? marks.aspect : mirrorView.aspect
+    property bool hideMarks: false
+    onFrozenChanged: hideMarks = false
+    function toggleMarks() {
+        if (marking && frozen && marks.drafts.length) {
+            if (detached) popup.askDiscard()
+            else cancelGroup.open()
+            return
+        }
+        if (frozen) notes.discard()
+        marking = !marking
+    }
     onMarkingChanged: if (!marking) notes.cancel()
+    Prompt {
+        id: cancelGroup; title: "放弃本组标注？"; danger: true
+        message: "尚未完成的标注会被删除。"; confirmText: "放弃"
+        onAccepted: { page.notes.discard(); page.marking = false }
+    }
     readonly property bool managing: section !== ""
     onVisibleChanged: if (!visible) gestures.stop()
     Connections {
@@ -36,7 +54,7 @@ ColumnLayout {
     Connections {
         target: mirrorView
         function onChanged() {
-            if (mirrorView.ready) return
+            if (mirrorView.ready) { if (page.frozen) page.marking = true; return }
             page.detached = false
             page.focused = false
             page.section = ""
@@ -82,14 +100,30 @@ ColumnLayout {
             id: screen
             objectName: "mirrorScreen"
             anchors.centerIn: parent
-            width: Math.min(area.width, area.height * mirrorView.aspect)
-            height: width / mirrorView.aspect
+            width: Math.min(area.width, area.height * page.displayRatio)
+            height: width / page.displayRatio
             onVisibleChanged: if (visible) refresh()
             Connections {
                 target: mirrorView
-                function onFrame() { if (screen.visible && !editor.visible) screen.refresh() }
+                function onFrame() { if (screen.visible && !editor.editing && !page.frozen) screen.refresh() }
+            }
+            Connections {
+                target: page
+                function onFrozenChanged() {
+                    screen.refresh()
+                    if (screen.visible) screen.forceActiveFocus()
+                }
+            }
+            Shortcut {
+                sequences: [StandardKey.Undo]
+                enabled: screen.visible && page.frozen && !editor.editing && page.marks.canUndo && screen.activeFocus
+                onActivated: page.notes.undo()
             }
             Keys.onPressed: event => {
+                if (event.key === Qt.Key_Escape && page.marking) {
+                    page.toggleMarks(); event.accepted = true; return
+                }
+                if (page.frozen) { event.accepted = true; return }
                 if (event.matches(StandardKey.Paste)) mirrorView.pasteClipboard()
                 else if (event.key === Qt.Key_Escape) mirrorView.key(4)
                 else if (event.key === Qt.Key_Backspace) mirrorView.key(67)
@@ -99,29 +133,26 @@ ColumnLayout {
                 event.accepted = true
             }
             MouseArea {
-                enabled: mirrorView.android
+                enabled: mirrorView.android && !page.frozen
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                acceptedButtons: page.marking ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
                 preventStealing: true
                 function send(action, m) { mirrorView.pointer(action, m.x / width, m.y / height) }
                 onPressed: m => {
                     screen.forceActiveFocus()
-                    if (m.button === Qt.RightButton && page.marking) {
-                        editor.pick(m.x / width, m.y / height)
-                        return
-                    }
                     if (m.button === Qt.RightButton) mirrorView.key(4)
                     else send(0, m)
                 }
                 onPositionChanged: m => { if (pressedButtons & Qt.LeftButton) send(2, m) }
                 onReleased: m => { if (m.button === Qt.LeftButton) send(1, m) }
-                onCanceled: if (!editor.visible) mirrorView.pointer(1, mouseX / width, mouseY / height)
+                onCanceled: if (!editor.editing && !page.frozen) mirrorView.pointer(1, mouseX / width, mouseY / height)
             }
             AnnotationEditor {
                 id: editor
                 store: page.notes
                 host: area
                 active: page.marking && screen.visible
+                hidden: page.hideMarks
                 onClosed: { screen.refresh(); screen.forceActiveFocus() }
             }
         }
@@ -172,7 +203,7 @@ ColumnLayout {
             ScreenArea { anchors.fill: parent; anchors.margins: 2 }
             DropArea {
                 anchors.fill: parent
-                enabled: mirrorView.android && !workbench.busy
+                enabled: !page.frozen && mirrorView.android && !workbench.busy
                 onDropped: drop => {
                     if (drop.hasUrls && drop.urls.length === 1) {
                         transfer.url = drop.urls[0]
@@ -212,7 +243,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         visible: mirrorView.android && mirrorView.devices.length > 1
                         model: mirrorView.devices; currentIndex: mirrorView.selected
-                        enabled: !workbench.busy && !mirrorView.recording && gestures.state === "idle"
+                        enabled: !page.frozen && !workbench.busy && !mirrorView.recording && gestures.state === "idle"
                         onActivated: i => mirrorView.selectDevice(i)
                     }
                     GridLayout {
@@ -223,7 +254,7 @@ ColumnLayout {
                             Tool {
                                 required property var modelData
                                 text: modelData.name; primary: page.section === modelData.key
-                                quiet: !primary; enabled: !workbench.busy && gestures.state === "idle"
+                                quiet: !primary; enabled: !page.frozen && !workbench.busy && gestures.state === "idle"
                                 onClicked: { page.macro = false; page.marking = false; page.section = modelData.key }
                             }
                         }
@@ -243,21 +274,21 @@ ColumnLayout {
                             Quick { iconName: "record"; danger: mirrorView.recording; tip: danger ? "结束录屏" : "录屏"; onClicked: page.record() }
                             Quick { visible: mirrorView.android; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
                             Quick { visible: mirrorView.android; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
-                            Quick { visible: mirrorView.android; iconName: "mouse-pointer-2"; tip: "UI 标注"; onClicked: { page.focused = false; page.marking = true } }
+                            Quick { iconName: "mouse-pointer-2"; tip: "UI 标注"; onClicked: { page.focused = false; page.marking = true } }
                             Quick { iconName: "arrow-up-right"; tip: "独立小窗"; onClicked: page.detached = true }
                         }
                         ColumnLayout {
                             visible: !page.focused
                             Layout.fillWidth: true
                             RowLayout {
-                                visible: mirrorView.android && !page.managing
+                                visible: !page.managing
                                 Tool {
                                     objectName: "markToggle"; visible: !page.macro
                                     text: page.marking ? "退出标注" : "UI 标注"; primary: page.marking
-                                    onClicked: page.marking = !page.marking
+                                    onClicked: page.toggleMarks()
                                 }
                                 Tool {
-                                    visible: !page.marking
+                                    visible: mirrorView.android && !page.marking
                                     text: page.macro ? "收起回放" : "操作回放"
                                     enabled: gestures.state === "idle"
                                     onClicked: page.macro = !page.macro
@@ -265,12 +296,36 @@ ColumnLayout {
                             }
                             ColumnLayout {
                                 visible: page.marking
-                                Hint { text: (page.marks.message || "右键点选 · 回车保存") + " " + (page.marks.app || "") }
+                                Field {
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; enabled: !page.frozen
+                                    text: page.marks.project; maximumLength: 80
+                                    placeholderText: "项目名（可选）"
+                                    onEditingFinished: page.notes.setProject(text)
+                                    onAccepted: focus = false
+                                }
+                                RowLayout {
+                                    Tool { visible: !page.frozen; primary: true; text: "连续标注"; objectName: "markFreeze"; onClicked: page.notes.freeze() }
+                                    Tool { visible: page.frozen; primary: true; text: "完成 · " + page.marks.drafts.length; objectName: "markFinish"; onClicked: page.notes.complete() }
+                                    Tool { visible: page.frozen; text: "撤销"; enabled: page.marks.canUndo; onClicked: page.notes.undo() }
+                                }
+                                RowLayout {
+                                    visible: page.frozen
+                                    Tool { text: page.hideMarks ? "显示标注" : "隐藏标注"; onClicked: page.hideMarks = !page.hideMarks }
+                                    Tool { text: "取消"; onClicked: page.toggleMarks() }
+                                }
+                                Hint { text: (page.frozen ? "已冻结 · 双击标签编辑，拖动调整位置" : "快速模式") + "\n右键点选或拖框 · 回车保存" }
+                                Hint { visible: !!page.marks.message; text: page.marks.message; color: Theme.accent }
                                 RowLayout {
                                     Tool { objectName: "markList"; text: "列表 · " + page.marks.todo; onClicked: history.open() }
                                     Tool { enabled: page.marks.todo > 0 && !page.marks.busy; primary: true; text: "复制给 AI"; onClicked: page.notes.copy() }
                                 }
-                                Hint { text: "复制包含完整控件树，请注意隐私" }
+                                Tool {
+                                    objectName: "markCopyLatest"
+                                    visible: !page.frozen && !!page.marks.latestKey
+                                    text: "复制标注图 · " + page.marks.latestNumber
+                                    onClicked: page.notes.copyImage(page.marks.latestKey)
+                                }
+                                Hint { text: "列表可预览和导出标注图" }
                             }
                             ColumnLayout {
                                 visible: page.macro
@@ -295,7 +350,7 @@ ColumnLayout {
                                 }
                             }
                             ColumnLayout {
-                                visible: mirrorView.android && !page.managing
+                                visible: mirrorView.android && !page.managing && !page.frozen
                                 Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
                                 GroupTitle { text: "手机控制" }
                                 RowLayout {
@@ -315,11 +370,11 @@ ColumnLayout {
                             GroupTitle { text: "截图与录屏" }
                             Tool { iconName: "record"; danger: mirrorView.recording; text: mirrorView.recording ? "结束录屏" : "录屏"; onClicked: page.record() }
                             RowLayout {
-                                Tool { iconName: "camera"; text: "复制"; onClicked: mirrorView.screenshot() }
-                                Tool { iconName: "download"; text: "保存"; onClicked: saveImage.open() }
+                                Tool { iconName: "camera"; text: page.frozen ? "复制标注" : "复制"; onClicked: mirrorView.screenshot() }
+                                Tool { iconName: "download"; text: page.frozen ? "保存标注" : "保存"; onClicked: saveImage.open() }
                             }
                             ColumnLayout {
-                                visible: mirrorView.android && !page.managing
+                                visible: mirrorView.android && !page.managing && !page.frozen
                                 Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
                                 GroupTitle { text: "剪贴板与文件" }
                                 RowLayout {
@@ -328,16 +383,16 @@ ColumnLayout {
                                 }
                                 Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
                             }
-                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : "AirPlay 仅支持观看"; visible: !page.marking && !page.managing }
+                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : "AirPlay 可标注，不支持反控"; visible: !page.marking && !page.managing }
                         }
                     }
                 }
                 Hint { visible: !page.focused && mirrorView.status !== ""; text: mirrorView.status; color: Theme.accent; maximumLineCount: 3; elide: Text.ElideRight }
                 RowLayout {
                     visible: !page.focused
-                    Tool { visible: !page.managing; text: "专注"; enabled: gestures.state === "idle"; onClicked: { page.macro = false; page.marking = false; page.focused = true } }
+                    Tool { visible: !page.managing; text: "专注"; enabled: !page.frozen && gestures.state === "idle"; onClicked: { page.macro = false; page.marking = false; page.focused = true } }
                     Tool { visible: !page.managing; text: "小窗"; enabled: gestures.state === "idle"; onClicked: { page.macro = false; page.detached = true } }
-                    Tool { text: "断开"; danger: true; onClicked: mirrorView.stop() }
+                    Tool { text: "断开"; enabled: !page.frozen; danger: true; onClicked: mirrorView.stop() }
                 }
             }
         }
@@ -360,7 +415,7 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignHCenter
                 WorkButton { visible: page.detached; text: "收回小窗"; primary: true; onClicked: page.detached = false }
                 WorkButton { visible: page.detached && mirrorView.recording; text: "停止录屏"; onClicked: mirrorView.finishRecording() }
-                WorkButton { text: page.detached ? "断开" : "取消"; danger: true; onClicked: mirrorView.stop() }
+                WorkButton { text: page.detached ? "断开" : "取消"; enabled: !page.frozen; danger: true; onClicked: mirrorView.stop() }
             }
         }
     }

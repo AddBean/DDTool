@@ -7,6 +7,7 @@ ColumnLayout {
     function load(key) {
         let config = ddMcp.state.published[key]
         publish.checked = !!config
+        independent.checked = config ? config.independent !== false : false
         nameField.text = config ? config.name : ""
         desc.text = config ? config.description : ""
         params.clear()
@@ -18,15 +19,16 @@ ColumnLayout {
             let p = params.get(i)
             values.push({key:p.key,kind:p.kind,options:p.options,hint:p.hint})
         }
-        return ddMcp.setPublication(key,publish.checked ? {name:nameField.text.trim(), description:desc.text.trim(),params:values} : {})
+        return ddMcp.setPublication(key,publish.checked ? {independent:independent.checked, name:nameField.text.trim(), description:desc.text.trim(),params:values} : {})
     }
     ListModel { id: params }
     Toggle { id: publish; text: "提供给 AI 使用（MCP）" }
     ColumnLayout {
         visible: publish.checked
         Layout.fillWidth: true
+        Toggle { id: independent; text: "独立暴露给 AI（默认聚合到 custom）" }
         RowLayout {
-            Text { text: "user_"; color: Theme.muted }
+            Text { text: independent.checked || ddMcp.state.legacy ? "user_" : "custom · "; color: Theme.muted }
             Field { id: nameField; Layout.fillWidth: true; placeholderText: "英文工具名，如 build_android" }
         }
         Field { id: desc; Layout.fillWidth: true; placeholderText: "告诉 AI 这个工具的用途" }

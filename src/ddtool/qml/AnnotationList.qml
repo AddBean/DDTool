@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Basic
@@ -14,10 +15,9 @@ Basic.Popup {
     property var selected: []
     property bool full: false
     property bool previewing: false
-    readonly property bool narrow: availableWidth < 510
+    readonly property bool narrow: availableWidth < 604
     readonly property bool shortView: availableHeight < 340
     readonly property var rows: dataModel.rows.filter(r => filterIndex === states.length || r.status === states[filterIndex])
-        .sort((a,b) => a.page.localeCompare(b.page))
     readonly property int total: selected.length || dataModel.todo
     readonly property string currentApp: dataModel.app
     function reset() {
@@ -38,11 +38,83 @@ Basic.Popup {
     onCurrentAppChanged: reset()
     onAboutToShow: reset()
     parent: Basic.Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(680, parent.width - 20)
-    height: Math.min(600, parent.height - 20)
-    modal: true; focus: true; padding: width < 530 ? 10 : 18
+    // Use coordinates, not a center anchor, so Qt can keep a separate popup on screen.
+    x: Math.round((parent.Window.width - width) / 2)
+    y: Math.round((parent.Window.height - height) / 2)
+    popupType: parent.Window.width < 292 || parent.Window.height < 260 ? Basic.Popup.Window : Basic.Popup.Item
+    width: Math.max(280, Math.min(680, parent.Window.width - 12))
+    height: Math.max(248, Math.min(600, parent.Window.height - 12))
+    modal: true; focus: true; padding: width < 350 || height < 340 ? 6 : width < 530 ? 10 : 18
     background: FloatingPanel { radius: 14 }
+
+    AnnotationPreview { id: screenshot; parent: dialog.contentItem; store: dialog.store }
+    Basic.Popup {
+        id: revision
+        property var row
+        property string error: ""
+        function edit(item) {
+            row = item
+            error = ""
+            note.text = item.label
+            feedback.clear()
+            open()
+            note.forceActiveFocus()
+        }
+        parent: dialog.contentItem
+        anchors.centerIn: parent
+        width: Math.min(dialog.width, 460); height: Math.min(dialog.height, 320)
+        modal: true; focus: true; padding: 12
+        closePolicy: Basic.Popup.CloseOnEscape
+        background: FloatingPanel {}
+        component Input: Basic.ScrollView {
+            property alias field: area
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredHeight: 86
+            background: Rectangle {
+                color: Theme.inset; radius: 7
+                border.color: area.activeFocus ? Theme.accent : Theme.line
+            }
+            Basic.TextArea {
+                id: area
+                padding: 8; wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText
+                color: Theme.ink; font.pixelSize: 13; selectByMouse: true
+                selectionColor: Theme.accent; selectedTextColor: Theme.accentInk
+            }
+        }
+        readonly property alias note: noteInput.field
+        readonly property alias feedback: feedbackInput.field
+        contentItem: ColumnLayout {
+            Text {
+                text: "编辑标注 " + (revision.row?.number || "")
+                color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
+            }
+            Input { id: noteInput; field.objectName: "markNote" }
+            Text { text: "追加反馈（可选）"; color: Theme.muted; font.pixelSize: 13 }
+            Input { id: feedbackInput; field.objectName: "markFeedback" }
+            Text {
+                objectName: "markRevisionError"
+                Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap
+                text: revision.error; textFormat: Text.PlainText
+                color: Theme.error; font.pixelSize: 12
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                WorkButton { text: "取消"; quiet: true; onClicked: revision.close() }
+                WorkButton {
+                    objectName: "markRevise"
+                    text: "保存"; primary: true
+                    enabled: !!revision.note.text.trim()
+                        && (revision.note.text.trim() !== revision.row?.label || !!revision.feedback.text.trim())
+                    onClicked: {
+                        const original = revision.row
+                        if (dialog.store.revise(original.key, revision.note.text, revision.feedback.text, original.label))
+                            revision.close()
+                        else
+                            revision.error = dialog.store.state.message
+                    }
+                }
+            }
+        }
+    }
     contentItem: ColumnLayout {
         spacing: dialog.shortView ? 3 : 9
         RowLayout {
@@ -129,11 +201,42 @@ Basic.Popup {
                     required property var modelData
                     required property int index
                     width: list.width - 8; spacing: 4
-                    Text {
-                        Layout.fillWidth: true; Layout.leftMargin: 6; Layout.topMargin: 5
-                        visible: entry.index === 0 || dialog.rows[entry.index - 1]?.page !== entry.modelData.page
-                        text: entry.modelData.page; textFormat: Text.PlainText; elide: Text.ElideMiddle
-                        color: Theme.muted; font.pixelSize: 12; font.weight: Font.DemiBold
+                    Basic.Button {
+                        id: header
+                        objectName: "markScreenshot" + entry.index
+                        Layout.fillWidth: true; implicitHeight: 68; padding: 6
+                        visible: entry.index === 0 || dialog.rows[entry.index - 1]?.group !== entry.modelData.group
+                        text: "查看截图 · " + entry.modelData.page
+                        hoverEnabled: true
+                        background: Rectangle {
+                            radius: 7; color: header.hovered ? Theme.hover : "transparent"
+                            border.color: header.visualFocus ? Theme.accent : "transparent"
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+                            Image {
+                                Layout.preferredWidth: 52; Layout.preferredHeight: 56
+                                source: header.visible ? entry.modelData.imageUrl : ""
+                                asynchronous: true; sourceSize: Qt.size(104, 112)
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 3
+                                Text {
+                                    Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText
+                                    text: entry.modelData.page; color: Theme.ink
+                                    font.pixelSize: 13; font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText
+                                    text: (entry.modelData.platform === "ios" ? "iOS" : "Android") + " · "
+                                        + entry.modelData.project + " · " + entry.modelData.groupCount + " 条标注"
+                                    color: Theme.muted; font.pixelSize: 12
+                                }
+                            }
+                            Text { text: "查看大图"; color: Theme.accent; font.pixelSize: 12 }
+                        }
+                        onClicked: screenshot.showImage(entry.modelData.key)
                     }
                     Rectangle {
                         Layout.fillWidth: true; implicitHeight: grid.implicitHeight + 14
@@ -186,6 +289,11 @@ Basic.Popup {
                                     model: dialog.states.map(s => ({label:s, key:s}))
                                     currentIndex: dialog.states.indexOf(entry.modelData.status)
                                     onActivated: i => dialog.update([entry.modelData.key], dialog.states[i])
+                                }
+                                WorkButton {
+                                    objectName: "markEdit" + entry.index
+                                    text: "编辑"; quiet: true
+                                    onClicked: revision.edit(entry.modelData)
                                 }
                                 WorkButton {
                                     property bool armed: false

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QMessageBox
 from . import config
 from .mcp_clients import CLIENTS, address, free_port, configure, write_private
 from .mcp_tools import catalog, publication
+from .mcp_routes import Router, path_for, MODULES
 
 
 class McpBridge(QObject):
@@ -37,6 +38,8 @@ class McpBridge(QObject):
             published={},
             paused={},
             disabled=[],
+            disabledModules=[],
+            legacy=False,
             grants={},
             logs=[],
         )
@@ -116,6 +119,8 @@ class McpBridge(QObject):
         tools = [
             dict(
                 name=t.name,
+                module=path_for(t.name)[0],
+                route=".".join(path_for(t.name)),
                 description=t.description,
                 group=t.group,
                 sensitive=t.sensitive,
@@ -130,6 +135,14 @@ class McpBridge(QObject):
             clients=self.clients,
             connected=self.connected,
             tools=tools,
+            legacy=self.data["legacy"],
+            modules=[
+                dict(
+                    name=k, description=v, enabled=k not in self.data["disabledModules"]
+                )
+                for k, v in MODULES.items()
+                if any(t["module"] == k for t in tools)
+            ],
             enabled=self.data["enabled"],
             confirmSensitive=self.data["confirmSensitive"],
             grants=[dict(key=k, **v) for k, v in self.data["grants"].items()],
@@ -154,6 +167,25 @@ class McpBridge(QObject):
         self.save()
         self.changed.emit()
 
+    @Slot(bool)
+    def setLegacy(self, value):
+        self.data["legacy"] = value
+        self.save()
+        self.refresh()
+
+    @Slot(str, bool)
+    def enableModule(self, module, enabled):
+        if module not in MODULES:
+            return
+        disabled = set(self.data["disabledModules"])
+        if enabled:
+            disabled.discard(module)
+        else:
+            disabled.add(module)
+        self.data["disabledModules"] = sorted(disabled)
+        self.save()
+        self.refresh()
+
     @Slot(str, bool)
     def enableTool(self, name, enabled):
         disabled = set(self.data["disabled"])
@@ -169,6 +201,14 @@ class McpBridge(QObject):
         if not settings and key not in self.data["published"]:
             return dict(tool="")
         if settings:
+            previous = self.data["published"].get(key)
+            default = (
+                previous.get("independent", True) if previous else self.data["legacy"]
+            )
+            settings = dict(settings)
+            settings.setdefault("independent", default)
+            if settings["name"] == "help" and not settings["independent"]:
+                raise ValueError("help 为保留操作名，请改名或独立发布")
             name, _ = publication(settings)
             if any(
                 k != key
@@ -183,6 +223,8 @@ class McpBridge(QObject):
             self.data["published"].pop(key, None)
         self.save()
         self.refresh()
+        if settings and not self.data["legacy"] and not settings["independent"]:
+            return dict(tool="custom", action=settings["name"])
         return dict(tool=name)
 
     @Slot(str, "QVariantMap", result=str)
@@ -288,14 +330,25 @@ class McpBridge(QObject):
             k: v
             for k, v in catalog(self.wb, self).items()
             if k not in self.data["disabled"]
+            and path_for(k)[0] not in self.data["disabledModules"]
+            and not (
+                k == "get_annotation_context"
+                and "get_annotation_image" in self.data["disabled"]
+            )
         }
 
-    def approve(self, client, tool, args, future):
+    def approve(self, client, tool, args, future, label):
         current = self.available().get(tool.name)
         if not current or current.schema != tool.schema:
             raise ValueError("工具已变更")
+
+        def start(live):
+            if live.background:
+                return live.bind(args), None
+            return None, live.handler(args)
+
         if not self.data["confirmSensitive"] or not current.sensitive:
-            return (current, None) if current.background else (None, current.handler(args))
+            return start(current)
         version = current.version(args)
         details = json.dumps(
             [args, version], ensure_ascii=False, sort_keys=True, indent=2
@@ -322,12 +375,12 @@ class McpBridge(QObject):
             if always:
                 self.data["grants"][fingerprint] = dict(
                     client=client,
-                    name=tool.name,
+                    name=label,
                     time=datetime.now().isoformat(timespec="seconds"),
                 )
                 self.save()
                 self.changed.emit()
-            return (live, None) if live.background else (None, live.handler(args))
+            return start(live)
 
         if fingerprint in self.data["grants"]:
             return execute()
@@ -336,7 +389,7 @@ class McpBridge(QObject):
         box = self.prompt = QMessageBox()
         box.setWindowTitle("豆荚工具 · MCP 授权")
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"{client} 请求调用 {tool.name}\n{tool.description}")
+        box.setText(f"{client} 请求调用 {label}\n{tool.description}")
         box.setInformativeText(
             "请展开详细信息核对参数和脚本。始终允许仅适用于相同客户端、参数和工具内容。"
         )
@@ -365,23 +418,52 @@ class McpBridge(QObject):
         box.raise_()
         box.activateWindow()
 
+    def _router(self):
+        return Router(self.available(), self.data, self.wb.mirror_view.annotations.rows)
+
     async def dispatch(self, client, name, args):
         from jsonschema import Draft202012Validator
 
         if name is None:
-            return await self.gui(lambda f: list(self.available().values()))
+            return await self.gui(lambda f: list(self._router().entries()))
         start = time.monotonic()
         outcome = "失败"
         tool = None
+        label = name if name in MODULES else "未知工具"
         try:
-            tool = await self.gui(lambda f: self.available()[name])
+            tool, resolved = await self.gui(
+                lambda f: self._router().resolve(name, args)
+            )
+            if name in MODULES:
+                label = name + "." + args["action"]
+                if label == "annotation.get":
+                    label += "." + args.get("params", {}).get("view", "context")
+            elif tool:
+                label = tool.name
+            if tool is None:
+                outcome = "完成"
+                return resolved
+            candidates = (
+                name == "annotation"
+                and args["action"] == "get"
+                and tool.name == "list_annotations"
+            )
+            args = resolved
             if not Draft202012Validator(tool.schema).is_valid(args):
-                raise ValueError("参数不符合工具定义")
+                required = ", ".join(tool.schema["required"]) or "无"
+                raise ValueError(
+                    f"参数不符合工具定义，必填：{required}。请用 action=help 查看参数和示例"
+                )
             background, result = await self.gui(
-                lambda f: self.approve(client, tool, args, f)
+                lambda f: self.approve(client, tool, args, f, label)
             )
             if background:
-                result = await asyncio.to_thread(background.handler, args)
+                result = await asyncio.to_thread(background)
+            if candidates:
+                result = dict(
+                    candidates=sorted({r["project"] for r in result}),
+                    hint="请指定 project",
+                )
             outcome = (
                 "完成"
                 if not isinstance(result, dict) or not result.get("exitCode")
@@ -398,7 +480,7 @@ class McpBridge(QObject):
                 dict(
                     time=datetime.now().strftime("%m-%d %H:%M:%S"),
                     client=client,
-                    name=tool.name if tool else "未知工具",
+                    name=label,
                     params=", ".join(k for k in args if k in tool.schema["properties"])[
                         :120
                     ]

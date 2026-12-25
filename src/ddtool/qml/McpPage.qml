@@ -6,6 +6,20 @@ ColumnLayout {
     id: page
     property var info: ddMcp.state
     property int tab: 0
+    property var expanded: []
+    function toolRows() {
+        const result = [], search = query.text.trim().toLowerCase()
+        for (const m of info.modules) {
+            const items = info.tools.filter(t => t.module === m.name &&
+                (t.group + t.name + t.route + t.description).toLowerCase().includes(search))
+            if (!items.length) continue
+            const open = !!search || expanded.includes(m.name)
+            result.push({header:true, name:m.name, group:items[0].group, enabled:m.enabled,
+                open:open, description:items.filter(t => t.enabled).length + "/" + items.length + " 项启用 · " + m.description})
+            if (open) result.push(...items)
+        }
+        return result
+    }
     spacing: 12
     RowLayout {
         Section {
@@ -43,10 +57,16 @@ ColumnLayout {
             }
         }
     }
-    Field {
-        id: query
-        Layout.fillWidth: true; visible: !page.tab
-        placeholderText: "搜索工具、分组或描述 · 在工具库编辑快捷指令可发布自定义工具"
+    RowLayout {
+        visible: !page.tab
+        Field {
+            id: query; Layout.fillWidth: true
+            placeholderText: "搜索模块、子操作或描述"
+        }
+        Toggle {
+            text: "旧版独立入口"; checked: page.info.legacy
+            onClicked: ddMcp.setLegacy(checked)
+        }
     }
     Toggle {
         visible: page.tab === 2
@@ -67,7 +87,7 @@ ColumnLayout {
             anchors.fill: parent; anchors.margins: 9
             clip: true; spacing: 5
             Basic.ScrollBar.vertical: Basic.ScrollBar {}
-            model: page.tab === 0 ? page.info.tools.filter(t => (t.group+t.name+t.description).toLowerCase().includes(query.text.trim().toLowerCase()))
+            model: page.tab === 0 ? page.toolRows()
                    : page.tab === 1 ? page.info.clients : page.tab === 2 ? (page.info.confirmSensitive ? page.info.grants : []) : page.info.logs
             delegate: Rectangle {
                 id: entry
@@ -77,18 +97,30 @@ ColumnLayout {
                 RowLayout {
                     id: row
                     anchors.centerIn: parent; width: parent.width - 24
+                    WorkButton {
+                        visible: !!entry.modelData.header
+                        quiet: true; enabled: !query.text.trim()
+                        iconName: visible ? (entry.modelData.open ? "chevron-down" : "chevron-right") : ""
+                        Accessible.name: entry.modelData.open ? "折叠" : "展开"
+                        onClicked: {
+                            const m = entry.modelData.name
+                            page.expanded = entry.modelData.open ? page.expanded.filter(v => v !== m) : page.expanded.concat(m)
+                        }
+                    }
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 4
                         Text {
                             Layout.fillWidth: true; elide: Text.ElideRight
-                            text: entry.modelData.name; color: Theme.ink
+                            text: entry.modelData.header ? entry.modelData.group + " · " + entry.modelData.name
+                                : (!page.info.legacy && entry.modelData.route ? entry.modelData.route : entry.modelData.name)
+                            color: Theme.ink
                             textFormat: Text.PlainText; font.pixelSize: 14; font.weight: Font.DemiBold
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             color: Theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
                             property var d: entry.modelData
-                            text: d.group ? d.group + " · " + (page.info.confirmSensitive && d.sensitive ? "需授权" : "直接调用") + " · " + d.description
+                            text: d.header ? d.description : d.group ? d.group + " · " + (page.info.confirmSensitive && d.sensitive ? "需授权" : "直接调用") + " · " + d.description
                                 : d.note || (d.client + " · " + d.time + (d.result ? " · " + d.result + " · " + d.ms + " ms  " + d.params : ""))
                         }
                     }
@@ -98,7 +130,8 @@ ColumnLayout {
                             : page.tab === 1 ? (entry.modelData.installed ? "移除配置" : "一键配置") : "撤销"
                         onClicked: {
                             let d = entry.modelData
-                            if (!page.tab) ddMcp.enableTool(d.name,!d.enabled)
+                            if (!page.tab && d.header) ddMcp.enableModule(d.name,!d.enabled)
+                            else if (!page.tab) ddMcp.enableTool(d.name,!d.enabled)
                             else if (page.tab === 1) ddMcp.configureClient(d.name,!d.installed)
                             else ddMcp.revoke(d.key)
                         }

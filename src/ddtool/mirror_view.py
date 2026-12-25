@@ -28,7 +28,8 @@ class MirrorSurface(QQuickPaintedItem):
 
     @Slot()
     def refresh(self):
-        self.image = QQmlEngine.contextForObject(self).contextProperty("mirrorView").image
+        view = QQmlEngine.contextForObject(self).contextProperty("mirrorView")
+        self.image = view.display_image
         self.update()
 
     def paint(self, painter):
@@ -154,10 +155,20 @@ class MirrorView(QObject):
         if self.ready and self.android:
             self.session.commands.put(bytes([11]))
 
+    @property
+    def display_image(self):
+        return self.annotations.frozen if self.annotations.group else self.image
+
+    def _capture(self):
+        if self.annotations.group and self.annotations.drafts:
+            from ddtool.annotation_render import render
+            return render(self.display_image, self.annotations.drafts)
+        return self.display_image
+
     @Slot(QUrl)
     def saveScreenshot(self, url):
         if self.ready and url.isLocalFile():
-            ok = self.image.save(url.toLocalFile(), "PNG")
+            ok = self._capture().save(url.toLocalFile(), "PNG")
             self._status("截图已保存" if ok else "无法保存截图，请检查文件路径")
 
     @Property(bool, notify=changed)
@@ -300,6 +311,7 @@ class MirrorView(QObject):
 
     @Slot(str)
     def _done(self, message):
+        self.annotations.finish_session()
         self.finishRecording()
         self.timer.stop()
         self.manager.reset()
@@ -324,6 +336,7 @@ class MirrorView(QObject):
             self._status("正在断开…")
 
     def close(self):
+        self.annotations.finish_session()
         self._switch = ""
         self.stop()
         if self.recorder:
@@ -401,7 +414,7 @@ class MirrorView(QObject):
     @Slot()
     def screenshot(self):
         if self.ready:
-            QGuiApplication.clipboard().setImage(self.image)
+            QGuiApplication.clipboard().setImage(self._capture())
             self._status("已复制截图")
 
     @Slot()

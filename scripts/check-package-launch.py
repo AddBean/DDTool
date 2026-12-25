@@ -36,12 +36,16 @@ async def check_mcp(port: int, token: str) -> None:
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 names = {tool.name for tool in (await session.list_tools()).tools}
-                required = {"list_actions", "list_devices", "list_automations", "list_annotations", "publish_action"}
-                if missing := required - names:
-                    raise RuntimeError(f"Missing packaged MCP tools: {missing}")
-                result = await session.call_tool("list_actions", {})
+                required = {"action", "device", "automation", "annotation"}
+                if names != required:
+                    raise RuntimeError(f"Unexpected packaged MCP tools: {names}")
+                for name in names:
+                    help_result = await session.call_tool(name, {"action": "help"})
+                    if help_result.isError or "list" not in json.loads(help_result.content[0].text)["actions"]:
+                        raise RuntimeError(f"Packaged {name} help failed.")
+                result = await session.call_tool("action", {"action":"list"})
                 if result.isError or not isinstance(json.loads(result.content[0].text), list):
-                    raise RuntimeError("Packaged list_actions failed.")
+                    raise RuntimeError("Packaged action.list failed.")
 
 
 def check_launch(executable: Path) -> None:

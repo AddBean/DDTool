@@ -15,6 +15,8 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
+from .mcp_tools import ImageContext
+
 
 class ToolServer(Server):
     def create_initialization_options(self, **kwargs):
@@ -62,22 +64,23 @@ class Transport:
                 for t in tools
             ]
 
+        def text(data):
+            return types.TextContent(
+                type="text",
+                text=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            )
+
+        def image(png):
+            return types.ImageContent(
+                type="image", mimeType="image/png", data=base64.b64encode(png).decode()
+            )
+
         @api.call_tool(validate_input=False)
         async def call(name, arguments):
             result = await self.bridge.dispatch(client, name, arguments)
-            if isinstance(result, bytes):
-                return [
-                    types.ImageContent(
-                        type="image",
-                        mimeType="image/png",
-                        data=base64.b64encode(result).decode(),
-                    )
-                ]
-            return [
-                types.TextContent(
-                    type="text", text=json.dumps(result, ensure_ascii=False)
-                )
-            ]
+            if isinstance(result, ImageContext):
+                return [text(result.summary), image(result.png)]
+            return [image(result) if isinstance(result, bytes) else text(result)]
 
         return StreamableHTTPSessionManager(
             api, json_response=True, max_request_body_size=131072
