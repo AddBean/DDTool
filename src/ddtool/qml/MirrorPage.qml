@@ -234,7 +234,7 @@ ColumnLayout {
             }
         }
         Rectangle {
-            Layout.preferredWidth: page.focused ? 54 : 218
+            Layout.preferredWidth: page.focused ? 54 : 264
             Layout.fillHeight: true
             color: Theme.panel; radius: 12; border.color: Theme.line
             ColumnLayout {
@@ -251,6 +251,7 @@ ColumnLayout {
                         }
                     }
                     Hint {
+                        font.pixelSize: 11
                         color: mirrorView.recording ? Theme.error : Theme.muted
                         text: mirrorView.resolution + " · " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps + " fps") + " · " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
                     }
@@ -312,18 +313,25 @@ ColumnLayout {
                                     RowLayout {
                                         visible: !page.marking
                                         Layout.fillWidth: true; spacing: 6
-                                        Icon { name: "mouse-pointer-2"; tint: Theme.accent; size: 16; Layout.leftMargin: 4 }
+                                        Icon { name: "mouse-pointer-2"; tint: Theme.accent; size: 15; Layout.leftMargin: 4 }
                                         Text {
                                             Layout.fillWidth: true; text: "UI 标注"; color: Theme.ink
-                                            font.pixelSize: 14; font.weight: Font.DemiBold
+                                            font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
                                         }
-                                        Hint {
+                                        Rectangle {
                                             visible: page.marks.todo > 0
-                                            text: "待处理 " + page.marks.todo
-                                            color: Theme.accent
+                                            implicitWidth: todoBadge.implicitWidth + 10
+                                            implicitHeight: 20; radius: 10
+                                            color: Qt.alpha(Theme.accent, .14)
+                                            Text {
+                                                id: todoBadge
+                                                anchors.centerIn: parent
+                                                text: "待处理 " + page.marks.todo
+                                                color: Theme.accent; font.pixelSize: 11; font.weight: Font.Medium
+                                            }
                                         }
                                         WorkButton {
-                                            objectName: "markToggle"; quiet: true; implicitHeight: 28
+                                            objectName: "markToggle"; quiet: true; implicitHeight: 26
                                             text: "进入"
                                             Accessible.name: "进入标注"
                                             iconName: "chevron-right"
@@ -334,10 +342,10 @@ ColumnLayout {
                                     ColumnLayout {
                                         visible: page.marking; spacing: 8; Layout.fillWidth: true
                                         RowLayout {
-                                            Layout.fillWidth: true; spacing: 6
+                                            Layout.fillWidth: true; spacing: 4
                                             WorkButton {
                                                 objectName: page.frozen ? "markCancel" : "markToggle"
-                                                quiet: true; implicitHeight: 28
+                                                quiet: true; implicitHeight: 26
                                                 iconName: "left"; text: "返回"
                                                 Accessible.name: page.frozen ? "返回上一页" : "返回投屏工具"
                                                 onClicked: page.frozen ? page.cancelBatch(false) : page.toggleMarks()
@@ -345,10 +353,10 @@ ColumnLayout {
                                             Text {
                                                 Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
                                                 text: page.frozen ? "连续标注" : "UI 标注"; color: Theme.ink
-                                                font.pixelSize: 14; font.weight: Font.DemiBold
+                                                font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
                                             }
                                             Text {
-                                                objectName: "markMode"; color: Theme.accent; font.pixelSize: 12; font.weight: Font.DemiBold
+                                                objectName: "markMode"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold
                                                 text: page.frozen ? "● 冻结" : "● 实时"
                                             }
                                         }
@@ -412,7 +420,7 @@ ColumnLayout {
                                                 }
                                                 onAccepted: focus = false
                                             }
-                                            Hint { text: "右键点选或拖框，回车保存。" }
+                                            Hint { font.pixelSize: 11; text: "右键点选或拖框，回车保存。" }
                                         }
                                         // Level 3: Batch annotation (frozen screen)
                                         ColumnLayout {
@@ -436,9 +444,10 @@ ColumnLayout {
                                                 Tool { text: "复制图片"; quiet: true; onClicked: mirrorView.screenshot() }
                                                 Tool { text: "导出图片"; quiet: true; onClicked: saveImage.open() }
                                             }
-                                            Hint { text: "右键点选或拖框，回车添加。\n双击标签编辑，拖动可移位。" }
+                                            Hint { font.pixelSize: 11; text: "右键点选或拖框，回车添加。\n双击标签编辑，拖动可移位。" }
                                         }
                                         Hint {
+                                            font.pixelSize: 11
                                             visible: !!page.marks.message && page.marks.message !== "画面已冻结"
                                             text: page.marks.message; color: Theme.ink; maximumLineCount: 2; elide: Text.ElideRight
                                         }
