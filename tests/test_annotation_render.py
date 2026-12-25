@@ -1,4 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+import sys
 import unittest
 
 from PySide6.QtGui import QColor, QImage
@@ -129,3 +132,25 @@ class AnnotationRenderTest(unittest.TestCase):
         result = render(image, [mark(rect=[0, 0, 1, 1])])
         self.assertGreater(result.width(), image.width())
         self.assertNotEqual(result.pixelColor(120, 160), image.pixelColor(120, 160))
+
+
+# The Windows offscreen QPA used by QML tests can render every character as
+# the same missing-glyph box. Use the desktop font backend in a fresh process;
+# Qt cannot switch platform plugins after QApplication has been created.
+def load_tests(loader, tests, pattern):
+    if sys.platform != "win32" or __name__ == "__main__":
+        return tests
+
+    def run_windows_render_suite():
+        subprocess.run(
+            [sys.executable, __file__, "-v"],
+            env={**os.environ, "QT_QPA_PLATFORM": "windows"},
+            check=True,
+            timeout=60,
+        )
+
+    return unittest.TestSuite([unittest.FunctionTestCase(run_windows_render_suite)])
+
+
+if __name__ == "__main__":
+    unittest.main()
