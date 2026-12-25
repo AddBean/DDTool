@@ -114,6 +114,28 @@ class McpBridge(QObject):
             self.message = "无法更改配置，请检查同名条目、文件格式和权限"
         self.inspectClients()
 
+    def ensureClientReady(self, client):
+        if client not in self.data["tokens"]:
+            return f"不支持的客户端：{client}"
+        if not self.data["enabled"]:
+            self.enable(True)
+            if not self.data["enabled"]:
+                return self.message or "无法开启 MCP 服务"
+        elif not self.thread:
+            self.start()
+        try:
+            token = self.data["tokens"][client]
+            port = self.data["port"]
+            installed = configure(client, token, port=port)
+            if not installed:
+                self.save()
+                configure(client, token, True, port=port)
+                self.message = f"已为 {client} 自动配置豆荚 MCP"
+                self.inspectClients()
+        except Exception as exc:
+            return f"无法为 {client} 自动配置 MCP：{exc}"
+        return ""
+
     @Property("QVariantMap", notify=changed)
     def state(self):
         tools = [

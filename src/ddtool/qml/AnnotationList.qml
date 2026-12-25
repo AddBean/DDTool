@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Basic
 
@@ -36,7 +37,7 @@ Basic.Popup {
         selected = []
     }
     onCurrentAppChanged: reset()
-    onAboutToShow: reset()
+    onAboutToShow: { reset(); store.refreshAgents() }
     parent: Basic.Overlay.overlay
     // Use coordinates, not a center anchor, so Qt can keep a separate popup on screen.
     x: Math.round((parent.Window.width - width) / 2)
@@ -48,6 +49,136 @@ Basic.Popup {
     background: FloatingPanel { radius: 14 }
 
     AnnotationPreview { id: screenshot; parent: dialog.contentItem; store: dialog.store }
+    FolderDialog {
+        id: pickProjectDir
+        property bool runAfterPick: false
+        title: "选择项目代码目录"
+        onAccepted: {
+            dialog.store.setProjectDir(selectedFolder.toString())
+            if (runAfterPick) {
+                runAfterPick = false
+                fixDialog.launch()
+            }
+        }
+        onRejected: runAfterPick = false
+    }
+    Basic.Popup {
+        id: fixDialog
+        property string selectedAgent: ""
+        property string error: ""
+        function pickDefaultAgent() {
+            const list = dialog.dataModel.agents || []
+            const last = dialog.dataModel.lastAgent || ""
+            if (last && list.some(a => a.name === last && a.installed))
+                return last
+            const first = list.find(a => a.installed)
+            return first ? first.name : ""
+        }
+        function openDialog() {
+            dialog.store.refreshAgents()
+            selectedAgent = pickDefaultAgent()
+            error = ""
+            open()
+        }
+        function launch() {
+            error = ""
+            if (!selectedAgent) {
+                error = "未检测到已安装的 Agent，请先安装 Claude Code、Codex 或 Cursor CLI"
+                return
+            }
+            if (!dialog.dataModel.projectDir) {
+                pickProjectDir.runAfterPick = true
+                pickProjectDir.open()
+                return
+            }
+            if (dialog.store.fixWithAgent(selectedAgent, dialog.selected, dialog.full)) {
+                close()
+                dialog.close()
+            } else {
+                error = dialog.store.state.message
+            }
+        }
+        parent: dialog.contentItem
+        anchors.centerIn: parent
+        width: Math.min(dialog.width, 440)
+        modal: true; focus: true; padding: 14
+        closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
+        background: FloatingPanel {}
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                text: "一键修复 · " + dialog.total + " 条标注"
+                color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+            }
+            Text { text: "选择 Agent（未配置豆荚 MCP 时自动安装）"; color: Theme.muted; font.pixelSize: 12 }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 6
+                Repeater {
+                    model: dialog.dataModel.agents || []
+                    delegate: Rectangle {
+                        id: agentRow
+                        required property var modelData
+                        readonly property bool chosen: fixDialog.selectedAgent === modelData.name
+                        Layout.fillWidth: true; implicitHeight: 36; radius: 8
+                        color: chosen ? Theme.accentWash : Theme.inset
+                        border.color: chosen ? Theme.accent : Theme.line
+                        opacity: modelData.installed ? 1 : 0.5
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                            Text {
+                                text: agentRow.modelData.name
+                                color: Theme.ink; font.pixelSize: 13; font.weight: agentRow.chosen ? Font.DemiBold : Font.Normal
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: agentRow.modelData.installed ? (agentRow.chosen ? "已选" : "可用") : "未安装"
+                                color: agentRow.chosen ? Theme.accent : Theme.muted; font.pixelSize: 12
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: agentRow.modelData.installed
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: fixDialog.selectedAgent = agentRow.modelData.name
+                        }
+                    }
+                }
+            }
+            Text { text: "项目代码目录（" + (dialog.currentApp || "当前项目") + "）"; color: Theme.muted; font.pixelSize: 12 }
+            RowLayout {
+                Layout.fillWidth: true; spacing: 8
+                Rectangle {
+                    Layout.fillWidth: true; implicitHeight: 34; radius: 7
+                    color: Theme.inset; border.color: Theme.line
+                    Text {
+                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                        verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle
+                        text: dialog.dataModel.projectDir || "未设置（点击开始修复时选择）"
+                        color: dialog.dataModel.projectDir ? Theme.ink : Theme.muted; font.pixelSize: 12
+                    }
+                }
+                WorkButton {
+                    text: dialog.dataModel.projectDir ? "更改" : "选择"
+                    quiet: true
+                    onClicked: { pickProjectDir.runAfterPick = false; pickProjectDir.open() }
+                }
+            }
+            Text {
+                Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap
+                text: fixDialog.error; color: Theme.error; font.pixelSize: 12
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight; spacing: 8
+                WorkButton { text: "取消"; quiet: true; onClicked: fixDialog.close() }
+                WorkButton {
+                    objectName: "markAutoFixConfirm"
+                    text: "开始修复"; primary: true
+                    enabled: !!fixDialog.selectedAgent && dialog.total > 0
+                    onClicked: fixDialog.launch()
+                }
+            }
+        }
+    }
     Basic.Popup {
         id: revision
         property var row
@@ -341,6 +472,12 @@ Basic.Popup {
                 text: dialog.previewing ? "返回" : "预览"
                 enabled: dialog.total > 0 || dialog.previewing
                 onClicked: dialog.previewing = !dialog.previewing
+            }
+            WorkButton {
+                objectName: "markAutoFix"
+                text: dialog.availableWidth < 360 ? "修复" : (dialog.narrow ? "一键修复" : "一键修复 · " + dialog.total)
+                enabled: dialog.total > 0 && !dialog.dataModel.busy
+                onClicked: fixDialog.openDialog()
             }
             WorkButton {
                 objectName: "markCopy"

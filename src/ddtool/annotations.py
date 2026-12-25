@@ -13,6 +13,12 @@ import xml.etree.ElementTree as ET
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QRect, QSize, QPoint
 from PySide6.QtGui import QGuiApplication, QImage
 
+from ddtool.agent_launch import (
+    build_fix_prompt,
+    detect_agents,
+    launch_agent_in_terminal,
+    write_task_file,
+)
 from ddtool.annotation_images import data_url, group_key, image_for, original_path, thumbnail_url
 from ddtool.config import get_config_dir
 from ddtool.mobile_manager import command
@@ -243,6 +249,21 @@ class Annotations(QObject):
             self.project = self.project_file.read_text(encoding="utf8").strip()
         except (OSError, ValueError):
             self.project = ""
+        self.mcp_bridge = None
+        self.agent_prefs_file = self.folder / "agent-prefs"
+        self.project_dirs = {}
+        self.last_agent = ""
+        self._agents = []
+        try:
+            prefs = json.loads(self.agent_prefs_file.read_text(encoding="utf8"))
+            if isinstance(prefs, dict):
+                dirs = prefs.get("projectDirs")
+                if isinstance(dirs, dict):
+                    self.project_dirs = {k: v for k, v in dirs.items() if isinstance(k, str) and isinstance(v, str)}
+                if isinstance(prefs.get("lastAgent"), str):
+                    self.last_agent = prefs["lastAgent"]
+        except (OSError, ValueError):
+            pass
         self.current = self.app = self.message = ""
         self.last_saved = ""
         self._received.connect(self._finish)
@@ -306,6 +327,9 @@ class Annotations(QObject):
                                history=r.get("history", []), label=r["note"], page=r["activity"] or "未知页面",
                                target=r["warning"] or r["nodes"][r["level"]]["label"])
                           for r in self.rows if _project(r) == self.app],
+                    projectDir=self.project_dirs.get(self.app, ""),
+                    agents=self._agents,
+                    lastAgent=self.last_agent,
                     nodes=draft.get("nodes", []), hint=draft.get("warning", "正在识别，可直接回车保存"))
 
     @Slot(int, int, result="QVariantList")
@@ -740,6 +764,87 @@ class Annotations(QObject):
             QGuiApplication.clipboard().setText(content)
             self.message = "已复制完整布局，请检查敏感信息" if full else "已复制精简标注"
             self.changed.emit()
+
+    def _save_agent_prefs(self):
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            temp = self.agent_prefs_file.with_suffix(".tmp")
+            temp.write_text(
+                json.dumps(
+                    {"projectDirs": self.project_dirs, "lastAgent": self.last_agent},
+                    ensure_ascii=False,
+                ),
+                encoding="utf8",
+            )
+            temp.replace(self.agent_prefs_file)
+        except OSError:
+            pass
+
+    @Slot()
+    def refreshAgents(self):
+        self._agents = detect_agents()
+        self.changed.emit()
+
+    @Slot(str)
+    def setProjectDir(self, path):
+        if not self.app:
+            return
+        raw = path.strip()
+        if raw.startswith("file://"):
+            raw = QUrl(raw).toLocalFile()
+        if raw:
+            self.project_dirs[self.app] = raw
+        else:
+            self.project_dirs.pop(self.app, None)
+        self._save_agent_prefs()
+        self.changed.emit()
+
+    @Slot(str, "QStringList", bool, result=bool)
+    def fixWithAgent(self, agent, keys=(), full=False):
+        selected = set(keys)
+        rows = [
+            r
+            for r in reversed(self.rows)
+            if _project(r) == self.app
+            and (r["key"] in selected if selected else r["status"] == STATUSES[0])
+        ]
+        if not rows:
+            self.message = "没有可修复的标注"
+            self.changed.emit()
+            return False
+        if not self._agents:
+            self._agents = detect_agents()
+        target = next((item for item in self._agents if item["name"] == agent), None)
+        if not target or not target["installed"]:
+            self.message = f"未检测到 {agent}，请先安装对应 CLI"
+            self.changed.emit()
+            return False
+        project_dir_raw = self.project_dirs.get(self.app, "").strip()
+        project_dir = Path(project_dir_raw) if project_dir_raw else None
+        if not project_dir or not project_dir.is_dir():
+            self.message = "请先选择有效的项目代码目录"
+            self.changed.emit()
+            return False
+        if self.mcp_bridge is not None:
+            err = self.mcp_bridge.ensureClientReady(agent)
+            if err:
+                self.message = err
+                self.changed.emit()
+                return False
+        base = prompt(rows) if full else compact_prompt(rows)
+        task_content = build_fix_prompt(base)
+        try:
+            task_file = write_task_file(self.folder, task_content)
+            launch_agent_in_terminal(str(target["path"]), project_dir, task_file)
+        except (OSError, RuntimeError) as exc:
+            self.message = f"启动 {agent} 失败：{exc}"
+            self.changed.emit()
+            return False
+        self.last_agent = agent
+        self._save_agent_prefs()
+        self.message = f"已在终端启动 {agent} 修复 {len(rows)} 条标注"
+        self.changed.emit()
+        return True
 
     @Slot(str)
     def remove(self, key):
