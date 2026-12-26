@@ -165,9 +165,9 @@ Window {
                     spacing: 3
                     ActionIcon { iconName: "pin"; primary: win.pinned; tip: win.pinned ? "取消置顶" : "置顶"; onClicked: win.pinned = !win.pinned }
                     ActionIcon { iconName: "panel-left"; primary: !win.autoHide; tip: win.autoHide ? "常显工具栏" : "自动隐藏工具栏"; onClicked: { win.autoHide = !win.autoHide; win.reveal() } }
-                    Separator { visible: mirrorView.android && !win.controller.frozen }
+                    Separator { visible: (mirrorView.android || mirrorView.controllable) && !win.controller.frozen }
                     ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
-                    ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
+                    ActionIcon { visible: (mirrorView.android || mirrorView.controllable) && !win.controller.frozen; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
                     ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "rows"; tip: "多任务"; onClicked: mirrorView.key(187) }
                     ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "rotate"; tip: "旋转"; onClicked: mirrorView.rotate() }
                     ActionIcon { visible: mirrorView.android && !win.controller.frozen; iconName: "plus"; tip: "提高音量"; onClicked: mirrorView.key(24) }

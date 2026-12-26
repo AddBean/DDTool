@@ -23,7 +23,7 @@ a = Analysis(
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
            ('assets/tray_icon.png', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
-    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl'],
+    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl', 'CoreBluetooth'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -70,5 +70,7 @@ app = BUNDLE(
         'CFBundleVersion': app_version,
         'LSUIElement': True,
         'NSAppleEventsUsageDescription': '豆荚工具需要使用系统事件执行锁屏操作。',
+        'NSBluetoothAlwaysUsageDescription': '豆荚工具需要使用蓝牙，以便在 AirPlay 镜像时反控 iPhone。',
+        'NSBluetoothPeripheralUsageDescription': '豆荚工具需要使用蓝牙，以便在 AirPlay 镜像时反控 iPhone。',
     },
 )

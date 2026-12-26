@@ -14,6 +14,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 from ddtool import airplay_runtime, mirror_components
 from ddtool.airplay import AirPlay
 from ddtool.annotations import Annotations
+from ddtool.ble_hid import HidControl
 from ddtool.mobile_manager import MobileManager
 from ddtool.gesture_replay import GestureReplay
 from ddtool.mirror_record import Recording
@@ -71,6 +72,7 @@ class MirrorView(QObject):
         self.session = None
         self.worker = None
         self.recorder = None
+        self.hid = HidControl()
         self._clipboard.connect(self._copy)
         self._saved.connect(self._recorded)
         self.image = self.latest = QImage()
@@ -201,6 +203,10 @@ class MirrorView(QObject):
         return isinstance(self.session, Session)
 
     @Property(bool, notify=changed)
+    def controllable(self):
+        return bool(self.session) and not self.android and self.hid.ready
+
+    @Property(bool, notify=changed)
     def recording(self):
         return self.recorder is not None
 
@@ -270,6 +276,9 @@ class MirrorView(QObject):
         self.timer.start()
         self.worker = threading.Thread(target=self._run, args=(self.session,), daemon=True)
         self.worker.start()
+        if not isinstance(session, Session):
+            self.hid.start(self._message.emit)
+            self.changed.emit()
 
     def _run(self, session):
         message = "镜像已停止"
@@ -305,7 +314,10 @@ class MirrorView(QObject):
             self.gestures.clear()
             self._selected = self.device if self.android else ""
             self.devicesChanged.emit()
-            self._status("")
+            if self.controllable and not self.hid.connected:
+                self._status(self.hid.message)
+            else:
+                self._status("")
             self.statsChanged.emit()
         self.frame.emit()
 
@@ -316,6 +328,7 @@ class MirrorView(QObject):
         self.timer.stop()
         self.manager.reset()
         self.gestures.clear()
+        self.hid.stop()
         self.session = None
         self.componentsChanged.emit()
         self.image = self.latest = QImage()
@@ -338,6 +351,7 @@ class MirrorView(QObject):
     def close(self):
         self.annotations.finish_session()
         self._switch = ""
+        self.hid.stop()
         self.stop()
         if self.recorder:
             self.finishRecording()
@@ -353,15 +367,36 @@ class MirrorView(QObject):
             self.annotations.invalidate()
             self.gestures.capture(action, x, y)
             self.session.commands.put(touch(action, x, y, self.image.width(), self.image.height()))
+        elif self.ready and self.controllable:
+            self.annotations.invalidate()
+            self.hid.pointer(action, x, y)
+
+    @Slot(int)
+    def wheel(self, delta):
+        if self.ready and self.controllable and delta:
+            self.annotations.invalidate()
+            self.hid.wheel(delta)
 
     @Slot(int)
     def key(self, code):
         if self.ready and self.android:
             self.annotations.invalidate()
             self.session.commands.put(keypress(code))
+        elif self.ready and self.controllable:
+            self.annotations.invalidate()
+            if code == 3:
+                self.hid.home()
+            elif code == 67:
+                self.hid.key(0x01000003)
+            elif code == 66:
+                self.hid.key(0x01000004)
 
     @Slot(str)
     def typeText(self, text):
+        if self.ready and self.controllable and text:
+            self.annotations.invalidate()
+            self.hid.type_text(text)
+            return
         if self.ready and self.android and text:
             data = text.encode("utf8")
             if text.isascii() and len(data) <= 300:

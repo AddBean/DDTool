@@ -3,6 +3,11 @@ PySide6-Essentials~=6.12.0
 pyinstaller>=6.16,<7
 pypinyin>=0.53,<1
 pyobjc-framework-Cocoa>=10,<13; sys_platform == "darwin"
+pyobjc-framework-CoreBluetooth>=10,<13; sys_platform == "darwin"
+winrt-runtime>=3; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=3; sys_platform == "win32"
+winrt-Windows.Devices.Bluetooth>=3; sys_platform == "win32"
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile>=3; sys_platform == "win32"
 mcp>=1.30,<2
 tomlkit>=0.13,<1
 jsonschema>=4.23,<5

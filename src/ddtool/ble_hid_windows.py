@@ -1,0 +1,235 @@
+"""Windows BLE HID peripheral via WinRT GATT server."""
+from __future__ import annotations
+
+import asyncio
+import socket
+import threading
+import uuid
+
+from ddtool.ble_hid import (
+    HID_NAME, INPUT_IDS, REPORT_MAP, consumer_report, keyboard_report, mouse_report, relative_report,
+)
+
+
+def radio_name():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\BTHUSB\Enum") as key:
+            instance = winreg.QueryValueEx(key, "0")[0]
+        path = rf"SYSTEM\CurrentControlSet\Enum\{instance}\Device Parameters"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            value = winreg.QueryValueEx(key, "Local Name")[0]
+            if isinstance(value, bytes):
+                value = value.split(b"\0")[0].decode("utf-8")
+            if value:
+                return value
+    except OSError:
+        pass
+    return socket.gethostname() or "这台电脑"
+
+
+def _guid(short):
+    return uuid.UUID(f"0000{short}-0000-1000-8000-00805F9B34FB")
+
+
+def _buffer(data):
+    from winrt.windows.storage.streams import Buffer
+    buf = Buffer(max(len(data), 1))
+    buf.length = len(data)
+    if data:
+        memoryview(buf)[: len(data)] = data
+    return buf
+
+
+class WinHid:
+    def __init__(self, on_state):
+        self.on_state = on_state
+        self.loop = None
+        self.thread = None
+        self.ready = threading.Event()
+        self.stop_event = None
+        self.error = ""
+        self.providers = []
+        self.reports = {}
+        self.cache = {
+            1: keyboard_report(), 2: mouse_report(0, 0.5, 0.5),
+            3: relative_report(), 4: consumer_report(),
+        }
+        self.subscribers = 0
+
+    def start(self):
+        self.ready.clear()
+        self.error = ""
+        self.thread = threading.Thread(target=self._run, daemon=True, name="ddtool-hid")
+        self.thread.start()
+        if not self.ready.wait(10):
+            self.stop()
+            raise RuntimeError("蓝牙反控启动超时")
+        if self.error:
+            raise RuntimeError(self.error)
+
+    def stop(self):
+        loop, self.loop = self.loop, None
+        if loop and self.stop_event:
+            loop.call_soon_threadsafe(self.stop_event.set)
+        if self.thread:
+            self.thread.join(timeout=3)
+            self.thread = None
+        self.on_state(False, "")
+
+    def send(self, report_id, payload):
+        self.cache[report_id] = payload
+        loop = self.loop
+        if loop:
+            asyncio.run_coroutine_threadsafe(self._notify(report_id, payload), loop)
+
+    def _run(self):
+        try:
+            asyncio.run(self._main())
+        except Exception as exc:
+            self.error = str(exc) or "无法启动蓝牙反控"
+            self.ready.set()
+
+    async def _main(self):
+        self.loop = asyncio.get_running_loop()
+        self.stop_event = asyncio.Event()
+        await self._setup()
+        self.ready.set()
+        await self.stop_event.wait()
+        for provider in self.providers:
+            try:
+                provider.stop_advertising()
+            except Exception:
+                pass
+        self.providers = []
+
+    async def _setup(self):
+        from winrt.windows.devices.bluetooth import BluetoothAdapter, BluetoothError
+        from winrt.windows.devices.bluetooth.genericattributeprofile import (
+            GattCharacteristicProperties,
+            GattLocalCharacteristicParameters,
+            GattLocalDescriptorParameters,
+            GattProtectionLevel,
+            GattServiceProvider,
+            GattServiceProviderAdvertisingParameters,
+        )
+
+        adapter = await BluetoothAdapter.get_default_async()
+        if adapter is None:
+            raise RuntimeError("未检测到蓝牙适配器，或蓝牙已关闭")
+        if not adapter.is_peripheral_role_supported:
+            raise RuntimeError("这台电脑的蓝牙不支持外设模式，无法反控 iPhone")
+
+        battery = await self._service("180F")
+        await self._static(battery.service, "2A19", bytes((100,)), notify=True)
+        info = await self._service("180A")
+        await self._static(info.service, "2A29", b"DDTool")
+        await self._static(info.service, "2A24", HID_NAME.encode())
+        await self._static(info.service, "2A50", bytes((1, 0xFF, 0xFF, 1, 0, 0, 1)))
+
+        hid = await self._service("1812")
+        hid_params = dict(encrypted=True)
+        await self._char(hid.service, "2A4A", GattCharacteristicProperties.READ, bytes((0x11, 0x01, 0x00, 0x03)), **hid_params)
+        await self._char(hid.service, "2A4B", GattCharacteristicProperties.READ, REPORT_MAP, **hid_params)
+        await self._char(hid.service, "2A4E", GattCharacteristicProperties.READ | GattCharacteristicProperties.WRITE_WITHOUT_RESPONSE, bytes((1,)), **hid_params)
+        control = await self._char(
+            hid.service, "2A4C", GattCharacteristicProperties.WRITE_WITHOUT_RESPONSE, None, **hid_params
+        )
+        control.add_write_requested(self._write)
+        for report_id in INPUT_IDS:
+            char = await self._char(
+                hid.service,
+                "2A4D",
+                GattCharacteristicProperties.READ | GattCharacteristicProperties.NOTIFY,
+                None,
+                **hid_params,
+            )
+            desc = GattLocalDescriptorParameters()
+            desc.read_protection_level = GattProtectionLevel.ENCRYPTION_REQUIRED
+            desc.static_value = _buffer(bytes((report_id, 1)))
+            made = await char.create_descriptor_async(_guid("2908"), desc)
+            if made.error != BluetoothError.SUCCESS:
+                raise RuntimeError("无法创建 HID 报告描述符")
+            char.add_read_requested(lambda sender, args, rid=report_id: self._read(sender, args, rid))
+            char.add_subscribed_clients_changed(self._subscribed)
+            self.reports[report_id] = char
+
+        adv = GattServiceProviderAdvertisingParameters()
+        adv.is_connectable = True
+        adv.is_discoverable = True
+        hid.start_advertising_with_parameters(adv)
+        self.on_state(False, "")
+
+    async def _service(self, short):
+        from winrt.windows.devices.bluetooth import BluetoothError
+        from winrt.windows.devices.bluetooth.genericattributeprofile import GattServiceProvider
+        result = await GattServiceProvider.create_async(_guid(short))
+        if result.error != BluetoothError.SUCCESS:
+            raise RuntimeError("Windows 无法发布蓝牙 HID 服务")
+        self.providers.append(result.service_provider)
+        return result.service_provider
+
+    async def _static(self, service, short, value, notify=False):
+        from winrt.windows.devices.bluetooth.genericattributeprofile import GattCharacteristicProperties
+        props = GattCharacteristicProperties.READ
+        if notify:
+            props |= GattCharacteristicProperties.NOTIFY
+        await self._char(service, short, props, value)
+
+    async def _char(self, service, short, properties, value, encrypted=False):
+        from winrt.windows.devices.bluetooth import BluetoothError
+        from winrt.windows.devices.bluetooth.genericattributeprofile import (
+            GattLocalCharacteristicParameters,
+            GattProtectionLevel,
+        )
+        params = GattLocalCharacteristicParameters()
+        params.characteristic_properties = properties
+        if encrypted:
+            params.read_protection_level = GattProtectionLevel.ENCRYPTION_REQUIRED
+            params.write_protection_level = GattProtectionLevel.ENCRYPTION_REQUIRED
+        if value is not None:
+            params.static_value = _buffer(value)
+        result = await service.create_characteristic_async(_guid(short), params)
+        if result.error != BluetoothError.SUCCESS:
+            raise RuntimeError("Windows 无法创建蓝牙特征")
+        return result.characteristic
+
+    def _read(self, sender, args, report_id):
+        deferral = args.get_deferral()
+        asyncio.run_coroutine_threadsafe(self._answer_read(args, deferral, report_id), self.loop)
+
+    async def _answer_read(self, args, deferral, report_id):
+        try:
+            request = await args.get_request_async()
+            request.respond_with_value(_buffer(self.cache.get(report_id, b"")))
+        finally:
+            deferral.complete()
+
+    def _write(self, sender, args):
+        deferral = args.get_deferral()
+        asyncio.run_coroutine_threadsafe(self._answer_write(args, deferral), self.loop)
+
+    async def _answer_write(self, args, deferral):
+        try:
+            request = await args.get_request_async()
+            if request is not None:
+                try:
+                    request.respond()
+                except Exception:
+                    pass
+        finally:
+            deferral.complete()
+
+    def _subscribed(self, sender, args):
+        count = len(list(sender.subscribed_clients or ()))
+        self.subscribers = max(self.subscribers, count) if count else 0
+        self.on_state(bool(count), "已连接反控" if count else "")
+
+    async def _notify(self, report_id, payload):
+        char = self.reports.get(report_id)
+        if not char:
+            return
+        try:
+            await char.notify_value_async(_buffer(payload))
+        except Exception:
+            pass

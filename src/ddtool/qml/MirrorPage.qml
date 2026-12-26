@@ -140,7 +140,7 @@ ColumnLayout {
                 }
                 if (page.frozen) { event.accepted = true; return }
                 if (event.matches(StandardKey.Paste)) mirrorView.pasteClipboard()
-                else if (event.key === Qt.Key_Escape) mirrorView.key(4)
+                else if (event.key === Qt.Key_Escape) { if (mirrorView.android) mirrorView.key(4); else if (mirrorView.controllable) mirrorView.key(3) }
                 else if (event.key === Qt.Key_Backspace) mirrorView.key(67)
                 else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) mirrorView.key(66)
                 else if (event.text && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) mirrorView.typeText(event.text)
@@ -148,19 +148,20 @@ ColumnLayout {
                 event.accepted = true
             }
             MouseArea {
-                enabled: mirrorView.android && !page.frozen
+                enabled: (mirrorView.android || mirrorView.controllable) && !page.frozen
                 anchors.fill: parent
                 acceptedButtons: page.marking ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
                 preventStealing: true
                 function send(action, m) { mirrorView.pointer(action, m.x / width, m.y / height) }
                 onPressed: m => {
                     screen.forceActiveFocus()
-                    if (m.button === Qt.RightButton) mirrorView.key(4)
+                    if (m.button === Qt.RightButton) { if (mirrorView.android) mirrorView.key(4) }
                     else send(0, m)
                 }
                 onPositionChanged: m => { if (pressedButtons & Qt.LeftButton) send(2, m) }
                 onReleased: m => { if (m.button === Qt.LeftButton) send(1, m) }
                 onCanceled: if (!editor.editing && !page.frozen) mirrorView.pointer(1, mouseX / width, mouseY / height)
+                onWheel: wheel => { if (!page.marking) mirrorView.wheel(wheel.angleDelta.y) }
             }
             AnnotationEditor {
                 id: editor
@@ -322,7 +323,7 @@ ColumnLayout {
                             Quick { iconName: "camera"; tip: "截图"; onClicked: mirrorView.screenshot() }
                             Quick { iconName: "record"; danger: mirrorView.recording; tip: danger ? "结束录屏" : "录屏"; onClicked: page.record() }
                             Quick { visible: mirrorView.android; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
-                            Quick { visible: mirrorView.android; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
+                            Quick { visible: mirrorView.android || mirrorView.controllable; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
                             Quick { iconName: "mouse-pointer-2"; tip: "UI 标注"; onClicked: { page.focused = false; page.marking = true } }
                             Quick { iconName: "arrow-up-right"; tip: "独立小窗"; onClicked: page.detached = true }
                         }
@@ -487,18 +488,20 @@ ColumnLayout {
                                 }
                             }
                             ColumnLayout {
-                                visible: mirrorView.android && !page.managing && !page.marking
+                                visible: (mirrorView.android || mirrorView.controllable) && !page.managing && !page.marking
                                 Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
                                 GroupTitle { text: "手机控制" }
                                 RowLayout {
-                                    Tool { iconName: "left"; text: "返回"; onClicked: mirrorView.key(4) }
+                                    Tool { visible: mirrorView.android; iconName: "left"; text: "返回"; onClicked: mirrorView.key(4) }
                                     Tool { iconName: "home"; text: "主页"; onClicked: mirrorView.key(3) }
                                 }
                                 RowLayout {
+                                    visible: mirrorView.android
                                     Tool { iconName: "rows"; text: "任务"; onClicked: mirrorView.key(187) }
                                     Tool { iconName: "rotate"; text: "旋转"; onClicked: mirrorView.rotate() }
                                 }
                                 RowLayout {
+                                    visible: mirrorView.android
                                     Tool { iconName: "minus"; Accessible.name: "降低音量"; onClicked: mirrorView.key(25) }
                                     Icon { name: "volume"; tint: Theme.muted; size: 16 }
                                     Tool { iconName: "plus"; Accessible.name: "提高音量"; onClicked: mirrorView.key(24) }
@@ -524,7 +527,7 @@ ColumnLayout {
                                 }
                                 Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
                             }
-                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : "AirPlay 可标注，不支持反控"; visible: !page.marking && !page.managing }
+                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : mirrorView.controllable ? "左键点击或拖动 · 滚轮滚动 · 右键标注" : "AirPlay 可标注，当前无法反控"; visible: !page.marking && !page.managing }
                         }
                     }
                 }
