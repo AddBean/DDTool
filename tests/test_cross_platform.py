@@ -26,6 +26,23 @@ class CrossPlatformTests(unittest.TestCase):
         self.assertTrue(MACOS_QUICK_ACTIONS)
         self.assertTrue(all(action.shell == SHELL_ZSH for action in MACOS_QUICK_ACTIONS))
 
+    def test_macos_presets_include_common_daily_actions(self) -> None:
+        by_name = {action.name: action for action in MACOS_QUICK_ACTIONS}
+        self.assertEqual(len(by_name), len(MACOS_QUICK_ACTIONS))
+        expected = {
+            "打开访达",
+            "打开下载目录",
+            "打开应用程序",
+            "查看磁盘空间",
+            "查看电池状态",
+            "保持唤醒",
+            "关闭显示器",
+            "重启 Finder",
+        }
+        self.assertTrue(expected <= by_name.keys())
+        self.assertEqual(by_name["保持唤醒"].command, "caffeinate -dimsu")
+        self.assertTrue(by_name["保持唤醒"].keep_terminal)
+
     def test_quick_action_defaults_to_automatic_terminal(self) -> None:
         action = QuickAction.from_dict(
             {"name": "检查", "command": "pwd", "shell": "zsh"}
