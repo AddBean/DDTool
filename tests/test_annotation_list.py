@@ -188,7 +188,7 @@ class AnnotationListTest(unittest.TestCase):
             self.view.device = "test"
             self.click("markAutoFixConfirm")
             launch.assert_called_once()
-            self.assertIn("adb -s test install", launch.call_args.args[-1].read_text())
+            self.assertIn("adb -s test install", launch.call_args.args[-1].read_text(encoding="utf-8"))
             self.assertIn(self.store.app, Annotations(self.view).install_projects)
         self.assertFalse(self.warnings)
 
