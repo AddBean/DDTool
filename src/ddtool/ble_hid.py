@@ -106,66 +106,122 @@ def char_stroke(char):
     return None
 
 
+def neutral_reports():
+    return {1: keyboard_report(), 2: mouse_report(0, .5, .5),
+            3: relative_report(), 4: consumer_report()}
+
+
+class HidTarget:
+    """Pin one complete HID subscriber until the user restarts control."""
+    def __init__(self, on_state):
+        self.on_state = on_state
+        self.target = None
+        self.clients = {}
+        self.cache = neutral_reports()
+        self.epoch = 0
+
+    def update_clients(self, subscriptions):
+        # A phone subscribes separately to each report. Never mix clients.
+        if self.target is None:
+            self.target = next((key for key, reports in subscriptions.items()
+                                if {1, 2, 3} <= reports.keys()), None)
+        clients = subscriptions.get(self.target, {})
+        if not {1, 2, 3} <= clients.keys():
+            if self.clients:
+                self.reset()
+                self.on_state(False, "蓝牙已断开，等待原设备重连")
+            return
+        previous = self.clients
+        self.clients = clients
+        if not previous:
+            self.on_state(True, "蓝牙设备 " + self.target[-8:])
+
+    def release_inputs(self):
+        for rid, payload in neutral_reports().items():
+            if rid in self.clients:
+                self.send(rid, payload)
+
+    def reset(self):
+        self.epoch += 1
+        self.clients = {}
+        self.cache = neutral_reports()
+
+
 class HidControl:
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._backend = None
         self._report = None
-        self.ready = False
-        self.connected = False
+        self.ready = self.connected = self.confirmed = False
         self.message = ""
-        self._x = self._y = 0.5
         self._buttons = 0
 
     def start(self, report=None):
         self.stop()
         self._report = report
+        self.message = "正在启动蓝牙反控…"
         try:
-            backend = _backend(self._on_state)
+            def state(connected, message=""):
+                with self._lock:
+                    if self._backend is backend:
+                        self._on_state(connected, message)
+            backend = _backend(state)
+            self._backend = backend
+            self.ready = True
             backend.start()
         except Exception as exc:
+            self.stop()
             self.message = str(exc) or "无法启动蓝牙反控"
-            self.ready = False
             if report:
                 report(self.message)
             return False
-        self._backend = backend
-        self.ready = True
-        self.message = pair_hint()
         if report:
             report(self.message)
         return True
 
     def stop(self):
-        backend, self._backend = self._backend, None
-        self.ready = self.connected = False
+        with self._lock:
+            backend, self._backend = self._backend, None
+            self.ready = self.connected = self.confirmed = False
+            self._buttons = 0
+            self._report = None
         if backend:
-            try:
-                backend.stop()
-            except Exception:
-                pass
-        self._report = None
+            backend.stop()
+
+    def confirm(self):
+        with self._lock:
+            if self.connected and not self.confirmed:
+                if self._backend:
+                    self._backend.release_inputs()
+                self.confirmed = True
+
+    @property
+    def active(self):
+        return self.ready and self.connected and self.confirmed
 
     def pointer(self, action, x, y):
-        if not self.ready:
-            return
-        self._x, self._y = clamp01(x), clamp01(y)
-        self._buttons = 0 if action == 1 else 1
-        self._send(2, mouse_report(self._buttons, self._x, self._y))
-        self._send(3, relative_report(self._buttons))
+        with self._lock:
+            if not self.active or (action == 2 and not self._buttons):
+                return
+            self._buttons = 0 if action == 1 else 1
+            self._send(2, mouse_report(self._buttons, x, y))
+            if action != 2:
+                self._send(3, relative_report(self._buttons))
 
     def wheel(self, delta):
-        if not self.ready or not delta:
+        if not self.active or not delta:
             return
         steps = 1 if delta > 0 else -1
         self._send(3, relative_report(self._buttons, wheel=steps))
         self._send(3, relative_report(self._buttons))
 
     def home(self):
-        if not self.ready:
+        if not self.active:
             return
-        self._send(4, consumer_report(0x0223))
-        self._send(4, consumer_report(0))
+        if self._backend and 4 in self._backend.clients:
+            self._send(4, consumer_report(0x0223))
+            self._send(4, consumer_report())
+            return
         self.pointer(0, 0.5, 0.97)
         for y in (0.90, 0.80, 0.70, 0.58):
             self.pointer(2, 0.5, y)
@@ -177,31 +233,33 @@ class HidControl:
             self._tap(usage)
 
     def type_text(self, text):
-        if not self.ready or not text:
+        if not self.active or not text:
             return
-        for char in text:
-            stroke = char_stroke(char)
-            if stroke:
-                usage, shift = stroke
-                self._tap(usage, 0x02 if shift else 0)
+        text = text.replace("\r\n", "\n")
+        if len(text) > 512:
+            return "一次最多输入 512 个字符，未发送"
+        strokes = [char_stroke(char) for char in text]
+        if None in strokes:
+            return "包含不支持的字符，整段未发送。中文请切换手机拼音输入法后输入拼音"
+        for usage, shift in strokes:
+            self._tap(usage, 0x02 if shift else 0)
+        return ""
 
     def _tap(self, usage, modifier=0):
         self._send(1, keyboard_report(modifier, (usage,)))
         self._send(1, keyboard_report())
 
     def _send(self, report_id, payload):
-        backend = self._backend
-        if not backend:
-            return
         with self._lock:
-            backend.send(report_id, payload)
+            if self.active and self._backend:
+                self._backend.send(report_id, payload)
 
     def _on_state(self, connected, message=""):
         self.connected = bool(connected)
-        if connected:
-            self.message = message or "已连接反控"
-        elif message:
-            self.message = message
+        if not connected:
+            self.confirmed = False
+            self._buttons = 0
+        self.message = message or ("已连接反控" if connected else "蓝牙已断开")
         if self._report:
             self._report(self.message)
 

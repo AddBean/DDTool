@@ -204,7 +204,37 @@ class MirrorView(QObject):
 
     @Property(bool, notify=changed)
     def controllable(self):
-        return bool(self.session) and not self.android and self.hid.ready
+        return bool(self.session) and not self.android and self.hid.active
+
+    @Property(bool, notify=changed)
+    def hidConnected(self):
+        return self.hid.connected
+
+    @Property(str, notify=changed)
+    def hidStatus(self):
+        if self.hid.connected:
+            return self.hid.message + (" · 已连接反控" if self.controllable else " · 请确认是投屏手机")
+        return self.hid.message
+
+    @Slot()
+    def confirmHid(self):
+        if self.ready and not self.android:
+            self.hid.confirm()
+            self.changed.emit()
+
+    @Slot()
+    def toggleHid(self):
+        if not self.session or self.android:
+            return
+        if self.hid.connected:
+            self.hid.stop()
+            self.hid.message = "蓝牙反控已关闭"
+        else:
+            self.hid.start(self._hid_changed)
+        self._status("")
+
+    def _hid_changed(self, message):
+        self.changed.emit()
 
     @Property(bool, notify=changed)
     def recording(self):
@@ -277,7 +307,7 @@ class MirrorView(QObject):
         self.worker = threading.Thread(target=self._run, args=(self.session,), daemon=True)
         self.worker.start()
         if not isinstance(session, Session):
-            self.hid.start(self._message.emit)
+            self.hid.start(self._hid_changed)
             self.changed.emit()
 
     def _run(self, session):
@@ -314,10 +344,7 @@ class MirrorView(QObject):
             self.gestures.clear()
             self._selected = self.device if self.android else ""
             self.devicesChanged.emit()
-            if self.controllable and not self.hid.connected:
-                self._status(self.hid.message)
-            else:
-                self._status("")
+            self._status("")
             self.statsChanged.emit()
         self.frame.emit()
 
@@ -395,7 +422,7 @@ class MirrorView(QObject):
     def typeText(self, text):
         if self.ready and self.controllable and text:
             self.annotations.invalidate()
-            self.hid.type_text(text)
+            self._status(self.hid.type_text(text) or "")
             return
         if self.ready and self.android and text:
             data = text.encode("utf8")
@@ -425,6 +452,9 @@ class MirrorView(QObject):
 
     @Slot(str)
     def insert(self, text):
+        if self.ready and self.controllable:
+            self.typeText(text)
+            return
         if self.ready and self.android and text:
             try:
                 self.session.commands.put(paste(text))

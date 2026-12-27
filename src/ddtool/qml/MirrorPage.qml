@@ -488,6 +488,23 @@ ColumnLayout {
                                 }
                             }
                             ColumnLayout {
+                                visible: !mirrorView.android && !page.marking
+                                Layout.fillWidth: true
+                                GroupTitle { text: "蓝牙反控" }
+                                Hint { text: mirrorView.hidStatus }
+                                RowLayout {
+                                    Tool {
+                                        visible: mirrorView.hidConnected && !mirrorView.controllable
+                                        text: "确认控制"; primary: true
+                                        onClicked: mirrorView.confirmHid()
+                                    }
+                                    Tool {
+                                        text: mirrorView.hidConnected ? "断开反控" : "重新连接"
+                                        onClicked: mirrorView.toggleHid()
+                                    }
+                                }
+                            }
+                            ColumnLayout {
                                 visible: (mirrorView.android || mirrorView.controllable) && !page.managing && !page.marking
                                 Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
                                 GroupTitle { text: "手机控制" }
@@ -527,7 +544,7 @@ ColumnLayout {
                                 }
                                 Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
                             }
-                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : mirrorView.controllable ? "左键点击或拖动 · 滚轮滚动 · 右键标注" : "AirPlay 可标注，当前无法反控"; visible: !page.marking && !page.managing }
+                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : mirrorView.controllable ? "左键点击或拖动 · 滚轮滚动 · 支持英文粘贴" : "AirPlay 可标注，当前无法反控"; visible: !page.marking && !page.managing }
                         }
                     }
                 }

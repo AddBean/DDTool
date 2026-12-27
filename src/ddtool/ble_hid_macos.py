@@ -1,12 +1,14 @@
 """macOS BLE HID peripheral. CoreBluetooth rejects short HID UUIDs."""
 from __future__ import annotations
 
+from collections import deque
+
 import CoreBluetooth
 import objc
 from Foundation import NSData, NSObject
 
 from ddtool.ble_hid import (
-    HID_NAME, INPUT_IDS, REPORT_MAP, consumer_report, keyboard_report, mouse_report, relative_report,
+    HID_NAME, INPUT_IDS, REPORT_MAP, HidTarget, pair_hint, neutral_reports,
 )
 
 _READ = CoreBluetooth.CBCharacteristicPropertyRead
@@ -32,17 +34,18 @@ def _data(payload):
     return NSData.dataWithBytes_length_(payload, len(payload))
 
 
-class MacHid:
+class MacHid(HidTarget):
     def __init__(self, on_state):
-        self.on_state = on_state
+        super().__init__(on_state)
         self.delegate = _Delegate.alloc().initWithOwner_(self)
         self.manager = None
         self.reports = {}
-        self.cache = {
-            1: keyboard_report(), 2: mouse_report(0, 0.5, 0.5),
-            3: relative_report(), 4: consumer_report(),
-        }
-        self.pending = set()
+        self.pending = deque()
+        self.subscriptions = {}
+
+    def reset(self):
+        super().reset()
+        self.pending.clear()
 
     def start(self):
         self.manager = _Manager.alloc().initWithDelegate_queue_options_(
@@ -52,30 +55,53 @@ class MacHid:
     def stop(self):
         manager = self.manager
         self.manager = None
+        self.reset()
+        self.subscriptions.clear()
         if manager:
+            manager.setDelegate_(None)
             manager.stopAdvertising()
             manager.removeAllServices()
-        self.on_state(False, "")
 
     def send(self, report_id, payload):
-        self.cache[report_id] = payload
-        self.flush(report_id)
-
-    def flush(self, report_id):
-        char = self.reports.get(report_id)
-        if not (self.manager and char):
+        if report_id not in self.clients:
             return
-        ok = self.manager.updateValue_forCharacteristic_onSubscribedCentrals_(
-            _data(self.cache[report_id]), char, None
-        )
-        if ok:
-            self.pending.discard(report_id)
-        else:
-            self.pending.add(report_id)
+        # Coalesce adjacent drag coordinates only, preserving button edges.
+        if report_id == 2 and self.pending:
+            rid, last = self.pending[-1]
+            if rid == 2 and last[0] == payload[0] == 1:
+                self.pending[-1] = (report_id, payload)
+                return
+        self.pending.append((report_id, payload))
+        if len(self.pending) == 1:
+            self.retry()
 
     def retry(self):
-        for report_id in list(self.pending):
-            self.flush(report_id)
+        while self.pending and self.manager:
+            rid, payload = self.pending[0]
+            client = self.clients.get(rid)
+            if client is not None:
+                if not self.manager.updateValue_forCharacteristic_onSubscribedCentrals_(
+                    _data(payload), self.reports[rid], [client]
+                ):
+                    return
+                self.cache[rid] = payload
+            self.pending.popleft()
+
+    def subscribe(self, central, characteristic, enabled):
+        rid = next((i for i, char in self.reports.items() if char == characteristic), None)
+        if rid is None:
+            return
+        key = str(central.identifier().UUIDString())
+        reports = self.subscriptions.get(key, {}).copy()
+        if enabled:
+            reports[rid] = central
+        else:
+            reports.pop(rid, None)
+        if reports:
+            self.subscriptions[key] = reports
+        else:
+            self.subscriptions.pop(key, None)
+        self.update_clients(self.subscriptions)
 
     def powered_on(self):
         battery = _Service.alloc().initWithType_primary_(_uuid("180F"), True)
@@ -118,7 +144,6 @@ class MacHid:
             CoreBluetooth.CBAdvertisementDataLocalNameKey: HID_NAME,
             CoreBluetooth.CBAdvertisementDataServiceUUIDsKey: [_UUID.UUIDWithString_("1812")],
         })
-        self.on_state(False, "")
 
     def _input(self, report_id):
         char = _Char.alloc().initWithType_properties_value_permissions_(
@@ -130,7 +155,7 @@ class MacHid:
         self.reports[report_id] = char
         return char
 
-    def read_value(self, characteristic):
+    def read_value(self, characteristic, central):
         uuid = characteristic.UUID().UUIDString().upper()
         if uuid.endswith("2A19-0000-1000-8000-00805F9B34FB"):
             return bytes((100,))
@@ -148,7 +173,9 @@ class MacHid:
             return bytes((1, 0xFF, 0xFF, 1, 0, 0, 1))
         for report_id, char in self.reports.items():
             if char == characteristic:
-                return self.cache.get(report_id, b"")
+                if central == self.clients.get(report_id):
+                    return self.cache[report_id]
+                return neutral_reports()[report_id]
         return b""
 
 
@@ -164,7 +191,10 @@ class _Delegate(NSObject):
         state = peripheral.state()
         if state == _POWERED_ON:
             self.owner.powered_on()
-        elif state in (3, 4):
+        else:
+            self.owner.reset()
+            self.owner.subscriptions.clear()
+            self.owner.reports.clear()
             self.owner.on_state(False, "请打开电脑蓝牙并允许豆荚工具使用蓝牙")
 
     def peripheralManager_didAddService_error_(self, peripheral, service, error):
@@ -182,9 +212,11 @@ class _Delegate(NSObject):
     def peripheralManagerDidStartAdvertising_error_(self, peripheral, error):
         if error:
             self.owner.on_state(False, "蓝牙广播失败，请检查系统蓝牙权限")
+        elif not self.owner.clients:
+            self.owner.on_state(False, pair_hint())
 
     def peripheralManager_didReceiveReadRequest_(self, peripheral, request):
-        value = self.owner.read_value(request.characteristic())
+        value = self.owner.read_value(request.characteristic(), request.central())
         offset = request.offset()
         if offset > len(value):
             peripheral.respondToRequest_withResult_(request, 7)
@@ -197,15 +229,10 @@ class _Delegate(NSObject):
             peripheral.respondToRequest_withResult_(requests[0], 0)
 
     def peripheralManager_central_didSubscribeToCharacteristic_(self, peripheral, central, characteristic):
-        self.owner.on_state(True, "已连接反控")
-        for report_id, char in self.owner.reports.items():
-            if char == characteristic:
-                peripheral.updateValue_forCharacteristic_onSubscribedCentrals_(
-                    _data(self.owner.cache[report_id]), char, [central]
-                )
+        self.owner.subscribe(central, characteristic, True)
 
     def peripheralManager_central_didUnsubscribeFromCharacteristic_(self, peripheral, central, characteristic):
-        self.owner.on_state(False, "")
+        self.owner.subscribe(central, characteristic, False)
 
     def peripheralManagerIsReadyToUpdateSubscribers_(self, peripheral):
         self.owner.retry()

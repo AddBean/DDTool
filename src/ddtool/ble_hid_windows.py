@@ -7,7 +7,7 @@ import threading
 import uuid
 
 from ddtool.ble_hid import (
-    HID_NAME, INPUT_IDS, REPORT_MAP, consumer_report, keyboard_report, mouse_report, relative_report,
+    HID_NAME, INPUT_IDS, REPORT_MAP, HidTarget, pair_hint, neutral_reports,
 )
 
 
@@ -41,67 +41,84 @@ def _buffer(data):
     return buf
 
 
-class WinHid:
+class WinHid(HidTarget):
     def __init__(self, on_state):
-        self.on_state = on_state
-        self.loop = None
-        self.thread = None
-        self.ready = threading.Event()
-        self.stop_event = None
-        self.error = ""
+        super().__init__(on_state)
+        self.loop = self.task = None
+        self.stopped = threading.Event()
         self.providers = []
         self.reports = {}
-        self.cache = {
-            1: keyboard_report(), 2: mouse_report(0, 0.5, 0.5),
-            3: relative_report(), 4: consumer_report(),
-        }
-        self.subscribers = 0
 
     def start(self):
-        self.ready.clear()
-        self.error = ""
         self.thread = threading.Thread(target=self._run, daemon=True, name="ddtool-hid")
         self.thread.start()
-        if not self.ready.wait(10):
-            self.stop()
-            raise RuntimeError("蓝牙反控启动超时")
-        if self.error:
-            raise RuntimeError(self.error)
 
-    def stop(self):
-        loop, self.loop = self.loop, None
-        if loop and self.stop_event:
-            loop.call_soon_threadsafe(self.stop_event.set)
-        if self.thread:
-            self.thread.join(timeout=3)
-            self.thread = None
-        self.on_state(False, "")
-
-    def send(self, report_id, payload):
-        self.cache[report_id] = payload
+    def _schedule(self, callback, *args):
         loop = self.loop
         if loop:
-            asyncio.run_coroutine_threadsafe(self._notify(report_id, payload), loop)
+            try:
+                loop.call_soon_threadsafe(callback, *args)
+                return True
+            except RuntimeError:  # Loop closed during shutdown.
+                pass
+        return False
+
+    def stop(self):
+        self.stopped.set()
+        if self.task:
+            self._schedule(self.task.cancel)
+
+    def send(self, report_id, payload):
+        if report_id in self.clients:
+            self._schedule(self.queue.put_nowait, (self.epoch, report_id, payload))
 
     def _run(self):
         try:
             asyncio.run(self._main())
+        except asyncio.CancelledError:
+            pass
+        except asyncio.TimeoutError:
+            self.on_state(False, "蓝牙反控超时，请重试")
         except Exception as exc:
-            self.error = str(exc) or "无法启动蓝牙反控"
-            self.ready.set()
+            self.on_state(False, str(exc) or "无法启动蓝牙反控")
 
     async def _main(self):
+        self.queue = asyncio.Queue()
         self.loop = asyncio.get_running_loop()
-        self.stop_event = asyncio.Event()
-        await self._setup()
-        self.ready.set()
-        await self.stop_event.wait()
-        for provider in self.providers:
-            try:
-                provider.stop_advertising()
-            except Exception:
-                pass
-        self.providers = []
+        self.task = asyncio.current_task()
+        try:
+            if self.stopped.is_set():
+                return
+            await asyncio.wait_for(self._setup(), timeout=10)
+            if not self.clients:
+                self.on_state(False, pair_hint())
+            while not self.stopped.is_set():
+                epoch, rid, payload = await self.queue.get()
+                client = self.clients.get(rid)
+                if epoch != self.epoch or client is None:
+                    continue
+                try:
+                    result = await self.reports[rid].notify_value_for_subscribed_client_async(
+                        _buffer(payload), client
+                    )
+                    if result.status != 0:
+                        raise RuntimeError("蓝牙发送失败，请重新连接反控")
+                except Exception:
+                    if epoch == self.epoch:
+                        raise
+                else:
+                    if epoch == self.epoch:
+                        self.cache[rid] = payload
+        finally:
+            self.loop = None
+            self.reset()
+            for provider in self.providers:
+                try:
+                    provider.stop_advertising()
+                except OSError:
+                    pass
+            self.providers.clear()
+            self.reports.clear()
 
     async def _setup(self):
         from winrt.windows.devices.bluetooth import BluetoothAdapter, BluetoothError
@@ -158,7 +175,6 @@ class WinHid:
         adv.is_connectable = True
         adv.is_discoverable = True
         hid.start_advertising_with_parameters(adv)
-        self.on_state(False, "")
 
     async def _service(self, short):
         from winrt.windows.devices.bluetooth import BluetoothError
@@ -196,18 +212,24 @@ class WinHid:
 
     def _read(self, sender, args, report_id):
         deferral = args.get_deferral()
-        asyncio.run_coroutine_threadsafe(self._answer_read(args, deferral, report_id), self.loop)
+        if not self._schedule(asyncio.create_task, (answer := self._answer_read(args, deferral, report_id))):
+            answer.close()
+            deferral.complete()
 
     async def _answer_read(self, args, deferral, report_id):
         try:
             request = await args.get_request_async()
-            request.respond_with_value(_buffer(self.cache.get(report_id, b"")))
+            if request is not None:
+                allowed = args.session.device_id.id == self.target and report_id in self.clients
+                request.respond_with_value(_buffer((self.cache if allowed else neutral_reports())[report_id]))
         finally:
             deferral.complete()
 
     def _write(self, sender, args):
         deferral = args.get_deferral()
-        asyncio.run_coroutine_threadsafe(self._answer_write(args, deferral), self.loop)
+        if not self._schedule(asyncio.create_task, (answer := self._answer_write(args, deferral))):
+            answer.close()
+            deferral.complete()
 
     async def _answer_write(self, args, deferral):
         try:
@@ -221,15 +243,12 @@ class WinHid:
             deferral.complete()
 
     def _subscribed(self, sender, args):
-        count = len(list(sender.subscribed_clients or ()))
-        self.subscribers = max(self.subscribers, count) if count else 0
-        self.on_state(bool(count), "已连接反控" if count else "")
+        self._schedule(self._refresh_clients)
 
-    async def _notify(self, report_id, payload):
-        char = self.reports.get(report_id)
-        if not char:
-            return
-        try:
-            await char.notify_value_async(_buffer(payload))
-        except Exception:
-            pass
+    def _refresh_clients(self):
+        subscriptions = {}
+        for rid, report in self.reports.items():
+            for client in report.subscribed_clients or ():
+                key = client.session.device_id.id
+                subscriptions.setdefault(key, {})[rid] = client
+        self.update_clients(subscriptions)
