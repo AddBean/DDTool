@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sys
 import tempfile
@@ -71,6 +72,8 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
 
 
 class Desktop:
+    island = None
+
     def __init__(self, app: QApplication) -> None:
         self.app = app
         self.bridge = Workbench()
@@ -103,6 +106,12 @@ class Desktop:
             self.bridge.hotkeyRecordingChanged.connect(self._pause_hotkeys)
         except OSError:
             self.hotkeys = None
+        if sys.platform == "darwin" and app.platformName() == "cocoa":
+            try:
+                from ddtool.island import Island
+                self.island = Island(self)
+            except Exception:
+                logging.exception("无法启动灵动岛")
         self._rebuild_menu()
         self._sync_hotkeys()
         if self.window.property("canHide"):
@@ -149,6 +158,8 @@ class Desktop:
         self.menu.clear()
         header = self.menu.addAction("管理常用操作", lambda: self.show("tray"))
         header.setProperty("trayHeader", True)
+        if self.island:
+            self.island.menu(self.menu)
         self._status_items = []
         pins = self.bridge.trayPins
         names = {"action:" + a["key"]: a["name"] for a in self.bridge.actionItems}

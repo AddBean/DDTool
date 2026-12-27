@@ -1,0 +1,55 @@
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class IslandTests(unittest.TestCase):
+    def test_notch_uses_screen_origin_and_both_safe_regions(self):
+        from ddtool.island import screen_metrics
+
+        def area(x, width):
+            return SimpleNamespace(origin=SimpleNamespace(x=x), size=SimpleNamespace(width=width))
+
+        screen = Mock()
+        screen.frame.return_value = area(-1512, 1512)
+        screen.safeAreaInsets.return_value.top = 32
+        screen.auxiliaryTopLeftArea.return_value = area(-1512, 663)
+        screen.auxiliaryTopRightArea.return_value = area(-664, 664)
+        self.assertEqual(screen_metrics(screen), (-756.5, 185, 32))
+        screen.safeAreaInsets.return_value.top = 0
+        self.assertEqual(screen_metrics(screen), (-756, 96, 24))
+
+    def test_guard_uses_existing_session_and_allows_display_sleep(self):
+        from ddtool.island import Island
+        panel = Mock()
+        bridge = panel.desktop.bridge
+        bridge.powerActive = False
+        Island.run(panel, "guard")
+        bridge.startPower.assert_called_once_with(480, "default", True)
+        bridge.powerActive = True
+        Island.run(panel, "guard")
+        bridge.stopPower.assert_called_once_with()
+
+    def test_window_picker_only_raises_selected_window(self):
+        from ddtool.island import Island
+        app = Mock()
+        app.isTerminated.return_value = False
+        panel = Mock(targets=[(app, None)])
+        with patch("ddtool.island.windows", return_value=[("A", 1), ("B", 2)]), \
+                patch("ApplicationServices.AXUIElementSetAttributeValue"), \
+                patch("ApplicationServices.AXUIElementPerformAction", return_value=0) as raise_window:
+            self.assertEqual(Island.activate(panel, 0), ["A", "B"])
+            app.activateWithOptions_.assert_not_called()
+            self.assertEqual(Island.activate(panel, 1), [])
+            raise_window.assert_called_once_with(2, "AXRaise")
+
+    def test_zoom_without_permission_does_not_post_keys(self):
+        from ddtool.island import Island
+        panel = Mock()
+        with patch("ApplicationServices.AXIsProcessTrusted", return_value=False), \
+                patch("Quartz.CGEventPostToPid") as post:
+            self.assertFalse(Island.zoom(panel, True))
+            post.assert_not_called()
+            panel.message.emit.assert_called_once()
