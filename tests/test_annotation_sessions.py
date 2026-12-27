@@ -28,7 +28,8 @@ class Sessions(unittest.TestCase):
         self.store.begin(0.2, 0.3)
         self.store.save(note, 0)
 
-    def test_ios_project_and_frame(self):
+    @patch("ddtool.annotations.time.time_ns", return_value=1800000000000000000)
+    def test_ios_project_and_frame(self, _clock):
         s = self.store
         s.setProject(" 登录 ")
         s.freeze()

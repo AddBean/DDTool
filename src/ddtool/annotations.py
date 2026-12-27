@@ -269,6 +269,7 @@ class Annotations(QObject):
         except (OSError, ValueError):
             pass
         self.current = self.app = self.message = ""
+        self._last_annotation_ns = 0
         self.last_saved = ""
         self._received.connect(self._finish)
         for path in sorted(self.folder.glob("*.json"), reverse=True):
@@ -460,7 +461,9 @@ class Annotations(QObject):
         view = self.parent()
         if not view.ready:
             return
-        key = self.current = f"{time.time_ns()}-{uuid.uuid4().hex}"
+        # Windows can return the same timestamp for consecutive drafts. Rows sort by key.
+        self._last_annotation_ns = max(time.time_ns(), self._last_annotation_ns + 1)
+        key = self.current = f"{self._last_annotation_ns}-{uuid.uuid4().hex}"
         android = self.session_android if self.group else view.android
         row = self.pending[key] = dict(key=key, x=x, y=y, level=0, project=self.unbound_project if android else self.project,
                                        group=self.group or key, platform="android" if android else "ios")
