@@ -7,10 +7,11 @@ from ddtool import agent_launch
 
 
 class AgentLaunchTests(unittest.TestCase):
-    def test_build_fix_prompt_appends_install_ask_instruction(self):
+    def test_build_fix_prompt_respects_install_setting(self):
         result = agent_launch.build_fix_prompt("请按编号修改 UI")
         self.assertIn("请按编号修改 UI", result)
-        self.assertIn("询问用户是否需要编译并安装", result)
+        self.assertIn("不安装到手机", result)
+        self.assertIn("adb -s demo install", agent_launch.build_fix_prompt("fix", "demo"))
         self.assertEqual(agent_launch.build_fix_prompt("   "), "")
 
     def test_detect_agents_uses_executable_lookup(self):

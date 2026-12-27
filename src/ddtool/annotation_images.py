@@ -20,7 +20,7 @@ def original_path(folder, row):
     return folder / name
 
 
-def image_for(folder, rows, key, original=False):
+def image_for(folder, rows, key, original=False, hotspots=None):
     row = next((r for r in rows if r["key"] == key), None)
     if row is None:
         raise ValueError("找不到标注")
@@ -33,7 +33,7 @@ def image_for(folder, rows, key, original=False):
     from ddtool.annotation_render import render
 
     group = [r for r in reversed(rows) if group_key(r) == group_key(row)]
-    return render(image, group)
+    return render(image, group, hotspots)
 
 
 def data_url(image):

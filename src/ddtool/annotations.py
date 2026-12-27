@@ -252,11 +252,15 @@ class Annotations(QObject):
         self.mcp_bridge = None
         self.agent_prefs_file = self.folder / "agent-prefs"
         self.project_dirs = {}
+        self.install_projects = set()
         self.last_agent = ""
         self._agents = []
         try:
             prefs = json.loads(self.agent_prefs_file.read_text(encoding="utf8"))
             if isinstance(prefs, dict):
+                projects = prefs.get("installProjects")
+                if isinstance(projects, list):
+                    self.install_projects = {k for k in projects if isinstance(k, str)}
                 dirs = prefs.get("projectDirs")
                 if isinstance(dirs, dict):
                     self.project_dirs = {k: v for k, v in dirs.items() if isinstance(k, str) and isinstance(v, str)}
@@ -322,6 +326,7 @@ class Annotations(QObject):
                     todo=sum(_project(r) == self.app and r["status"] == STATUSES[0] for r in self.rows), busy=bool(self.awaiting_groups) or any("note" in r for r in self.pending.values()),
                     apps=[dict(key=a, label=a) for a in dict.fromkeys(_project(r) for r in self.rows)],
                     rows=[dict(key=r["key"], number=f"#{r['number']:03d}", status=r["status"],
+                               x=r.get("x", .5), y=r.get("y", .5),
                                group=group_key(r), groupCount=counts[group_key(r)], project=_project(r),
                                platform=r.get("platform", "android"), imageUrl=thumbnail_url(self.folder, r),
                                history=r.get("history", []), label=r["note"], page=r["activity"] or "未知页面",
@@ -329,7 +334,8 @@ class Annotations(QObject):
                           for r in self.rows if _project(r) == self.app],
                     projectDir=self.project_dirs.get(self.app, ""),
                     agents=self._agents,
-                    lastAgent=self.last_agent,
+                    lastAgent=self.last_agent, installAfterFix=self.app in self.install_projects,
+                    installSerial=self._install_serial(),
                     nodes=draft.get("nodes", []), hint=draft.get("warning", "正在识别，可直接回车保存"))
 
     @Slot(int, int, result="QVariantList")
@@ -771,7 +777,8 @@ class Annotations(QObject):
             temp = self.agent_prefs_file.with_suffix(".tmp")
             temp.write_text(
                 json.dumps(
-                    {"projectDirs": self.project_dirs, "lastAgent": self.last_agent},
+                    {"projectDirs": self.project_dirs, "lastAgent": self.last_agent,
+                     "installProjects": sorted(self.install_projects)},
                     ensure_ascii=False,
                 ),
                 encoding="utf8",
@@ -799,8 +806,14 @@ class Annotations(QObject):
         self._save_agent_prefs()
         self.changed.emit()
 
-    @Slot(str, "QStringList", bool, result=bool)
-    def fixWithAgent(self, agent, keys=(), full=False):
+    def _install_serial(self):
+        view = self.parent()
+        if getattr(view, "android", False) and getattr(view, "ready", False):
+            return getattr(view, "device", "") or ""
+        return ""
+
+    @Slot(str, "QStringList", bool, str, result=bool)
+    def fixWithAgent(self, agent, keys=(), full=False, serial=""):
         selected = set(keys)
         rows = [
             r
@@ -810,6 +823,10 @@ class Annotations(QObject):
         ]
         if not rows:
             self.message = "没有可修复的标注"
+            self.changed.emit()
+            return False
+        if serial and (serial != self._install_serial() or any(r.get("platform") == "ios" for r in rows)):
+            self.message = "安装目标已变化或与标注不匹配，请重新打开一键修复"
             self.changed.emit()
             return False
         if not self._agents:
@@ -832,7 +849,7 @@ class Annotations(QObject):
                 self.changed.emit()
                 return False
         base = prompt(rows) if full else compact_prompt(rows)
-        task_content = build_fix_prompt(base)
+        task_content = build_fix_prompt(base, serial)
         try:
             task_file = write_task_file(self.folder, task_content)
             launch_agent_in_terminal(str(target["path"]), project_dir, task_file)
@@ -840,6 +857,10 @@ class Annotations(QObject):
             self.message = f"启动 {agent} 失败：{exc}"
             self.changed.emit()
             return False
+        if serial:
+            self.install_projects.add(self.app)
+        elif self._install_serial() and all(r.get("platform") != "ios" for r in rows):
+            self.install_projects.discard(self.app)
         self.last_agent = agent
         self._save_agent_prefs()
         self.message = f"已在终端启动 {agent} 修复 {len(rows)} 条标注"
@@ -884,6 +905,15 @@ class Annotations(QObject):
                 self.message = "修改保存失败，请检查磁盘后重试"
         self.changed.emit()
         return False
+
+    @Slot(str, result="QVariantMap")
+    def markedPreview(self, key):
+        hotspots = []
+        try:
+            image = image_for(self.folder, self.rows, key, hotspots=hotspots)
+            return dict(url=data_url(image), hotspots=hotspots)
+        except (ValueError, OSError):
+            return dict(url="", hotspots=[])
 
     @Slot(str, bool, result=str)
     def previewImage(self, key, original):

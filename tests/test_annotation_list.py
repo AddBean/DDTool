@@ -109,6 +109,7 @@ class AnnotationListTest(unittest.TestCase):
         self.assertFalse(self.warnings)
 
     def test_feedback_does_not_revert_a_newer_note(self):
+        self.click("markMore0")
         self.click("markEdit0")
         row = self.store.rows[1]
         self.store.edit(row, row["status"], "newer", "", "MCP")
@@ -120,6 +121,7 @@ class AnnotationListTest(unittest.TestCase):
         self.assertFalse(self.warnings)
 
     def test_conflicting_note_keeps_draft_and_shows_error(self):
+        self.click("markMore0")
         self.click("markEdit0")
         self.items()["markNote"].setProperty("text", "local draft")
         row = self.store.rows[1]
@@ -133,6 +135,7 @@ class AnnotationListTest(unittest.TestCase):
     def test_edit_in_narrow_window(self):
         self.window.resize(300, 530)
         QTest.qWait(30)
+        self.click("markMore0")
         self.click("markEdit0")
         form = self.items()
         self.assertEqual(form["markNote"].property("text"), "note 1")
@@ -149,4 +152,60 @@ class AnnotationListTest(unittest.TestCase):
         row = self.store.rows[1]
         self.assertEqual(row["note"], "revised")
         self.assertEqual(row["history"][-1]["comment"], "feedback")
+        self.assertFalse(self.warnings)
+
+    def test_filter_and_group_scope(self):
+        self.click("markFilter3")
+        self.assertFalse(self.items()["markAutoFix"].isEnabled())
+        self.assertFalse(self.items()["markCopy"].isEnabled())
+        self.click("markFilter6")
+        self.click("markGroup0")
+        history = self.window.findChild(QObject, "history")
+        self.assertEqual(history.property("total"), 2)
+        self.click("markFold0")
+        QTest.qWait(30)
+        self.assertNotIn("markStatus0", self.items())
+        self.assertEqual(history.property("total"), 2)
+        self.click("markCopy")
+        self.click("markPreview")
+        self.assertTrue(history.property("previewing"))
+        self.assertFalse(self.warnings)
+
+    def test_install_pins_device_and_saves_preference(self):
+        self.view.android = True
+        for row in self.store.rows:
+            row["platform"] = "android"
+        self.store.setProjectDir(str(self.root))
+        agents = [dict(name="Codex", installed=True, path="/demo/codex")]
+        with patch("ddtool.annotations.detect_agents", return_value=agents), \
+                patch("ddtool.annotations.launch_agent_in_terminal") as launch:
+            self.click("markAutoFix")
+            self.assertFalse(self.items()["markInstall"].property("checked"))
+            self.click("markInstall")
+            self.view.device = "other"
+            self.click("markAutoFixConfirm")
+            launch.assert_not_called()
+            self.view.device = "test"
+            self.click("markAutoFixConfirm")
+            launch.assert_called_once()
+            self.assertIn("adb -s test install", launch.call_args.args[-1].read_text())
+            self.assertIn(self.store.app, Annotations(self.view).install_projects)
+        self.assertFalse(self.warnings)
+
+    def test_tap_badge_outside_filter_locates_row(self):
+        from PySide6.QtCore import QPointF, Qt
+        hidden = self.store.rows[0]["key"]
+        badge = next(r for r in self.store.markedPreview(hidden)["hotspots"] if r["key"] == hidden)
+        self.click("markScreenshot0")
+        QTest.qWait(60)
+        picture = self.items()["markPicture"]
+        size = picture.property("sourceSize")
+        point = picture.mapToScene(QPointF(
+            (badge["x"] + badge["w"]/2) * picture.width()/size.width(),
+            (badge["y"] + badge["h"]/2) * picture.height()/size.height()))
+        QTest.mouseClick(self.window, Qt.LeftButton, pos=point.toPoint())
+        QTest.qWait(30)
+        history = self.window.findChild(QObject, "history")
+        self.assertEqual(history.property("locatedKey"), hidden)
+        self.assertEqual(history.property("filterIndex"), len(self.store.state["statuses"]))
         self.assertFalse(self.warnings)

@@ -6,6 +6,8 @@ import QtQuick.Dialogs
 Basic.Popup {
     id: preview
     required property var store
+    signal located(string memberKey)
+    readonly property var marked: key ? store.markedPreview(key) : null
     property string key: ""
     property bool original: false
     property string message: ""
@@ -78,8 +80,22 @@ Basic.Popup {
                 }
                 Image {
                     id: picture
+                    objectName: "markPicture"
                     anchors.centerIn: parent
-                    source: preview.key ? preview.store.previewImage(preview.key, preview.original) : ""
+                    source: preview.original && preview.key ? preview.store.previewImage(preview.key, true) : (preview.marked?.url || "")
+                    TapHandler {
+                        enabled: !preview.original && picture.status === Image.Ready
+                        onTapped: point => {
+                            const x = point.position.x * picture.sourceSize.width / picture.width
+                            const y = point.position.y * picture.sourceSize.height / picture.height
+                            const hit = preview.marked.hotspots.find(r =>
+                                x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+                            if (hit) {
+                                preview.located(hit.key)
+                                preview.close()
+                            }
+                        }
+                    }
                     cache: false
                     readonly property real fit: status === Image.Ready ? Math.min(view.width / sourceSize.width, view.height / sourceSize.height) : 0
                     width: sourceSize.width * fit * view.zoom

@@ -20,13 +20,6 @@ AGENTS: tuple[tuple[str, str], ...] = (
     ("Cursor", "agent"),
 )
 
-INSTALL_ASK_INSTRUCTION = (
-    "修改完成后，在将已改完的标注通过 MCP 回写为「待验证」后，"
-    "请先询问用户是否需要编译并安装到当前手机设备；"
-    "得到用户确认后再执行构建和安装（如 `./gradlew installDebug` 或调用豆荚 MCP `device` 安装 APK），"
-    "若构建或安装失败请说明原因。"
-)
-
 _MAX_TASK_FILES = 20
 
 
@@ -92,11 +85,18 @@ def detect_agents() -> list[dict[str, object]]:
     return items
 
 
-def build_fix_prompt(base_prompt: str) -> str:
+def build_fix_prompt(base_prompt: str, serial: str = "") -> str:
     text = base_prompt.strip()
     if not text:
         return ""
-    return f"{text}\n\n{INSTALL_ASK_INSTRUCTION}\n"
+    instruction = "仅修改代码，不安装到手机。"
+    if serial:
+        instruction = (
+            f"用户已选择修完后编译并安装，仅允许安装到 Android 设备 {serial}。"
+            f"确认设备在线后用 adb -s {shlex.quote(serial)} install -r 安装本次构建的调试 APK。"
+            "禁止使用未指定设备的安装命令。设备不可用、项目不匹配或构建失败时停止安装并说明原因，不要换设备。"
+        )
+    return f"{text}\n\n将已修复的标注通过 MCP 回写为「待验证」。{instruction}\n"
 
 
 def write_task_file(folder: Path, content: str) -> Path:
@@ -121,7 +121,7 @@ def write_task_file(folder: Path, content: str) -> Path:
 def short_instruction(task_file: Path) -> str:
     return (
         f"请阅读并严格按照文件 {task_file} 中的 UI 标注要求修改当前项目代码，"
-        "改完后按文件中的说明通过豆荚 MCP 回写标注状态，并询问用户是否编译安装到手机。"
+        "改完后按文件中的说明通过豆荚 MCP 回写标注状态，并遵循任务中的安装设置。"
     )
 
 

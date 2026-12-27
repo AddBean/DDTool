@@ -262,7 +262,7 @@ def _draw_mark(painter, target, auto_rect, click, box, pad, badge):
         painter.drawEllipse(click, radius, radius)
 
 
-def render(image: QImage, rows) -> QImage:
+def render(image: QImage, rows, hotspots=None) -> QImage:
     """Paint a group on a fresh image; only a running GUI application is required."""
     if image.isNull() or not rows:
         return image.copy()
@@ -280,6 +280,11 @@ def render(image: QImage, rows) -> QImage:
         auto_rects.append(_auto_rect(image, row))
 
     size, cards, leaders, badges = _layout(image, rows, marks, font, pad, len(rows) > 4)
+    if hotspots is not None:
+        for row, (_, badge), (_, card), (target, click, _) in zip(rows, badges, cards, marks):
+            for rect in (badge, card, target or _expand(QRect(click, click), pad)):
+                hotspots.append(dict(key=row["key"], x=rect.x(), y=rect.y(),
+                                     w=rect.width(), h=rect.height()))
     result = QImage(size, QImage.Format_ARGB32_Premultiplied)
     result.fill(QColor("#e8edf4"))
     with QPainter(result) as painter:
