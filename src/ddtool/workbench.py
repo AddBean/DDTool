@@ -53,6 +53,7 @@ class Workbench(QObject):
     actionsChanged = Signal()
     activityChanged = Signal()
     preferencesChanged = Signal()
+    islandChanged = Signal()
     powerChanged = Signal()
     busyChanged = Signal()
     latestChanged = Signal()
@@ -137,6 +138,7 @@ class Workbench(QObject):
         self.monitor.triggered.connect(self._trigger)
         self._last_event = {}
         self.actionsChanged.connect(self.trayChanged.emit)
+        self.actionsChanged.connect(self.dashboardChanged)
         self.refresh_actions()
 
     @Property("QVariantList", notify=actionsChanged)
@@ -588,6 +590,30 @@ class Workbench(QObject):
         options = [{"key": key, "label": name} for key, (name, _) in tray_options.TOOLS.items()]
         return options + [{"key": "action:" + a.id, "label": actions.action_full_path(a)}
                           for a in self._actions if not a.command.startswith("ddtool:")]
+
+    @Property(str, notify=islandChanged)
+    def islandMode(self):
+        mode = self._settings.value("island/mode", "local")
+        return mode if mode in ("local", "off") or (sys.platform == "darwin" and mode in ("remote", "touch")) else "local"
+
+    @Property(str, notify=islandChanged)
+    def islandStyle(self):
+        return self._settings.value("island/style", "pearl" if sys.platform == "win32" else "ink")
+
+    @Slot(str, str)
+    def configureIsland(self, mode, style):
+        if mode not in ("local", "remote", "touch", "off") or style not in ("ink", "pearl", "pine"):
+            return
+        self._settings.setValue("island/mode", mode)
+        self._settings.setValue("island/style", style)
+        self.islandChanged.emit()
+
+    @Property("QVariantList", notify=dashboardChanged)
+    def islandActions(self):
+        items = {a.id: {"key": a.id, "name": a.name, "group": a.menu_path or "快捷指令"}
+                 for a in self._actions}
+        keys = [*self.favorites, *(r["key"] for r in self.recent), *items]
+        return [items[key] for key in dict.fromkeys(keys) if key in items]
 
     @Property("QStringList", notify=trayChanged)
     def trayPins(self):

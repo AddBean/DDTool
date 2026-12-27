@@ -165,6 +165,56 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge.resetTrayPins()
         self.assertEqual(self.bridge.trayPins, defaults)
 
+    def test_top_menu_preferences_and_favorites(self):
+        self.bridge.configureIsland("off", "pine")
+        self.assertEqual(self.bridge.islandMode, "off")
+        self.assertEqual(self.bridge.islandStyle, "pine")
+        self.bridge.configureIsland("local", "pearl")
+        self.assertEqual(self.bridge.islandMode, "local")
+        items = self.bridge.islandActions
+        self.assertEqual(items[0]["key"], self.bridge.favorites[0])
+        self.assertEqual(len(items), len(self.bridge.actionItems))
+
+    def test_hidden_top_edge_and_command_launch(self):
+        from ddtool.island import Island
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from PySide6.QtCore import QEvent, QPoint, Qt, QObject
+        from PySide6.QtTest import QTest
+        if self.app.platformName() == "cocoa":
+            self.skipTest("Windows layout uses the offscreen plugin in CI")
+        desktop = SimpleNamespace(app=self.app, bridge=self.bridge, _run_tool=Mock(), _rebuild_menu=Mock())
+        panel = Island(desktop)
+        try:
+            self.assertFalse(panel.panel.isVisible())
+            with patch("ddtool.island.QCursor") as cursor:
+                cursor.pos.return_value = QPoint(self.app.primaryScreen().geometry().center().x(), 0)
+                panel.edge()
+                self.assertFalse(panel.panel.isVisible())
+                panel.edge()
+                self.assertTrue(panel.panel.isVisible())
+                cursor.pos.return_value = panel.panel.geometry().center()
+                body = panel.panel.findChild(QObject, "topMenuBody")
+                for _ in range(100):
+                    if body.property("enabled"):
+                        break
+                    QTest.qWait(20)
+                self.assertTrue(body.property("enabled"))
+                QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(270, 194))
+                self.assertEqual(panel.panel.property("page"), 3)
+                QTest.qWait(150)
+                QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(82, 71))
+                desktop._run_tool.assert_called_once_with("action:" + self.bridge.favorites[0])
+                self.assertFalse(panel.panel.isVisible())
+                self.bridge.configureIsland("off", "ink")
+                self.assertFalse(panel.poll.isActive())
+                QTest.qWait(10)
+        finally:
+            panel.close()
+            self.app.sendPostedEvents(panel.engine, QEvent.DeferredDelete)
+            panel.deleteLater()
+            self.app.sendPostedEvents(panel, QEvent.DeferredDelete)
+
     def test_tray_menu_dispatch(self):
         from unittest.mock import Mock
         from ddtool.tray_menu import TrayMenu, TrayStyle

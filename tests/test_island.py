@@ -53,3 +53,13 @@ class IslandTests(unittest.TestCase):
             self.assertFalse(Island.zoom(panel, True))
             post.assert_not_called()
             panel.message.emit.assert_called_once()
+
+
+class HotEdgeTests(unittest.TestCase):
+    def test_trigger_uses_top_center_of_each_screen(self):
+        from ddtool.island import in_hot_edge
+        from PySide6.QtCore import QRect, QPoint
+        screen = QRect(-1920, -250, 1920, 1080)
+        self.assertTrue(in_hot_edge(screen, QPoint(-960, -250)))
+        self.assertFalse(in_hot_edge(screen, QPoint(-960, -240)))
+        self.assertFalse(in_hot_edge(screen, QPoint(-1900, -250)))

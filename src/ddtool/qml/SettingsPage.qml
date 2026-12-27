@@ -57,6 +57,45 @@ Basic.ScrollView {
         }
     }
     Rectangle {
+        visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
+        Layout.fillWidth: true
+        Layout.preferredHeight: topMenu.implicitHeight + 34
+        color: Theme.panel
+        border.color: Theme.line
+        radius: 10
+        ColumnLayout {
+            id: topMenu
+            anchors.fill: parent
+            anchors.margins: 17
+            spacing: 10
+            Text { text: "顶部菜单"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Toggle {
+                text: "启用顶部菜单"
+                checked: workbench.islandMode !== "off"
+                onToggled: workbench.configureIsland(checked ? "local" : "off", workbench.islandStyle)
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Theme.muted; font.pixelSize: 12
+                text: (Qt.platform.os === "windows" ? "鼠标在屏幕顶部中央短暂停留即可展开，移开后完全隐藏。" : "悬停刘海展开，远程模式可从菜单栏切换。") + "指令页优先展示收藏和最近使用的操作。"
+            }
+            RowLayout {
+                enabled: workbench.islandMode !== "off"
+                Text { Layout.preferredWidth: 70; text: "菜单样式"; color: Theme.muted }
+                Repeater {
+                    model: [{key:"ink", label:"墨黑"}, {key:"pine", label:"松绿"}, {key:"pearl", label:"珍珠白"}]
+                    WorkButton {
+                        required property var modelData
+                        text: modelData.label
+                        primary: workbench.islandStyle === modelData.key
+                        onClicked: workbench.configureIsland(workbench.islandMode, modelData.key)
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: storage.implicitHeight + 34
         color: Theme.panel

@@ -106,7 +106,7 @@ class Desktop:
             self.bridge.hotkeyRecordingChanged.connect(self._pause_hotkeys)
         except OSError:
             self.hotkeys = None
-        if sys.platform == "darwin" and app.platformName() == "cocoa":
+        if app.platformName() in ("cocoa", "windows"):
             try:
                 from ddtool.island import Island
                 self.island = Island(self)

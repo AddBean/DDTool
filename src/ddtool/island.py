@@ -1,13 +1,18 @@
-"""macOS notch panel. Only imported by the Cocoa desktop."""
+"""Shared top panel with native macOS positioning and a hidden Windows hot edge."""
+import sys
 from pathlib import Path
 
-import AppKit as NS
-import objc
-from PySide6.QtCore import QObject, Property, QSettings, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+if sys.platform == "darwin":
+    import AppKit as NS
+    import objc
+from PySide6.QtCore import QObject, Property, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
-from ddtool.config import get_config_dir
+
+def in_hot_edge(rect, point):
+    return rect.top() <= point.y() < rect.top() + 4 and abs(point.x() - rect.center().x()) <= 100
+
 
 MODES = ("本机刘海", "电脑远程", "手机远程", "关闭")
 
@@ -58,8 +63,9 @@ class Island(QObject):
         super().__init__(desktop.app)
         self.desktop = desktop
         desktop.bridge.powerChanged.connect(self.changed)
-        self.settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.IniFormat)
-        self.mode = self.settings.value("island/mode", "local")
+        self.windows = desktop.app.platformName() != "cocoa"
+        self.mode = desktop.bridge.islandMode
+        desktop.bridge.islandChanged.connect(self.configure)
         self.targets = []
         self.engine = QQmlApplicationEngine(self)
         context = self.engine.rootContext()
@@ -68,6 +74,29 @@ class Island(QObject):
         context.setContextProperty("mirrorView", desktop.bridge.mirror_view)
         self.engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Island.qml")))
         self.panel = self.engine.rootObjects()[0]
+        if self.windows:
+            self.panel.setProperty("windows", True)
+            self.poll = QTimer(self, interval=80, timeout=self.edge)
+            self.hover_screen = None
+            self.edge_armed = True
+            self.panel.openedChanged.connect(self.visibility)
+        else:
+            self.setup_mac()
+        self.panel.widthChanged.connect(self.position)
+        self.panel.heightChanged.connect(self.position)
+        self.refresh = QTimer(self, singleShot=True, interval=180, timeout=self.layout)
+        desktop.app.screenAdded.connect(self.watch)
+        desktop.app.screenRemoved.connect(self.refresh.start)
+        desktop.app.primaryScreenChanged.connect(self.refresh.start)
+        for screen in desktop.app.screens():
+            screen.geometryChanged.connect(self.refresh.start)
+        self.monitors = []
+        if not self.windows:
+            self.panel.openedChanged.connect(self.monitor)
+        self.layout()
+        desktop.app.aboutToQuit.connect(self.close)
+
+    def setup_mac(self):
         view = objc.objc_object(c_void_p=int(self.panel.winId()))
         self.native = view.window()
         self.native.setHasShadow_(False)
@@ -76,24 +105,51 @@ class Island(QObject):
         self.native.setCollectionBehavior_(NS.NSWindowCollectionBehaviorCanJoinAllSpaces |
                                            NS.NSWindowCollectionBehaviorFullScreenAuxiliary |
                                            NS.NSWindowCollectionBehaviorIgnoresCycle)
-        self.panel.widthChanged.connect(self.position)
-        self.panel.heightChanged.connect(self.position)
-        self.refresh = QTimer(self, singleShot=True, interval=180, timeout=self.layout)
-        desktop.app.screenAdded.connect(self.watch)
-        desktop.app.screenRemoved.connect(self.refresh.start)
-        desktop.app.primaryScreenChanged.connect(self.refresh.start)
-        for screen in desktop.app.screens():
-            self.watch(screen)
-        self.monitors = []
-        self.panel.openedChanged.connect(self.monitor)
-        self.layout()
-        desktop.app.aboutToQuit.connect(self.close)
+
+    def visibility(self):
+        if not self.panel.property("opened"):
+            self.panel.hide()
+
+    def edge(self):
+        point = QCursor.pos()
+        if self.panel.isVisible():
+            if not self.panel.geometry().contains(point):
+                if self.desktop.app.mouseButtons() != Qt.NoButton:
+                    self.panel.dismiss()
+                elif not self.panel.property("pinned"):
+                    self.outside_ticks += 1
+                    if self.outside_ticks >= 5:
+                        self.panel.dismiss()
+            else:
+                self.outside_ticks = 0
+            return
+        screen = self.desktop.app.screenAt(point)
+        if not screen or not in_hot_edge(screen.geometry(), point) or self.desktop.app.mouseButtons() != Qt.NoButton:
+            self.hover_screen = None
+            self.edge_armed = True
+        elif self.edge_armed:
+            if self.hover_screen == screen:
+                self.edge_armed = False
+                self.show_windows(screen)
+            else:
+                self.hover_screen = screen
+
+    def show_windows(self, screen):
+        self.outside_ticks = 0
+        self.panel.setScreen(screen)
+        self.panel.setProperty("opened", True)
+        self.position()
+        self.panel.show()
+        self.panel.raise_()
 
     def watch(self, screen):
         screen.geometryChanged.connect(self.refresh.start)
         self.refresh.start()
 
     def menu(self, menu):
+        if self.windows:
+            menu.addAction(self.desktop._icon("panel-left"), "顶部菜单设置", lambda: self.desktop.show("settings"))
+            return
         group = menu.group(self.desktop._icon("panel-left"), "灵动岛")
         for key, title in zip(("local", "remote", "touch", "off"), MODES):
             action = group.addAction(("✓  " if self.mode == key else "　 ") + title)
@@ -101,15 +157,26 @@ class Island(QObject):
 
     @Slot(str)
     def select(self, mode):
-        self.mode = mode
-        self.settings.setValue("island/mode", mode)
-        self.layout()
-        if mode != "off":
+        self.desktop.bridge.configureIsland(mode, self.desktop.bridge.islandStyle)
+        if mode != "off" and not self.windows:
             self.panel.setProperty("opened", True)
+
+    def configure(self):
+        self.mode = self.desktop.bridge.islandMode
+        self.layout()
         QTimer.singleShot(0, self.desktop._rebuild_menu)
 
     def layout(self):
         self.panel.dismiss()
+        if self.windows:
+            self.edge_armed = True
+            self.poll.stop()
+            self.hover_screen = None
+            self.panel.hide()
+            self.panel.setProperty("cutHeight", 36)
+            if self.mode != "off":
+                self.poll.start()
+            return
         if self.mode == "off":
             self.panel.hide()
             return
@@ -128,6 +195,12 @@ class Island(QObject):
         self.position()
 
     def position(self):
+        if self.windows:
+            screen = self.panel.screen()
+            if screen:
+                area = screen.geometry()
+                self.panel.setPosition(area.center().x() - self.panel.width() // 2, area.top())
+            return
         if not hasattr(self, "screen"):
             return
         frame = self.screen.frame()
@@ -156,6 +229,8 @@ class Island(QObject):
 
     def close(self):
         self.refresh.stop()
+        if self.windows:
+            self.poll.stop()
         self.panel.dismiss()
         self.panel.hide()
         self.engine.deleteLater()
@@ -218,7 +293,9 @@ class Island(QObject):
     @Slot(str)
     def run(self, tool):
         bridge = self.desktop.bridge
-        if tool == "guard":
+        if tool == "settings":
+            self.desktop.show("settings")
+        elif tool == "guard":
             if bridge.powerActive:
                 bridge.stopPower()
             else:
