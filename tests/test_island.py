@@ -63,3 +63,18 @@ class HotEdgeTests(unittest.TestCase):
         self.assertTrue(in_hot_edge(screen, QPoint(-960, -250)))
         self.assertFalse(in_hot_edge(screen, QPoint(-960, -240)))
         self.assertFalse(in_hot_edge(screen, QPoint(-1900, -250)))
+
+    def test_edges_on_offset_display_with_reserved_space(self):
+        from ddtool.island import in_hot_edge, panel_origin
+        from PySide6.QtCore import QRect, QPoint
+        screen = QRect(-1920, -250, 1920, 1080)
+        area = screen.adjusted(10, 20, -30, -40)
+        for edge, point, origin in [
+            ("left", QPoint(-1920, 290), (-1910, 80)),
+            ("right", QPoint(-1, 290), (-330, 80)),
+            ("top", QPoint(-960, -250), (-1120, -230)),
+            ("bottom", QPoint(-960, 829), (-1120, 390)),
+        ]:
+            self.assertTrue(in_hot_edge(screen, point, edge))
+            self.assertFalse(in_hot_edge(screen, screen.topLeft(), edge))
+            self.assertEqual(panel_origin(area, 300, 400, edge), origin)

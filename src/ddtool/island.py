@@ -1,4 +1,4 @@
-"""Shared top panel with native macOS positioning and a hidden Windows hot edge."""
+"""Screen edge menu and native macOS notch panel."""
 import sys
 from pathlib import Path
 
@@ -10,11 +10,27 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 
-def in_hot_edge(rect, point):
-    return rect.top() <= point.y() < rect.top() + 4 and abs(point.x() - rect.center().x()) <= 100
+def in_hot_edge(rect, point, edge="top"):
+    if not rect.contains(point):
+        return False
+    if edge in ("left", "right"):
+        x = rect.left() if edge == "left" else rect.right()
+        return abs(point.x() - x) < 4 and abs(point.y() - rect.center().y()) <= 100
+    y = rect.top() if edge == "top" else rect.bottom()
+    return abs(point.y() - y) < 4 and abs(point.x() - rect.center().x()) <= 100
 
 
-MODES = ("本机刘海", "电脑远程", "手机远程", "关闭")
+def panel_origin(area, width, height, edge):
+    x = area.left() + (area.width() - width) // 2
+    y = area.top() + (area.height() - height) // 2
+    if edge in ("left", "right"):
+        x = area.left() if edge == "left" else area.right() + 1 - width
+    else:
+        y = area.top() if edge == "top" else area.bottom() + 1 - height
+    return x, y
+
+
+MODES = ("本机菜单", "电脑远程", "手机远程", "关闭")
 
 
 def screen_metrics(screen):
@@ -74,13 +90,10 @@ class Island(QObject):
         context.setContextProperty("mirrorView", desktop.bridge.mirror_view)
         self.engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Island.qml")))
         self.panel = self.engine.rootObjects()[0]
-        if self.windows:
-            self.panel.setProperty("windows", True)
-            self.poll = QTimer(self, interval=80, timeout=self.edge)
-            self.hover_screen = None
-            self.edge_armed = True
-            self.panel.openedChanged.connect(self.visibility)
-        else:
+        self.panel.setProperty("windows", self.windows)
+        self.poll = QTimer(self, interval=80, timeout=self.edge)
+        self.panel.openedChanged.connect(self.visibility)
+        if not self.windows:
             self.setup_mac()
         self.panel.widthChanged.connect(self.position)
         self.panel.heightChanged.connect(self.position)
@@ -107,13 +120,15 @@ class Island(QObject):
                                            NS.NSWindowCollectionBehaviorIgnoresCycle)
 
     def visibility(self):
-        if not self.panel.property("opened"):
+        if self.poll.isActive() and not self.panel.property("opened"):
             self.panel.hide()
 
     def edge(self):
         point = QCursor.pos()
         if self.panel.isVisible():
-            if not self.panel.geometry().contains(point):
+            screen = self.panel.screen()
+            on_trigger = screen and in_hot_edge(screen.geometry(), point, self.side)
+            if not on_trigger and not self.panel.geometry().contains(point):
                 if self.desktop.app.mouseButtons() != Qt.NoButton:
                     self.panel.dismiss()
                 elif not self.panel.property("pinned"):
@@ -124,17 +139,17 @@ class Island(QObject):
                 self.outside_ticks = 0
             return
         screen = self.desktop.app.screenAt(point)
-        if not screen or not in_hot_edge(screen.geometry(), point) or self.desktop.app.mouseButtons() != Qt.NoButton:
+        if not screen or not in_hot_edge(screen.geometry(), point, self.side) or self.desktop.app.mouseButtons() != Qt.NoButton:
             self.hover_screen = None
             self.edge_armed = True
         elif self.edge_armed:
             if self.hover_screen == screen:
                 self.edge_armed = False
-                self.show_windows(screen)
+                self.show_edge(screen)
             else:
                 self.hover_screen = screen
 
-    def show_windows(self, screen):
+    def show_edge(self, screen):
         self.outside_ticks = 0
         self.panel.setScreen(screen)
         self.panel.setProperty("opened", True)
@@ -148,7 +163,7 @@ class Island(QObject):
 
     def menu(self, menu):
         if self.windows:
-            menu.addAction(self.desktop._icon("panel-left"), "顶部菜单设置", lambda: self.desktop.show("settings"))
+            menu.addAction(self.desktop._icon("panel-left"), "边缘菜单设置", lambda: self.desktop.show("settings"))
             return
         group = menu.group(self.desktop._icon("panel-left"), "灵动岛")
         for key, title in zip(("local", "remote", "touch", "off"), MODES):
@@ -158,7 +173,7 @@ class Island(QObject):
     @Slot(str)
     def select(self, mode):
         self.desktop.bridge.configureIsland(mode, self.desktop.bridge.islandStyle)
-        if mode != "off" and not self.windows:
+        if mode != "off" and not self.windows and not self.poll.isActive():
             self.panel.setProperty("opened", True)
 
     def configure(self):
@@ -168,14 +183,18 @@ class Island(QObject):
 
     def layout(self):
         self.panel.dismiss()
-        if self.windows:
+        self.poll.stop()
+        self.side = self.desktop.bridge.islandEdge
+        use_edge = self.mode == "local" and self.side != "notch"
+        self.panel.setProperty("edge", self.side if use_edge else "")
+        self.panel.setProperty("mode", self.mode)
+        if use_edge:
+            self.panel.setProperty("page", 0)
             self.edge_armed = True
-            self.poll.stop()
             self.hover_screen = None
             self.panel.hide()
             self.panel.setProperty("cutHeight", 36)
-            if self.mode != "off":
-                self.poll.start()
+            self.poll.start()
             return
         if self.mode == "off":
             self.panel.hide()
@@ -189,17 +208,16 @@ class Island(QObject):
         self.center, width, height = screen_metrics(self.screen)
         self.panel.setProperty("cutWidth", int(width))
         self.panel.setProperty("cutHeight", int(height))
-        self.panel.setProperty("mode", self.mode)
         self.panel.setProperty("page", 0 if self.mode == "local" else 1)
         self.panel.show()
         self.position()
 
     def position(self):
-        if self.windows:
+        if self.poll.isActive():
             screen = self.panel.screen()
             if screen:
-                area = screen.geometry()
-                self.panel.setPosition(area.center().x() - self.panel.width() // 2, area.top())
+                self.panel.setPosition(*panel_origin(screen.availableGeometry(), self.panel.width(),
+                                                     self.panel.height(), self.side))
             return
         if not hasattr(self, "screen"):
             return
@@ -229,8 +247,7 @@ class Island(QObject):
 
     def close(self):
         self.refresh.stop()
-        if self.windows:
-            self.poll.stop()
+        self.poll.stop()
         self.panel.dismiss()
         self.panel.hide()
         self.engine.deleteLater()

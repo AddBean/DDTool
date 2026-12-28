@@ -206,6 +206,21 @@ class WorkbenchTests(unittest.TestCase):
                 QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(82, 71))
                 desktop._run_tool.assert_called_once_with("action:" + self.bridge.favorites[0])
                 self.assertFalse(panel.panel.isVisible())
+                screen = self.app.primaryScreen().geometry()
+                for edge, point in [("left", QPoint(screen.left(), screen.center().y())),
+                                    ("right", QPoint(screen.right(), screen.center().y())),
+                                    ("bottom", QPoint(screen.center().x(), screen.bottom()))]:
+                    self.bridge.setIslandEdge(edge)
+                    cursor.pos.return_value = point
+                    panel.edge()
+                    panel.edge()
+                    self.assertTrue(panel.panel.isVisible())
+                    self.assertEqual(panel.panel.width() < panel.panel.height(), edge != "bottom")
+                    self.assertTrue(panel.panel.geometry().contains(point))
+                    if edge == "left":
+                        QTest.qWait(180)
+                        QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(318, 190))
+                        self.assertEqual(panel.panel.property("page"), 3)
                 self.bridge.configureIsland("off", "ink")
                 self.assertFalse(panel.poll.isActive())
                 QTest.qWait(10)

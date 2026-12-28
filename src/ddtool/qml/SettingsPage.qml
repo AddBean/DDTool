@@ -68,9 +68,9 @@ Basic.ScrollView {
             anchors.fill: parent
             anchors.margins: 17
             spacing: 10
-            Text { text: "顶部菜单"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Text { text: "边缘菜单"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
             Toggle {
-                text: "启用顶部菜单"
+                text: "启用边缘菜单"
                 checked: workbench.islandMode !== "off"
                 onToggled: workbench.configureIsland(checked ? "local" : "off", workbench.islandStyle)
             }
@@ -78,7 +78,23 @@ Basic.ScrollView {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Theme.muted; font.pixelSize: 12
-                text: (Qt.platform.os === "windows" ? "鼠标在屏幕顶部中央短暂停留即可展开，移开后完全隐藏。" : "悬停刘海展开，远程模式可从菜单栏切换。") + "指令页优先展示收藏和最近使用的操作。"
+                text: workbench.islandMode === "remote" || workbench.islandMode === "touch"
+                      ? "当前为远程模式，选择触发位置将切回本机菜单。"
+                      : workbench.islandEdge === "notch" ? "悬停刘海展开，远程模式可从菜单栏切换。"
+                      : "鼠标在所选边缘中央短暂停留即可展开，移开自动隐藏。上下横排，左右竖排。"
+            }
+            RowLayout {
+                enabled: workbench.islandMode !== "off"
+                Text { Layout.preferredWidth: 70; text: "触发位置"; color: Theme.muted }
+                Repeater {
+                    model: (Qt.platform.os === "osx" ? ["notch"] : []).concat(["top","bottom","left","right"])
+                    WorkButton {
+                        required property string modelData
+                        text: ({notch:"刘海", top:"上方", bottom:"下方", left:"左侧", right:"右侧"})[modelData]
+                        primary: workbench.islandEdge === modelData
+                        onClicked: workbench.setIslandEdge(modelData)
+                    }
+                }
             }
             RowLayout {
                 enabled: workbench.islandMode !== "off"

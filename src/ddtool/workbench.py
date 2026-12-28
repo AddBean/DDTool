@@ -597,6 +597,19 @@ class Workbench(QObject):
         return mode if mode in ("local", "off") or (sys.platform == "darwin" and mode in ("remote", "touch")) else "local"
 
     @Property(str, notify=islandChanged)
+    def islandEdge(self):
+        default = "notch" if QGuiApplication.platformName() == "cocoa" else "top"
+        edge = self._settings.value("island/edge", default)
+        return edge if edge in ("top", "bottom", "left", "right") else default
+
+    @Slot(str)
+    def setIslandEdge(self, edge):
+        if edge not in ("top", "bottom", "left", "right", "notch"):
+            return
+        self._settings.setValue("island/edge", edge)
+        self.configureIsland("local", self.islandStyle)
+
+    @Property(str, notify=islandChanged)
     def islandStyle(self):
         return self._settings.value("island/style", "pearl" if sys.platform == "win32" else "ink")
 

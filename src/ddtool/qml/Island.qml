@@ -17,6 +17,9 @@ Window {
     readonly property bool touch: mode === "touch"
     readonly property bool activeTask: workbench.powerActive || mirrorView.active || mirrorView.recording
     readonly property int narrow: cutWidth + (activeTask ? 124 : 0)
+    property string edge: ""
+    readonly property bool edgeMenu: edge !== ""
+    readonly property bool vertical: edge === "left" || edge === "right"
     property bool windows: Qt.platform.os === "windows"
     readonly property bool light: workbench.islandStyle === "pearl"
     readonly property bool pine: workbench.islandStyle === "pine"
@@ -30,8 +33,8 @@ Window {
     readonly property color line: light ? "#1706283e" : "#13ffffff"
     readonly property var tabs: windows ? [0,3,4,5] : [0,3,1,2,5]
     readonly property int bar: touch ? 48 : cutHeight
-    width: touch ? (opened ? 352 : 54) : (opened ? 620 : narrow)
-    height: touch ? (opened ? 298 : 64) : bar + (opened ? 178 : 0)
+    width: vertical ? 362 : touch ? (opened ? 352 : 54) : (opened ? 620 : narrow)
+    height: vertical ? 422 : touch ? (opened ? 298 : 64) : bar + (opened ? 178 : 0)
 
     function dismiss() {
         feedback.visible = false
@@ -91,7 +94,7 @@ Window {
     Timer { id: leave; interval: 420; onTriggered: if (!root.pinned) root.dismiss() }
     HoverHandler {
         onHoveredChanged: {
-            if (root.windows || root.mode !== "local") return
+            if (root.edgeMenu || root.mode !== "local") return
             if (hovered) {
                 leave.stop()
                 if (!root.opened) enter.restart()
@@ -111,7 +114,7 @@ Window {
         property bool compact: false
         signal clicked()
         radius: compact ? 11 : 18
-        color: hit.containsMouse ? (headerButton && !root.windows && !root.touch ? "#303033" : root.hover) : compact ? "transparent" : root.card
+        color: hit.containsMouse ? (headerButton && !root.edgeMenu && !root.touch ? "#303033" : root.hover) : compact ? "transparent" : root.card
         border.color: compact ? "transparent" : root.line
         scale: hit.pressed ? 0.95 : 1
         Behavior on scale { NumberAnimation { duration: 90 } }
@@ -128,7 +131,7 @@ Window {
                     anchors.centerIn: parent
                     name: tile.glyph
                     size: tile.compact ? 19 : 22
-                    tint: tile.headerButton && !root.touch && !root.windows ? (tile.lit ? "#76ebaa" : "white") : tile.lit ? root.mint : root.ink
+                    tint: tile.headerButton && !root.touch && !root.edgeMenu ? (tile.lit ? "#76ebaa" : "white") : tile.lit ? root.mint : root.ink
                 }
             }
             Text {
@@ -178,18 +181,21 @@ Window {
     }
     Rectangle {
         id: shell
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: root.opened ? (root.touch ? 352 : 600) : root.width
-        height: root.touch ? root.height : root.bar + (root.opened ? 134 : 0)
-        color: root.touch || root.windows ? root.base : "black"
-        border.color: root.windows || root.touch ? root.line : "transparent"
+        x: root.vertical ? (root.edge === "left" ? 0 : root.width - width) : (root.width - width) / 2
+        y: root.edge === "bottom" ? root.height - height : 0
+        width: root.vertical ? 268 : root.opened ? (root.touch ? 352 : 600) : root.width
+        height: root.vertical || root.touch ? root.height : root.bar + (root.opened ? 134 : 0)
+        color: root.touch || root.edgeMenu ? root.base : "black"
+        border.color: root.edgeMenu || root.touch ? root.line : "transparent"
         radius: root.opened ? 26 : root.touch ? 24 : 12
-        topLeftRadius: root.touch ? radius : 0
-        topRightRadius: topLeftRadius
-        Behavior on width { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
-        Behavior on height { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        topLeftRadius: root.touch || root.edge === "bottom" || root.edge === "right" ? radius : 0
+        topRightRadius: root.touch || root.edge === "bottom" || root.edge === "left" ? radius : 0
+        bottomLeftRadius: root.edge === "bottom" || root.edge === "left" ? 0 : radius
+        bottomRightRadius: root.edge === "bottom" || root.edge === "right" ? 0 : radius
+        Behavior on width { enabled: !root.edgeMenu; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+        Behavior on height { enabled: !root.edgeMenu; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
         Rectangle {
-            visible: !root.windows && !root.touch && root.opened && (root.light || root.pine)
+            visible: !root.edgeMenu && !root.touch && root.opened && (root.light || root.pine)
             y: root.bar
             width: parent.width
             height: Math.max(0,parent.height - y)
@@ -197,7 +203,7 @@ Window {
             bottomLeftRadius: 25; bottomRightRadius: 25
         }
         Repeater {
-            model: root.windows || root.touch || !root.opened ? 0 : 2
+            model: root.edgeMenu || root.touch || !root.opened ? 0 : 2
             Canvas {
                 required property int index
                 width: 10; height: 10
@@ -226,12 +232,12 @@ Window {
                 x: 16; anchors.verticalCenter: parent.verticalCenter
                 visible: root.touch || root.opened || root.activeTask
                 name: root.touch || root.opened ? "panel-left" : workbench.powerActive ? "shield" : "smartphone"
-                size: root.touch ? 22 : 16; tint: root.touch || root.windows ? root.mint : "#76ebaa"
+                size: root.touch ? 22 : 16; tint: root.touch || root.edgeMenu ? root.mint : "#76ebaa"
             }
             Text {
                 x: root.touch ? 47 : 40; anchors.verticalCenter: parent.verticalCenter
                 visible: root.opened
-                color: root.touch || root.windows ? root.ink : "white"; font.pixelSize: root.touch ? 15 : 12
+                color: root.touch || root.edgeMenu ? root.ink : "white"; font.pixelSize: root.touch ? 15 : 12
                 text: root.page === 3 ? "快捷指令" : root.page === 2 ? (root.choosingWindow ? "选择窗口" : "切换应用") : "豆荚"
             }
             Text {
@@ -275,26 +281,27 @@ Window {
             objectName: "topMenuBody"
             anchors.horizontalCenter: parent.horizontalCenter
             y: root.bar + 4
-            width: root.touch ? 328 : 576
-            height: root.touch ? 232 : 118
+            width: root.vertical ? 244 : root.touch ? 328 : 576
+            height: root.vertical ? 370 : root.touch ? 232 : 118
             opacity: root.opened && shell.width >= width ? 1 : 0
             enabled: opacity > 0.9
             Behavior on opacity { NumberAnimation { duration: 135 } }
-            Row {
+            Grid {
+                columns: root.vertical ? 1 : 3
                 visible: root.page < 2 && !root.touch
                 spacing: 8
                 Tile {
                     visible: root.page === 0
-                    width: 158; height: body.height
+                    width: root.vertical ? body.width : 158; height: 118
                     glyph: "smartphone"
                     lit: mirrorView.active || workbench.connected
                     title: mirrorView.active ? mirrorView.device : workbench.connected ? workbench.phoneStatus : "手机设备"
                     detail: mirrorView.active ? mirrorView.resolution : "打开移动开发"
                     onClicked: root.tool("mirror")
                 }
-                Guard { visible: root.page === 1; width: 158; height: body.height }
+                Guard { visible: root.page === 1; width: root.vertical ? body.width : 158; height: 118 }
                 Rectangle {
-                    width: 244; height: body.height; radius: 18; color: root.card; border.color: root.line
+                    width: 244; height: 118; radius: 18; color: root.card; border.color: root.line
                     Grid {
                         anchors.centerIn: parent
                         columns: 3
@@ -321,8 +328,8 @@ Window {
                         }
                     }
                 }
-                Guard { visible: root.page === 0; width: 158; height: body.height }
-                Zoom { visible: root.page === 1; width: 158; height: body.height }
+                Guard { visible: root.page === 0; width: root.vertical ? body.width : 158; height: 118 }
+                Zoom { visible: root.page === 1; width: root.vertical ? body.width : 158; height: 118 }
             }
             Grid {
                 visible: root.touch && root.page < 2
@@ -337,7 +344,7 @@ Window {
                 visible: root.page === 3
                 anchors.fill: parent
                 clip: true
-                cellWidth: root.touch ? 164 : 192
+                cellWidth: root.vertical ? body.width : root.touch ? 164 : 192
                 cellHeight: root.touch ? 77 : 59
                 boundsBehavior: Flickable.StopAtBounds
                 model: visible ? workbench.islandActions : []
@@ -382,7 +389,7 @@ Window {
                 anchors.fill: parent
                 visible: root.page === 2
                 clip: true
-                cellWidth: root.touch ? 164 : 144
+                cellWidth: root.vertical ? body.width : root.touch ? 164 : 144
                 cellHeight: root.touch ? 77 : 59
                 model: root.entries
                 delegate: Rectangle {
@@ -430,18 +437,21 @@ Window {
     }
     Rectangle {
         visible: !root.touch && root.opened
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        color: root.base; radius: 19; width: root.tabs.length * 80 + 8; height: 38
+        x: root.vertical ? (root.edge === "left" ? root.width - width : 0) : (root.width - width) / 2
+        y: root.vertical ? (root.height - height) / 2 : root.edge === "bottom" ? 0 : root.height - height
+        color: root.base; radius: 19
+        width: root.vertical ? 88 : root.tabs.length * 80 + 8
+        height: root.vertical ? root.tabs.length * 42 + 8 : 38
         border.color: root.line
-        Row {
+        Grid {
+            columns: root.vertical ? 1 : root.tabs.length
             anchors.centerIn: parent
             Repeater {
                 model: root.tabs
                 Rectangle {
                     required property int modelData
                     readonly property bool current: root.page === modelData
-                    width: 80; height: 30; radius: 15
+                    width: 80; height: root.vertical ? 42 : 30; radius: 15
                     color: current ? root.wash : nav.containsMouse ? root.hover : "transparent"
                     Behavior on color { ColorAnimation { duration: 125 } }
                     Row {
