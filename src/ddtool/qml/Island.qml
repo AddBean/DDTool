@@ -33,7 +33,8 @@ Window {
     readonly property color wash: light ? "#dbf4ea" : pine ? "#285944" : "#202020"
     readonly property color line: light ? "#1706283e" : "#13ffffff"
     readonly property var tabs: windows ? [0,3,4,5] : [0,3,1,2,5]
-    readonly property int bar: touch ? 48 : showingCommands && !vertical ? Math.max(52, cutHeight) : cutHeight
+    readonly property bool horizontal: !touch && !vertical
+    readonly property int bar: touch ? 48 : opened && horizontal ? Math.max(52, cutHeight) : cutHeight
     property bool sorting: false
     property bool searching: false
     readonly property var sortKeys: ["smart", "recent", "name", "manual"]
@@ -59,9 +60,9 @@ Window {
     property bool expanded: false
     readonly property bool showingCommands: opened && page === 3
     readonly property int shadow: opened ? 16 : 0
-    readonly property int normalHeight: vertical ? 422 : touch ? 298 : bar + 178
-    readonly property int commandSpace: showingCommands ? (vertical || touch ? 40 : 68) + searchHeight : 0
-    readonly property int extra: showingCommands && (expanded || searching)
+    readonly property int normalHeight: vertical ? 422 : touch ? 298 : bar + 246
+    readonly property int commandSpace: showingCommands && !horizontal ? 40 + searchHeight : 0
+    readonly property int extra: showingCommands && expanded && !searching
         ? Math.max(0, Math.min(Screen.desktopAvailableHeight - normalHeight - commandSpace - 48,
                               Math.ceil(commands.contentHeight - commands.baseHeight), 354)) : 0
     width: (vertical ? 362 : touch ? (opened ? 352 : 54) : (opened ? 600 : narrow)) + (vertical ? 1 : 2) * shadow
@@ -84,6 +85,7 @@ Window {
         choosingWindow = false
         entries = island.items()
         page = 2
+        appList.positionViewAtBeginning()
     }
     function guard() {
         if (workbench.powerActive && !confirmStop) {
@@ -146,15 +148,43 @@ Window {
         property bool headerButton: false
         property bool lit: false
         property bool compact: false
+        readonly property bool wide: root.horizontal && !compact
         signal clicked()
         radius: compact ? 11 : 18
         color: hit.containsMouse ? (headerButton && !root.edgeMenu && !root.touch ? "#303033" : root.hover) : compact ? "transparent" : root.card
         border.color: compact || root.black ? "transparent" : root.line
-        scale: hit.pressed ? 0.95 : 1
+        Behavior on color { ColorAnimation { duration: 100 } }
+        scale: hit.pressed ? 0.97 : 1
         Behavior on scale { NumberAnimation { duration: 90 } }
+        Row {
+            visible: tile.wide
+            x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 15
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: tile.glyph; size: 24; tint: tile.lit ? root.accent : root.ink
+            }
+            Column {
+                anchors.verticalCenter: parent.verticalCenter; spacing: 5
+                Text {
+                    width: tile.width - 94; text: tile.title; textFormat: Text.PlainText
+                    font.pixelSize: 14; font.weight: Font.Medium; color: root.ink; elide: Text.ElideRight
+                }
+                Text {
+                    width: tile.width - 94; text: tile.detail; textFormat: Text.PlainText
+                    font.pixelSize: 12; color: root.muted; elide: Text.ElideRight
+                }
+            }
+        }
+        Icon {
+            visible: tile.wide
+            anchors.right: parent.right; anchors.rightMargin: 15; anchors.verticalCenter: parent.verticalCenter
+            name: tile.lit ? "check" : "chevron-right"; size: 15
+            tint: tile.lit ? root.accent : root.muted; opacity: hit.containsMouse || tile.lit ? 1 : 0.55
+        }
         Column {
+            visible: !tile.wide
             anchors.centerIn: parent
-            spacing: tile.compact ? 3 : 5
+            spacing: tile.compact ? (root.horizontal ? 8 : 3) : 5
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: tile.compact ? 21 : 42
@@ -177,7 +207,7 @@ Window {
                 textFormat: Text.PlainText
                 color: root.ink
                 elide: Text.ElideRight
-                font.pixelSize: tile.compact ? 11 : root.touch ? 17 : 14
+                font.pixelSize: tile.compact ? (root.horizontal ? 12 : 11) : root.touch ? 17 : 14
                 font.weight: Font.Medium
             }
             Text {
@@ -282,23 +312,30 @@ Window {
             }
             Icon {
                 x: 16; anchors.verticalCenter: parent.verticalCenter
-                visible: !root.showingCommands && (root.touch || root.opened || root.activeTask)
+                visible: !root.opened && (root.touch || root.activeTask)
                 name: root.touch || root.opened ? "panel-left" : workbench.powerActive ? "shield" : "smartphone"
                 size: root.touch ? 22 : 16; tint: root.touch || root.edgeMenu ? root.accent : "#ffffff"
             }
             Text {
                 id: heading
-                x: root.showingCommands ? 24 : root.touch ? 47 : 40; anchors.verticalCenter: parent.verticalCenter
+                x: root.page === 2 && root.choosingWindow ? 50 : 24; anchors.verticalCenter: parent.verticalCenter
                 visible: root.opened
-                color: root.touch || root.edgeMenu ? root.ink : "white"; font.pixelSize: root.touch || root.showingCommands ? 15 : 12
+                color: root.touch || root.edgeMenu ? root.ink : "white"; font.pixelSize: 15
                 font.weight: Font.Medium
-                text: root.page === 3 ? "快捷指令" : root.page === 2 ? (root.choosingWindow ? "选择窗口" : "切换应用") : "豆荚"
+                text: root.page === 2 ? (root.choosingWindow ? "选择窗口" : "切换应用")
+                                      : ["常用工具", "远程控制", "", "快捷指令"][root.page]
+            }
+            Tile {
+                visible: root.opened && root.page === 2 && root.choosingWindow
+                x: 10; width: 36; height: parent.height
+                compact: true; headerButton: true; glyph: "left"
+                onClicked: root.listApps()
             }
             Text {
-                visible: root.showingCommands
+                visible: root.showingCommands || (root.opened && root.page === 2)
                 anchors.left: heading.right; anchors.leftMargin: 9
                 anchors.verticalCenter: heading.verticalCenter
-                text: commands.count
+                text: root.page === 2 ? root.entries.length : commands.count
                 font.pixelSize: 11; color: root.edgeMenu || root.touch ? root.muted : "#999999"
             }
             Text {
@@ -343,14 +380,14 @@ Window {
                 visible: root.showingCommands && !root.touch
                 objectName: "islandSearch"
                 anchors.right: parent.right; anchors.rightMargin: 48
-                width: 36; height: parent.height
+                width: 34; height: Math.min(parent.height, 34); anchors.verticalCenter: parent.verticalCenter
                 compact: true; headerButton: true; glyph: root.searching ? "x" : "search"
                 onClicked: root.searching = !root.searching
             }
             Tile {
                 visible: root.opened
                 anchors.right: parent.right; anchors.rightMargin: 8
-                width: 40; height: parent.height
+                width: 40; height: Math.min(parent.height, root.touch ? 44 : 34); anchors.verticalCenter: parent.verticalCenter
                 compact: true; lit: root.pinned
                 headerButton: true
                 glyph: root.touch ? "x" : root.pinned ? "pin-off" : "pin"
@@ -382,29 +419,35 @@ Window {
             x: root.vertical && root.edge === "right" ? 106 : 12
             y: root.bar + 4 + root.searchHeight
             width: root.vertical ? 244 : root.touch ? 328 : 576
-            height: commands.baseHeight + root.extra
+            height: root.horizontal && !root.showingCommands ? 188 : commands.baseHeight + root.extra
             opacity: root.opened && shell.width >= width ? 1 : 0
             enabled: opacity > 0.9
             Behavior on opacity { NumberAnimation { duration: 135 } }
-            Grid {
-                columns: root.vertical ? 1 : 3
+            Item {
+                anchors.fill: parent
+                readonly property int featureWidth: root.vertical ? body.width : 284
+                readonly property int featureHeight: root.vertical ? 118 : 82
                 visible: root.page < 2 && !root.touch
-                spacing: 8
+                Rectangle {
+                    visible: root.horizontal
+                    x: 16; y: 93; width: parent.width - 32; height: 1; color: root.line
+                }
                 Tile {
                     visible: root.page === 0
-                    width: root.vertical ? body.width : 158; height: 118
+                    width: parent.featureWidth; height: parent.featureHeight
                     glyph: "smartphone"
                     lit: mirrorView.active || workbench.connected
                     title: mirrorView.active ? mirrorView.device : workbench.connected ? workbench.phoneStatus : "手机设备"
                     detail: mirrorView.active ? mirrorView.resolution : "打开移动开发"
                     onClicked: root.tool("mirror")
                 }
-                Guard { visible: root.page === 1; width: root.vertical ? body.width : 158; height: 118 }
+                Guard { visible: root.page === 1; width: parent.featureWidth; height: parent.featureHeight }
                 Rectangle {
-                    width: 244; height: 118; radius: 18; color: root.card; border.color: root.black ? "transparent" : root.line
+                    y: root.vertical ? 126 : 104
+                    width: body.width; height: root.vertical ? 118 : 82; radius: 18; color: root.card; border.color: root.black ? "transparent" : root.line
                     Grid {
                         anchors.centerIn: parent
-                        columns: 3
+                        columns: root.vertical ? 3 : 6
                         Repeater {
                             model: root.page === 0 ? [
                                 ["panel-left","投屏","mirror"],["camera","截屏","screenshot"],
@@ -417,7 +460,7 @@ Window {
                             ]
                             Tile {
                                 required property var modelData
-                                width: 78; height: 54; compact: true
+                                width: root.vertical ? 78 : 94; height: root.vertical ? 54 : 78; compact: true
                                 glyph: modelData[0]; title: modelData[1]
                                 onClicked: {
                                     let key = modelData[2]
@@ -428,8 +471,8 @@ Window {
                         }
                     }
                 }
-                Guard { visible: root.page === 0; width: root.vertical ? body.width : 158; height: 118 }
-                Zoom { visible: root.page === 1; width: root.vertical ? body.width : 158; height: 118 }
+                Guard { x: root.vertical ? 0 : 292; y: root.vertical ? 252 : 0; visible: root.page === 0; width: parent.featureWidth; height: parent.featureHeight }
+                Zoom { x: root.vertical ? 0 : 292; y: root.vertical ? 252 : 0; visible: root.page === 1; width: parent.featureWidth; height: parent.featureHeight }
             }
             Grid {
                 visible: root.touch && root.page < 2
@@ -442,7 +485,7 @@ Window {
             GridView {
                 id: commands
                 objectName: "islandCommands"
-                readonly property int baseHeight: root.vertical ? 370 : root.touch ? 232 : root.showingCommands ? 150 : 118
+                readonly property int baseHeight: root.vertical ? 370 : root.touch ? 232 : 150
                 property int dropIndex: -1
                 property real pointerY: 0
                 property real pointerX: 0
@@ -485,6 +528,8 @@ Window {
                     HoverHandler { id: rowHover }
                     readonly property bool highlighted: rowHover.hovered || commandMouse.containsMouse || pinHit.containsMouse
                     width: commands.cellWidth - 6; height: commands.cellHeight - 3; radius: 12
+                    border.color: commands.dropIndex === index ? root.muted : "transparent"
+                    opacity: commands.draggingCommand && commandMouse.pressed ? 0.56 : 1
                     color: commands.dropIndex === index ? root.wash : highlighted ? root.hover : "transparent"
                     Behavior on color { ColorAnimation { duration: 110 } }
                     Icon {
@@ -568,35 +613,45 @@ Window {
                 }
             }
             GridView {
+                id: appList
                 anchors.fill: parent
                 visible: root.page === 2
+                boundsBehavior: Flickable.StopAtBounds
                 clip: true
-                cellWidth: root.vertical ? body.width : root.touch ? 164 : 144
-                cellHeight: root.touch ? 77 : 59
+                cellWidth: root.vertical ? body.width : body.width / 2
+                cellHeight: root.touch ? 77 : root.vertical ? 52 : 47
                 model: root.entries
+                Text {
+                    visible: !appList.count; anchors.centerIn: parent
+                    text: "暂无可切换的应用"; color: root.muted; font.pixelSize: 13
+                }
                 delegate: Rectangle {
                     required property string modelData
                     required property int index
                     width: GridView.view.cellWidth - 5
                     height: GridView.view.cellHeight - 5
-                    radius: 14; color: target.containsMouse ? root.hover : root.card
+                    radius: 12; color: target.containsMouse ? root.hover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 100 } }
+                    Icon {
+                        x: 14; anchors.verticalCenter: parent.verticalCenter
+                        name: root.choosingWindow ? "rows" : "panel-left"; size: 18
+                        tint: target.containsMouse ? root.ink : root.muted
+                    }
                     Text {
-                        anchors.centerIn: parent
-                        width: parent.width - 12
+                        x: 45; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60
                         text: modelData; color: root.ink; textFormat: Text.PlainText
-                        font.pixelSize: root.touch ? 16 : 13
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WrapAnywhere
-                        maximumLineCount: 2; elide: Text.ElideRight
+                        font.pixelSize: root.touch ? 15 : 13; elide: Text.ElideRight
                     }
                     MouseArea {
                         id: target
+                        cursorShape: Qt.PointingHandCursor
                         anchors.fill: parent; hoverEnabled: true
                         onClicked: {
                             let next = island.activate(index)
                             if (next.length) {
                                 root.choosingWindow = true
                                 root.entries = next
+                                appList.positionViewAtBeginning()
                             } else root.dismiss()
                         }
                     }
@@ -635,6 +690,7 @@ Window {
                     model: root.tabs
                     Rectangle {
                         required property int modelData
+                        objectName: "island-tab-" + modelData
                         readonly property bool current: root.page === modelData
                         width: root.vertical ? 80 : Math.floor((shell.width - 40) / root.tabs.length); height: root.vertical ? 42 : 34; radius: 11
                         color: current ? root.wash : nav.containsMouse ? root.hover : "transparent"
@@ -666,6 +722,11 @@ Window {
         MouseArea {
             anchors.fill: parent
             visible: root.sorting
+            Rectangle {
+                anchors.fill: parent; color: root.base; opacity: 0.48
+                topLeftRadius: shell.topLeftRadius; topRightRadius: shell.topRightRadius
+                bottomLeftRadius: shell.bottomLeftRadius; bottomRightRadius: shell.bottomRightRadius
+            }
             onClicked: root.sorting = false
             onWheel: wheel => wheel.accepted = true
         }

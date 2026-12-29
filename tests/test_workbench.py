@@ -223,10 +223,8 @@ class WorkbenchTests(unittest.TestCase):
                         break
                     QTest.qWait(20)
                 self.assertTrue(body.property("enabled"))
-                QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(270, 194))
-                self.assertEqual(panel.panel.property("page"), 3)
-                QTest.qWait(150)
                 window = panel.panel
+
                 def click_control(name):
                     pending = [window.contentItem()]
                     while pending:
@@ -240,12 +238,17 @@ class WorkbenchTests(unittest.TestCase):
                     QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
                     QTest.qWait(50)
 
+                initial_height = window.height()
+                click_control("island-tab-3")
+                self.assertEqual(window.property("page"), 3)
+                self.assertEqual(window.height(), initial_height)
                 click_control("islandSort")
                 click_control("island-name")
                 self.assertEqual(self.bridge.islandSort, "name")
                 click_control("islandSort")
                 click_control("island-smart")
                 click_control("islandSearch")
+                self.assertEqual(window.height(), initial_height)
                 QTest.keyClick(window, Qt.Key_I)
                 QTest.keyClick(window, Qt.Key_P)
                 QTest.qWait(40)
