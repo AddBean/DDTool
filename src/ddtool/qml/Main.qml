@@ -7,7 +7,9 @@ Basic.ApplicationWindow {
     id: window
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
-    flags: Qt.Window
+    flags: Qt.Window | ((Qt.platform.os === "osx" || Qt.platform.os === "windows")
+                        ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)
+    topPadding: 0
     minimumWidth: 800
     minimumHeight: 535
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
@@ -30,6 +32,16 @@ Basic.ApplicationWindow {
         page = history[position]
     }
     property bool collapsed: workbench.layoutValue("collapsed") !== 0
+    property bool narrowExpanded: false
+    readonly property bool narrow: width < 910
+    readonly property bool mini: collapsed || (narrow && !narrowExpanded)
+    onNarrowChanged: narrowExpanded = false
+    function toggleRail() {
+        const expand = mini
+        narrowExpanded = narrow && expand
+        collapsed = !expand
+        persist()
+    }
     readonly property var pages: [
         {"key": "actions", "label": "工具库", "icon": "library"},
         {"key": "devices", "label": "手机工具", "icon": "wrench"},
@@ -51,7 +63,7 @@ Basic.ApplicationWindow {
         objectName: "nav-" + pageKey
         Layout.fillWidth: true
         implicitHeight: window.height < 640 ? 31 : 37
-        horizontalPadding: 11
+        horizontalPadding: window.mini ? 0 : 12
         text: modelData.label
         Accessible.name: modelData.label
         hoverEnabled: true
@@ -64,11 +76,13 @@ Basic.ApplicationWindow {
             Behavior on color { ColorAnimation { duration: 110 } }
         }
         contentItem: RowLayout {
-            spacing: 10
-            Icon { name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
-            Text { Layout.fillWidth: true; visible: !window.collapsed && window.width >= 910; text: nav.modelData.label; color: window.page === nav.pageKey ? Theme.accent : Theme.ink; font.pixelSize: 13 }
+            spacing: window.mini ? 0 : 11
+            Item { visible: window.mini; Layout.fillWidth: true }
+            Icon { Layout.alignment: Qt.AlignVCenter; name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
+            Text { Layout.fillWidth: true; visible: !window.mini; verticalAlignment: Text.AlignVCenter; font.weight: window.page === nav.pageKey ? Font.DemiBold : Font.Normal; text: nav.modelData.label; color: window.page === nav.pageKey ? Theme.accent : Theme.ink; font.pixelSize: 13 }
+            Item { visible: window.mini; Layout.fillWidth: true }
         }
-        Basic.ToolTip.visible: hovered && (window.collapsed || window.width < 910)
+        Basic.ToolTip.visible: hovered && window.mini
         Basic.ToolTip.delay: 500
         Basic.ToolTip.text: modelData.label
     }
@@ -77,7 +91,7 @@ Basic.ApplicationWindow {
         id: section
         required property string heading
         required property var entries
-        readonly property bool compact: window.collapsed || window.width < 910 || window.height < 640
+        readonly property bool compact: window.mini || window.height < 640
         Layout.fillWidth: true
         spacing: 2
         Text {
@@ -193,28 +207,31 @@ Basic.ApplicationWindow {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
+            objectName: "workspaceHeader"
+            Layout.preferredHeight: 50
+            MouseArea {
+                anchors.fill: parent
+                onDoubleClicked: {
+                    if (window.visibility === Window.Maximized) window.showNormal()
+                    else if (window.visibility !== Window.FullScreen) window.showMaximized()
+                }
+                onPositionChanged: if (pressed) window.startSystemMove()
+            }
             color: Theme.panel
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 13
-                anchors.rightMargin: 18
+                anchors.leftMargin: workbench.mac && window.visibility !== Window.FullScreen ? 86 : 12
+                anchors.rightMargin: Qt.platform.os === "windows" ? 154 : 14
                 spacing: 8
-                WorkButton {
-                    iconName: "panel-left"
-                    quiet: true
-                    Accessible.name: "切换侧栏"
-                    visible: window.width >= 910
-                    onClicked: { window.collapsed = !window.collapsed; window.persist() }
-                }
                 WorkButton { iconName: "left"; quiet: true; Accessible.name: "后退"; enabled: window.position > 0; onClicked: window.browse(-1) }
                 WorkButton { iconName: "chevron-right"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
                 Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
                 Basic.Button {
                     id: paletteButton
-                    Layout.preferredWidth: Math.min(410, window.width * 0.36)
+                    Layout.preferredWidth: Math.min(410, window.width * 0.34)
+                    Layout.minimumWidth: 155
                     Layout.preferredHeight: 31
                     horizontalPadding: 11
                     hoverEnabled: true
@@ -246,7 +263,14 @@ Basic.ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: window.collapsed || window.width < 910 ? 60 : 172
+                id: sidebar
+                objectName: "workspaceRail"
+                property real railWidth: window.mini ? 60 : 176
+                Behavior on railWidth { NumberAnimation { duration: 145; easing.type: Easing.OutCubic } }
+                Layout.preferredWidth: railWidth
+                Layout.minimumWidth: railWidth
+                Layout.maximumWidth: railWidth
+                clip: true
                 Layout.fillHeight: true
                 color: Theme.rail
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.line }
@@ -254,6 +278,17 @@ Basic.ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 9
                     spacing: 4
+                    WorkButton {
+                        objectName: "toggleRail"
+                        Layout.fillWidth: true
+                        implicitHeight: window.height < 640 ? 28 : 33
+                        iconName: window.mini ? "chevron-right" : "panel-left"
+                        text: window.mini ? "" : "收起侧栏"
+                        Accessible.name: window.mini ? "展开侧栏" : "收起侧栏"
+                        Basic.ToolTip.text: Accessible.name
+                        Basic.ToolTip.visible: hovered
+                        onClicked: window.toggleRail()
+                    }
                     NavSection { heading: "工作台"; entries: ["actions", "automation", "shortcuts"] }
                     NavSection { heading: "设备与网络"; entries: hotspot.supported ? ["mirror", "devices", "hotspot"] : ["mirror", "devices"] }
                     NavSection { heading: "系统与集成"; entries: ["power", "mcp"] }
@@ -262,7 +297,7 @@ Basic.ApplicationWindow {
                         id: sidebarGroups
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        visible: !window.collapsed && window.width >= 910
+                        visible: !window.mini
                         clip: true
                         model: workbench.actionTree.filter(a => a.groupRow && !a.preset && a.treeKey !== "u:")
                         header: RowLayout {
@@ -299,10 +334,10 @@ Basic.ApplicationWindow {
                             }
                         }
                     }
-                    Item { Layout.fillHeight: true; visible: window.collapsed || window.width < 910 }
+                    Item { Layout.fillHeight: true; visible: window.mini }
                     Basic.Button {
                         id: phoneLink
-                        visible: !window.collapsed && window.width >= 910
+                        visible: !window.mini
                         Layout.fillWidth: true
                         implicitHeight: 38
                         horizontalPadding: 9
@@ -325,7 +360,7 @@ Basic.ApplicationWindow {
                 clip: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.margins: 19
+                Layout.margins: window.page === "mirror" ? 10 : 19
                 currentIndex: Math.max(0, window.pages.findIndex(item => item.key === window.page))
                 ActionsPage {
                     id: actionPage

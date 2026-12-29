@@ -31,7 +31,17 @@ qmlRegisterType(MirrorSurface, "DDTool.Mirror", 1, 0, "MirrorSurface")
 
 
 def _style_workbench_frame(window: QQuickWindow) -> None:
-    """Keep the resizable native title bar and let DWM composite its shadow."""
+    """Keep native resizing and window controls over the QML header."""
+    if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
+        import AppKit
+        import objc
+
+        view = objc.objc_object(c_void_p=int(window.winId()))
+        native = view.window()
+        if native is not None:
+            native.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+            native.setTitlebarAppearsTransparent_(True)
+        return
     if sys.platform != "win32" or QApplication.platformName() != "windows":
         return
     import ctypes
@@ -372,8 +382,18 @@ def ui_smoke_test() -> int:
                 warnings.append(f"Expected a transparent tray corner and translucent shadow: {theme}")
         bridge.setAppearance("system", "mint", False)
         engine, window = build_window(bridge, warnings)
-        window.resize(1000, 620)
+        window.resize(800, 535)
         window.show()
+        QTest.qWait(180)
+        toggle = window.findChild(QObject, "toggleRail")
+        if not window.flags() & Qt.ExpandedClientAreaHint and sys.platform in ("darwin", "win32"):
+            warnings.append("The native window controls do not share the workspace header.")
+        for mini in (False, True, False):
+            toggle.click()
+            QTest.qWait(180)
+            if window.property("mini") != mini or not toggle.isVisible():
+                warnings.append("The sidebar toggle failed in the narrow layout.")
+        window.resize(1000, 620)
         test_action = bridge.saveAction("", "冒烟/测试操作", "echo DDTool", "zsh" if bridge.mac else "cmd", "auto", False)
         if not test_action:
             warnings.append("Could not add the smoke-test action.")

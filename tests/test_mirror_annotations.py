@@ -86,6 +86,40 @@ class MirrorAnnotationInput(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.app.processEvents()
 
+    def test_android_preview_uses_one_secondary_panel(self):
+        from ddtool.mirror_session import Session
+        view = self.bridge.mirror_view
+        view.session = Session()
+        with patch.object(self.bridge, "_checking", True):
+            view.changed.emit()
+            self.app.processEvents()
+            page = self.item("mirrorPage")
+            self.item("mode-macro").click()
+            self.assertTrue(page.property("macro"))
+            self.item("mode-extras").click()
+            self.assertFalse(page.property("macro"))
+            self.assertTrue(page.property("extras"))
+            self.item("mode-preview").click()
+            self.assertFalse(page.property("extras"))
+            self.assertTrue(self.item("mirrorScreen").isVisible())
+            self.assertFalse(self.warnings)
+
+    def test_preview_panels_toggle_without_losing_screen(self):
+        page = self.item("mirrorPage")
+        width = self.item("mirrorScreen").parentItem().width()
+        self.item("mode-extras").click()
+        QTest.qWait(40)
+        self.assertTrue(page.property("extras"))
+        self.assertLess(self.item("mirrorScreen").parentItem().width(), width)
+        self.item("markEnter").click()
+        self.assertTrue(page.property("marking"))
+        self.assertFalse(page.property("extras"))
+        self.item("markEnter").click()
+        QTest.qWait(40)
+        self.assertFalse(page.property("marking"))
+        self.assertEqual(self.item("mirrorScreen").parentItem().width(), width)
+        self.assertFalse(self.warnings)
+
     def test_airplay_annotation_lifecycle(self):
         entry = self.item("markEnter")
         QTest.mouseClick(self.window, Qt.LeftButton, pos=entry.mapToScene(entry.boundingRect().center()).toPoint())

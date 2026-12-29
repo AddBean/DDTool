@@ -13,7 +13,7 @@ ColumnLayout {
         else if (popup.visible) { popup.remember(); popup.hide() }
     }
     function record() { if (mirrorView.recording) mirrorView.finishRecording(); else saveVideo.open() }
-    spacing: 10
+    spacing: 6
     property bool focused: false
     property string section: ""
     property bool macro: false
@@ -73,6 +73,8 @@ ColumnLayout {
             page.detached = false
             page.focused = false
             page.section = ""
+            page.extras = false
+            page.fitScale = 1
             page.marking = false
             page.macro = false
             replay.close()
@@ -204,9 +206,296 @@ ColumnLayout {
         Layout.preferredWidth: 1
         implicitHeight: page.shortWindow ? 27 : 32
     }
+
+    property real fitScale: 1
+    property bool extras: false
+    readonly property bool previewing: mirrorView.ready && !detached
+    readonly property bool idle: gestures.state === "idle" && !frozen
+    function selectPanel(key) {
+        if (!idle) return
+        section = ["apps", "files", "info"].includes(key) && section !== key ? key : ""
+        marking = key === "mark" && !marking
+        macro = key === "macro" && !macro
+        extras = key === "extras" && !extras
+    }
+    component Rail: Rectangle {
+        default property alias actions: buttons.data
+        Layout.preferredWidth: 48
+        Layout.fillHeight: true
+        color: Theme.panel; radius: 11; border.color: Theme.line
+        Flickable {
+            anchors.fill: parent; anchors.margins: 5
+            clip: true; contentHeight: buttons.height
+            boundsBehavior: Flickable.StopAtBounds
+            Column { id: buttons; width: parent.width; spacing: 4 }
+            Basic.ScrollBar.vertical: Basic.ScrollBar {}
+        }
+    }
+    component Mode: Quick {
+        required property string mode
+        objectName: mode === "mark" ? "markEnter" : "mode-" + (mode || "preview")
+        width: parent.width
+        primary: mode === "mark" ? page.marking : mode === "macro" ? page.macro :
+                 mode === "extras" ? page.extras : !page.marking && !page.macro && !page.extras && page.section === mode
+        enabled: page.idle && !workbench.busy
+        onClicked: page.selectPanel(mode)
+    }
+    component Rule: Rectangle {
+        width: parent.width - 12; x: 6; height: 1; color: Theme.line
+    }
     RowLayout {
-        visible: mirrorView.ready && !page.detached
-        Layout.fillHeight: true; Layout.fillWidth: true; spacing: 12
+        visible: page.previewing
+        Layout.fillWidth: true; spacing: 8
+        Rectangle { width: 8; height: 8; radius: 4; color: mirrorView.recording ? Theme.error : Theme.accent }
+        Choice {
+            id: deviceChoice
+            visible: mirrorView.android && mirrorView.devices.length > 1 && !page.marking
+            model: mirrorView.devices; currentIndex: mirrorView.selected
+            Layout.preferredWidth: Math.min(230, page.width * .36)
+            enabled: page.idle && !workbench.busy && !mirrorView.recording
+            onActivated: i => mirrorView.selectDevice(i)
+        }
+        Text {
+            visible: !deviceChoice.visible
+            Layout.maximumWidth: page.width * .38; elide: Text.ElideRight; textFormat: Text.PlainText
+            text: mirrorView.device; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
+        }
+        Text { visible: mirrorView.android && page.width > 650; text: "Android"; color: Theme.muted; font.pixelSize: 12 }
+        Item { Layout.fillWidth: true }
+        WorkButton {
+            visible: !page.managing
+            iconName: page.focused ? "minimize-2" : "maximize-2"
+            text: page.focused ? "退出专注" : "专注"; quiet: true
+            enabled: page.idle
+            onClicked: { page.selectPanel(""); page.focused = !page.focused }
+        }
+        WorkButton {
+            visible: !page.managing; iconName: "arrow-up-right"; text: "小窗"
+            enabled: gestures.state === "idle"
+            onClicked: { page.macro = false; page.extras = false; page.detached = true }
+        }
+        WorkButton {
+            visible: page.managing && mirrorView.recording
+            text: "停止录屏"; iconName: "record"; danger: true
+            onClicked: mirrorView.finishRecording()
+        }
+        WorkButton { text: "断开"; enabled: !page.frozen; danger: true; onClicked: mirrorView.stop() }
+    }
+    RowLayout {
+        visible: page.previewing
+        Layout.fillHeight: true; Layout.fillWidth: true; spacing: 8
+        Rail {
+            visible: !page.focused
+            Mode { mode: ""; iconName: "smartphone"; tip: "实时预览" }
+            Mode { visible: mirrorView.android; mode: "apps"; iconName: "library"; tip: "应用管理" }
+            Mode { visible: mirrorView.android; mode: "files"; iconName: "folder"; tip: "文件管理" }
+            Mode { visible: mirrorView.android; mode: "info"; iconName: "activity"; tip: "设备信息" }
+            Rule {}
+            Mode {
+                mode: "mark"; iconName: "mouse-pointer-2"
+                tip: "UI 标注" + (page.marks.todo ? " · 待处理 " + page.marks.todo : "")
+                Rectangle { visible: page.marks.todo > 0; x: parent.width - 9; y: 4; width: 6; height: 6; radius: 3; color: Theme.error }
+            }
+            Mode { visible: mirrorView.android; mode: "macro"; iconName: "rotate"; tip: "操作回放" }
+            Mode { mode: "extras"; iconName: mirrorView.android ? "paste" : "settings"; tip: mirrorView.android ? "剪贴板与文件" : "蓝牙反控" }
+        }
+        Rectangle {
+            visible: page.marking || page.macro || page.extras
+            Layout.preferredWidth: 250; Layout.fillHeight: true
+            color: Theme.panel; radius: 11
+            Basic.ScrollView {
+                id: rail
+                anchors.fill: parent; anchors.margins: 8
+                contentWidth: availableWidth; clip: true
+                ColumnLayout {
+                    width: rail.availableWidth; spacing: 8
+                    RowLayout {
+                        visible: !page.marking
+                        GroupTitle { Layout.fillWidth: true; text: page.macro ? "操作回放" : mirrorView.android ? "传输" : "反控设置" }
+                        Quick { iconName: "x"; tip: "收起面板"; enabled: page.idle; onClicked: page.selectPanel("") }
+                    }
+                    Rectangle {
+                        visible: !page.managing && !page.macro && page.marking
+                        Layout.fillWidth: true
+                        implicitHeight: markPanel.implicitHeight + (page.marking ? 20 : 12)
+                        radius: 10
+                        color: page.marking ? Qt.tint(Theme.panel, Qt.alpha(Theme.accent, .08)) : Theme.inset
+                        border.color: page.marking ? Qt.alpha(Theme.accent, .52) : Theme.line
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        property bool editingProject: false
+                        ColumnLayout {
+                            id: markPanel
+                            anchors.centerIn: parent; width: parent.width - (page.marking ? 20 : 12)
+                            spacing: 8
+                            // Level 2 & Level 3 header with Back navigation
+                            ColumnLayout {
+                                visible: page.marking; spacing: 8; Layout.fillWidth: true
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    WorkButton {
+                                        objectName: page.frozen ? "markCancel" : "markToggle"
+                                        quiet: true; implicitHeight: 26
+                                        iconName: "left"; text: "返回"
+                                        Accessible.name: page.frozen ? "返回上一页" : "返回投屏工具"
+                                        onClicked: page.frozen ? page.cancelBatch(false) : page.toggleMarks()
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+                                        text: page.frozen ? "连续标注" : "UI 标注"; color: Theme.ink
+                                        font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        objectName: "markMode"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold
+                                        text: page.frozen ? "● 冻结" : "● 实时"
+                                    }
+                                }
+                                Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(Theme.accent, .24) }
+                                // Level 2: Quick annotation (live screen)
+                                ColumnLayout {
+                                    visible: !page.frozen; spacing: 8; Layout.fillWidth: true
+                                    Tool {
+                                        objectName: "markCopyAI"
+                                        visible: page.marks.todo > 0
+                                        enabled: !page.marks.busy
+                                        primary: true
+                                        text: "复制给 AI · " + page.marks.todo + " 条待处理"
+                                        onClicked: page.notes.copy()
+                                    }
+                                    Rectangle {
+                                        visible: page.marks.todo === 0
+                                        Layout.fillWidth: true; implicitHeight: 38; radius: 8
+                                        color: Theme.panel; border.color: Theme.line
+                                        Text {
+                                            anchors.centerIn: parent; text: "右键点选或拖框开始标注"
+                                            color: Theme.muted; font.pixelSize: 13
+                                        }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Tool { objectName: "markFreeze"; text: "连续标注 ›"; onClicked: page.notes.freeze() }
+                                        Tool { objectName: "markList"; text: page.marks.todo > 0 ? "标注列表 " + page.marks.todo : "标注列表"; onClicked: history.open() }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 4
+                                        WorkButton {
+                                            Layout.fillWidth: true; quiet: true; implicitHeight: 28
+                                            text: "项目：" + (page.marks.project || "自动识别") + " ✎"
+                                            onClicked: {
+                                                markPanel.parent.editingProject = !markPanel.parent.editingProject
+                                                if (markPanel.parent.editingProject) projectField.forceActiveFocus()
+                                            }
+                                        }
+                                        WorkButton {
+                                            objectName: "markCopyLatest"
+                                            visible: !!page.marks.latestKey
+                                            quiet: true; implicitHeight: 28
+                                            text: "复制图 " + page.marks.latestNumber
+                                            onClicked: page.notes.copyImage(page.marks.latestKey)
+                                        }
+                                    }
+                                    Field {
+                                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                                        visible: markPanel.parent.editingProject
+                                        id: projectField
+                                        maximumLength: 80
+                                        property string saved: page.marks.manualProject
+                                        onSavedChanged: if (!activeFocus) text = saved
+                                        Component.onCompleted: text = saved
+                                        placeholderText: page.marks.projectHint; Accessible.name: "标注项目，留空自动识别"
+                                        onEditingFinished: {
+                                            if (text.trim() !== saved) page.notes.setProject(text)
+                                            text = saved
+                                            markPanel.parent.editingProject = false
+                                        }
+                                        onAccepted: focus = false
+                                    }
+                                    Hint { font.pixelSize: 11; text: "右键点选或拖框，回车保存。" }
+                                }
+                                // Level 3: Batch annotation (frozen screen)
+                                ColumnLayout {
+                                    visible: page.frozen; spacing: 8; Layout.fillWidth: true
+                                    Tool {
+                                        objectName: "markFinish"
+                                        enabled: page.marks.drafts.length > 0
+                                        primary: true
+                                        text: "完成并复制给 AI · " + page.marks.drafts.length
+                                        onClicked: page.notes.completeAndCopy()
+                                    }
+                                    Tool { objectName: "markList"; text: "标注列表"; onClicked: history.open() }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Tool { text: "撤销"; enabled: page.marks.canUndo; quiet: true; onClicked: page.notes.undo() }
+                                        Tool { text: page.hideMarks ? "显示说明" : "仅看编号"; quiet: true; onClicked: page.hideMarks = !page.hideMarks }
+                                    }
+                                    RowLayout {
+                                        visible: page.marks.drafts.length > 0
+                                        Layout.fillWidth: true
+                                        Tool { text: "复制图片"; quiet: true; onClicked: mirrorView.screenshot() }
+                                        Tool { text: "导出图片"; quiet: true; onClicked: saveImage.open() }
+                                    }
+                                    Hint { font.pixelSize: 11; text: "右键点选或拖框，回车添加。\n双击标签编辑，拖动可移位。" }
+                                }
+                                Hint {
+                                    font.pixelSize: 11
+                                    visible: !!page.marks.message && page.marks.message !== "画面已冻结"
+                                    text: page.marks.message; color: Theme.ink; maximumLineCount: 2; elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                    ColumnLayout {
+                        visible: page.macro
+                        Hint { text: gestures.count ? "已记录 " + gestures.count + " 个手势" : "仅记录点击与滑动，断开后清空" }
+                        Tool {
+                            text: gestures.state === "capture" ? "停止采集" : gestures.count ? "重新采集" : "采集手势"
+                            enabled: gestures.state !== "playing"
+                            onClicked: gestures.state === "capture" ? gestures.stop() : gestures.begin()
+                        }
+                        RowLayout {
+                            NumberBox { id: loops; from: 1; to: 10; value: 1; enabled: gestures.state === "idle" }
+                            Hint { text: "次" }
+                        }
+                        RowLayout {
+                            Tool {
+                                text: gestures.state === "playing" ? "停止回放" : "回放"
+                                enabled: gestures.count > 0 && gestures.state !== "capture"
+                                primary: true
+                                onClicked: gestures.state === "playing" ? gestures.stop() : replay.open()
+                            }
+                            Tool { text: "清空"; enabled: gestures.state === "idle" && gestures.count; onClicked: gestures.clear() }
+                        }
+                    }
+                    ColumnLayout {
+                        visible: page.extras && !mirrorView.android
+                        Layout.fillWidth: true
+                        GroupTitle { text: "蓝牙反控" }
+                        Hint { text: mirrorView.hidStatus }
+                        RowLayout {
+                            Tool {
+                                visible: mirrorView.hidConnected && !mirrorView.controllable
+                                text: "确认控制"; primary: true
+                                onClicked: mirrorView.confirmHid()
+                            }
+                            Tool {
+                                text: mirrorView.hidConnected ? "断开反控" : "重新连接"
+                                onClicked: mirrorView.toggleHid()
+                            }
+                        }
+                    }
+                    ColumnLayout {
+                        visible: page.extras && mirrorView.android
+                        Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
+                        GroupTitle { text: "剪贴板与文件" }
+                        RowLayout {
+                            Tool { iconName: "copy"; text: "到电脑"; onClicked: mirrorView.copyClipboard() }
+                            Tool { iconName: "paste"; text: "到手机"; onClicked: mirrorView.pasteClipboard() }
+                        }
+                        Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
+                    }
+                    Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : mirrorView.controllable ? "左键点击或拖动 · 滚轮滚动 · 支持英文粘贴" : "AirPlay 可标注，当前无法反控"; visible: page.extras }
+                }
+            }
+        }
         DevicePanel {
             visible: page.managing
             section: page.section
@@ -216,7 +505,11 @@ ColumnLayout {
             visible: !page.managing
             Layout.fillWidth: true; Layout.fillHeight: true
             color: Theme.dark ? "#101317" : "#e6ebf0"; radius: 12
-            ScreenArea { anchors.fill: parent; anchors.margins: 2 }
+            ScreenArea {
+                anchors.centerIn: parent
+                width: (parent.width - 4) * page.fitScale
+                height: (parent.height - 4) * page.fitScale
+            }
             DropArea {
                 anchors.fill: parent
                 enabled: !page.frozen && mirrorView.android && !workbench.busy
@@ -234,328 +527,46 @@ ColumnLayout {
                 }
             }
         }
-        Rectangle {
-            Layout.preferredWidth: page.focused ? 54 : 264
-            Layout.fillHeight: true
-            color: Theme.panel; radius: 12; border.color: Theme.line
-            ColumnLayout {
-                anchors.fill: parent; anchors.margins: page.focused ? 8 : 10
-                spacing: 7
-                ColumnLayout {
-                    visible: !page.focused
-                    Layout.fillWidth: true
-                    RowLayout {
-                        Rectangle { width: 8; height: 8; radius: 4; color: mirrorView.recording ? Theme.error : Theme.accent }
-                        Text {
-                            Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
-                            text: mirrorView.device; color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
-                        }
-                    }
-                    Rectangle {
-                        id: markEntry
-                        visible: !page.marking && !page.managing && !page.macro
-                        Layout.fillWidth: true; implicitHeight: 40; radius: 10
-                        color: entryArea.pressed ? Qt.darker(Theme.accent, 1.12) : Theme.accent
-                        Behavior on color { ColorAnimation { duration: 120 } }
-                        Accessible.role: Accessible.Button; Accessible.name: "进入 UI 标注"
-                        RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 10; spacing: 8
-                            Icon { name: "mouse-pointer-2"; tint: Theme.accentInk; size: 16 }
-                            Text {
-                                Layout.fillWidth: true; text: "UI 标注"; color: Theme.accentInk
-                                font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight
-                            }
-                            Rectangle {
-                                visible: page.marks.todo > 0
-                                implicitWidth: entryBadge.implicitWidth + 10; implicitHeight: 20; radius: 10
-                                color: Qt.alpha(Theme.accentInk, .22)
-                                Text {
-                                    id: entryBadge; anchors.centerIn: parent
-                                    text: "待处理 " + page.marks.todo
-                                    color: Theme.accentInk; font.pixelSize: 11; font.weight: Font.Medium
-                                }
-                            }
-                            Icon { name: "chevron-right"; tint: Theme.accentInk; size: 16 }
-                        }
-                        MouseArea {
-                            id: entryArea; objectName: "markEnter"
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: page.toggleMarks()
-                        }
-                    }
-                    Hint {
-                        visible: !page.marking
-                        font.pixelSize: 11
-                        color: mirrorView.recording ? Theme.error : Theme.muted
-                        text: mirrorView.resolution + " · " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps + " fps") + " · " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
-                    }
-                    Choice {
-                        Layout.fillWidth: true
-                        visible: mirrorView.android && mirrorView.devices.length > 1 && !page.marking
-                        model: mirrorView.devices; currentIndex: mirrorView.selected
-                        enabled: !page.frozen && !workbench.busy && !mirrorView.recording && gestures.state === "idle"
-                        onActivated: i => mirrorView.selectDevice(i)
-                    }
-                    GridLayout {
-                        visible: mirrorView.android && !page.marking; columns: 2
-                        Layout.fillWidth: true
-                        Repeater {
-                            model: [{key:"", name:"镜像"}, {key:"apps", name:"应用"}, {key:"files", name:"文件"}, {key:"info", name:"设备信息"}]
-                            Tool {
-                                required property var modelData
-                                text: modelData.name; primary: page.section === modelData.key
-                                quiet: !primary; enabled: !page.frozen && !workbench.busy && gestures.state === "idle"
-                                onClicked: { page.macro = false; page.marking = false; page.section = modelData.key }
-                            }
-                        }
-                    }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.line }
-                }
-                Basic.ScrollView {
-                    id: rail
-                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
-                    contentWidth: availableWidth; clip: true
-                    ColumnLayout {
-                        width: rail.availableWidth; spacing: 6
-                        ColumnLayout {
-                            visible: page.focused
-                            Quick { iconName: "minimize-2"; tip: "显示工具"; onClicked: page.focused = false }
-                            Quick { iconName: "camera"; tip: "截图"; onClicked: mirrorView.screenshot() }
-                            Quick { iconName: "record"; danger: mirrorView.recording; tip: danger ? "结束录屏" : "录屏"; onClicked: page.record() }
-                            Quick { visible: mirrorView.android; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
-                            Quick { visible: mirrorView.android || mirrorView.controllable; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
-                            Quick { iconName: "mouse-pointer-2"; tip: "UI 标注"; onClicked: { page.focused = false; page.marking = true } }
-                            Quick { iconName: "arrow-up-right"; tip: "独立小窗"; onClicked: page.detached = true }
-                        }
-                        ColumnLayout {
-                            visible: !page.focused
-                            Layout.fillWidth: true
-                            Rectangle {
-                                visible: !page.managing && !page.macro && page.marking
-                                Layout.fillWidth: true
-                                implicitHeight: markPanel.implicitHeight + (page.marking ? 20 : 12)
-                                radius: 10
-                                color: page.marking ? Qt.tint(Theme.panel, Qt.alpha(Theme.accent, .08)) : Theme.inset
-                                border.color: page.marking ? Qt.alpha(Theme.accent, .52) : Theme.line
-                                Behavior on color { ColorAnimation { duration: 120 } }
-                                property bool editingProject: false
-                                ColumnLayout {
-                                    id: markPanel
-                                    anchors.centerIn: parent; width: parent.width - (page.marking ? 20 : 12)
-                                    spacing: 8
-                                    // Level 2 & Level 3 header with Back navigation
-                                    ColumnLayout {
-                                        visible: page.marking; spacing: 8; Layout.fillWidth: true
-                                        RowLayout {
-                                            Layout.fillWidth: true; spacing: 4
-                                            WorkButton {
-                                                objectName: page.frozen ? "markCancel" : "markToggle"
-                                                quiet: true; implicitHeight: 26
-                                                iconName: "left"; text: "返回"
-                                                Accessible.name: page.frozen ? "返回上一页" : "返回投屏工具"
-                                                onClicked: page.frozen ? page.cancelBatch(false) : page.toggleMarks()
-                                            }
-                                            Text {
-                                                Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
-                                                text: page.frozen ? "连续标注" : "UI 标注"; color: Theme.ink
-                                                font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight
-                                            }
-                                            Text {
-                                                objectName: "markMode"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold
-                                                text: page.frozen ? "● 冻结" : "● 实时"
-                                            }
-                                        }
-                                        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(Theme.accent, .24) }
-                                        // Level 2: Quick annotation (live screen)
-                                        ColumnLayout {
-                                            visible: !page.frozen; spacing: 8; Layout.fillWidth: true
-                                            Tool {
-                                                objectName: "markCopyAI"
-                                                visible: page.marks.todo > 0
-                                                enabled: !page.marks.busy
-                                                primary: true
-                                                text: "复制给 AI · " + page.marks.todo + " 条待处理"
-                                                onClicked: page.notes.copy()
-                                            }
-                                            Rectangle {
-                                                visible: page.marks.todo === 0
-                                                Layout.fillWidth: true; implicitHeight: 38; radius: 8
-                                                color: Theme.panel; border.color: Theme.line
-                                                Text {
-                                                    anchors.centerIn: parent; text: "右键点选或拖框开始标注"
-                                                    color: Theme.muted; font.pixelSize: 13
-                                                }
-                                            }
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                Tool { objectName: "markFreeze"; text: "连续标注 ›"; onClicked: page.notes.freeze() }
-                                                Tool { objectName: "markList"; text: page.marks.todo > 0 ? "标注列表 " + page.marks.todo : "标注列表"; onClicked: history.open() }
-                                            }
-                                            RowLayout {
-                                                Layout.fillWidth: true; spacing: 4
-                                                WorkButton {
-                                                    Layout.fillWidth: true; quiet: true; implicitHeight: 28
-                                                    text: "项目：" + (page.marks.project || "自动识别") + " ✎"
-                                                    onClicked: {
-                                                        markPanel.parent.editingProject = !markPanel.parent.editingProject
-                                                        if (markPanel.parent.editingProject) projectField.forceActiveFocus()
-                                                    }
-                                                }
-                                                WorkButton {
-                                                    objectName: "markCopyLatest"
-                                                    visible: !!page.marks.latestKey
-                                                    quiet: true; implicitHeight: 28
-                                                    text: "复制图 " + page.marks.latestNumber
-                                                    onClicked: page.notes.copyImage(page.marks.latestKey)
-                                                }
-                                            }
-                                            Field {
-                                                Layout.fillWidth: true; Layout.minimumWidth: 0
-                                                visible: markPanel.parent.editingProject
-                                                id: projectField
-                                                maximumLength: 80
-                                                property string saved: page.marks.manualProject
-                                                onSavedChanged: if (!activeFocus) text = saved
-                                                Component.onCompleted: text = saved
-                                                placeholderText: page.marks.projectHint; Accessible.name: "标注项目，留空自动识别"
-                                                onEditingFinished: {
-                                                    if (text.trim() !== saved) page.notes.setProject(text)
-                                                    text = saved
-                                                    markPanel.parent.editingProject = false
-                                                }
-                                                onAccepted: focus = false
-                                            }
-                                            Hint { font.pixelSize: 11; text: "右键点选或拖框，回车保存。" }
-                                        }
-                                        // Level 3: Batch annotation (frozen screen)
-                                        ColumnLayout {
-                                            visible: page.frozen; spacing: 8; Layout.fillWidth: true
-                                            Tool {
-                                                objectName: "markFinish"
-                                                enabled: page.marks.drafts.length > 0
-                                                primary: true
-                                                text: "完成并复制给 AI · " + page.marks.drafts.length
-                                                onClicked: page.notes.completeAndCopy()
-                                            }
-                                            Tool { objectName: "markList"; text: "标注列表"; onClicked: history.open() }
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                Tool { text: "撤销"; enabled: page.marks.canUndo; quiet: true; onClicked: page.notes.undo() }
-                                                Tool { text: page.hideMarks ? "显示说明" : "仅看编号"; quiet: true; onClicked: page.hideMarks = !page.hideMarks }
-                                            }
-                                            RowLayout {
-                                                visible: page.marks.drafts.length > 0
-                                                Layout.fillWidth: true
-                                                Tool { text: "复制图片"; quiet: true; onClicked: mirrorView.screenshot() }
-                                                Tool { text: "导出图片"; quiet: true; onClicked: saveImage.open() }
-                                            }
-                                            Hint { font.pixelSize: 11; text: "右键点选或拖框，回车添加。\n双击标签编辑，拖动可移位。" }
-                                        }
-                                        Hint {
-                                            font.pixelSize: 11
-                                            visible: !!page.marks.message && page.marks.message !== "画面已冻结"
-                                            text: page.marks.message; color: Theme.ink; maximumLineCount: 2; elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-                            }
-                            Tool {
-                                visible: mirrorView.android && !page.marking && !page.managing
-                                text: page.macro ? "收起回放" : "操作回放"
-                                enabled: gestures.state === "idle"
-                                onClicked: page.macro = !page.macro
-                            }
-                            ColumnLayout {
-                                visible: page.macro
-                                Hint { text: gestures.count ? "已记录 " + gestures.count + " 个手势" : "仅记录点击与滑动，断开后清空" }
-                                Tool {
-                                    text: gestures.state === "capture" ? "停止采集" : gestures.count ? "重新采集" : "采集手势"
-                                    enabled: gestures.state !== "playing"
-                                    onClicked: gestures.state === "capture" ? gestures.stop() : gestures.begin()
-                                }
-                                RowLayout {
-                                    NumberBox { id: loops; from: 1; to: 10; value: 1; enabled: gestures.state === "idle" }
-                                    Hint { text: "次" }
-                                }
-                                RowLayout {
-                                    Tool {
-                                        text: gestures.state === "playing" ? "停止回放" : "回放"
-                                        enabled: gestures.count > 0 && gestures.state !== "capture"
-                                        primary: true
-                                        onClicked: gestures.state === "playing" ? gestures.stop() : replay.open()
-                                    }
-                                    Tool { text: "清空"; enabled: gestures.state === "idle" && gestures.count; onClicked: gestures.clear() }
-                                }
-                            }
-                            ColumnLayout {
-                                visible: !mirrorView.android && !page.marking
-                                Layout.fillWidth: true
-                                GroupTitle { text: "蓝牙反控" }
-                                Hint { text: mirrorView.hidStatus }
-                                RowLayout {
-                                    Tool {
-                                        visible: mirrorView.hidConnected && !mirrorView.controllable
-                                        text: "确认控制"; primary: true
-                                        onClicked: mirrorView.confirmHid()
-                                    }
-                                    Tool {
-                                        text: mirrorView.hidConnected ? "断开反控" : "重新连接"
-                                        onClicked: mirrorView.toggleHid()
-                                    }
-                                }
-                            }
-                            ColumnLayout {
-                                visible: (mirrorView.android || mirrorView.controllable) && !page.managing && !page.marking
-                                Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
-                                GroupTitle { text: "手机控制" }
-                                RowLayout {
-                                    Tool { visible: mirrorView.android; iconName: "left"; text: "返回"; onClicked: mirrorView.key(4) }
-                                    Tool { iconName: "home"; text: "主页"; onClicked: mirrorView.key(3) }
-                                }
-                                RowLayout {
-                                    visible: mirrorView.android
-                                    Tool { iconName: "rows"; text: "任务"; onClicked: mirrorView.key(187) }
-                                    Tool { iconName: "rotate"; text: "旋转"; onClicked: mirrorView.rotate() }
-                                }
-                                RowLayout {
-                                    visible: mirrorView.android
-                                    Tool { iconName: "minus"; Accessible.name: "降低音量"; onClicked: mirrorView.key(25) }
-                                    Icon { name: "volume"; tint: Theme.muted; size: 16 }
-                                    Tool { iconName: "plus"; Accessible.name: "提高音量"; onClicked: mirrorView.key(24) }
-                                }
-                            }
-                            ColumnLayout {
-                                visible: !page.marking
-                                Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
-                                GroupTitle { text: "截图与录屏" }
-                                Tool { iconName: "record"; danger: mirrorView.recording; text: mirrorView.recording ? "结束录屏" : "录屏"; onClicked: page.record() }
-                                RowLayout {
-                                    Tool { iconName: "camera"; text: "复制"; onClicked: mirrorView.screenshot() }
-                                    Tool { iconName: "download"; text: "保存"; onClicked: saveImage.open() }
-                                }
-                            }
-                            ColumnLayout {
-                                visible: mirrorView.android && !page.managing && !page.marking
-                                Layout.fillWidth: true; spacing: page.shortWindow ? 4 : 8
-                                GroupTitle { text: "剪贴板与文件" }
-                                RowLayout {
-                                    Tool { iconName: "copy"; text: "到电脑"; onClicked: mirrorView.copyClipboard() }
-                                    Tool { iconName: "paste"; text: "到手机"; onClicked: mirrorView.pasteClipboard() }
-                                }
-                                Tool { iconName: "file"; text: "发送文件"; enabled: !workbench.busy; onClicked: sendFile.open() }
-                            }
-                            Hint { text: mirrorView.android ? "右键返回 · 拖入文件发送到手机" : mirrorView.controllable ? "左键点击或拖动 · 滚轮滚动 · 支持英文粘贴" : "AirPlay 可标注，当前无法反控"; visible: !page.marking && !page.managing }
-                        }
-                    }
-                }
-                Hint { visible: !page.focused && mirrorView.status !== ""; text: mirrorView.status; color: Theme.accent; maximumLineCount: 3; elide: Text.ElideRight }
-                RowLayout {
-                    visible: !page.focused
-                    Tool { visible: !page.managing; text: "专注"; enabled: !page.frozen && gestures.state === "idle"; onClicked: { page.macro = false; page.marking = false; page.focused = true } }
-                    Tool { visible: !page.managing; text: "小窗"; enabled: gestures.state === "idle"; onClicked: { page.macro = false; page.detached = true } }
-                    Tool { text: "断开"; enabled: !page.frozen; danger: true; onClicked: mirrorView.stop() }
-                }
+        Rail {
+            visible: !page.managing
+            Quick { visible: mirrorView.android; enabled: !page.frozen; iconName: "left"; tip: "返回"; onClicked: mirrorView.key(4) }
+            Quick { visible: mirrorView.android || mirrorView.controllable; enabled: !page.frozen; iconName: "home"; tip: "主页"; onClicked: mirrorView.key(3) }
+            Quick { visible: mirrorView.android; enabled: !page.frozen; iconName: "rows"; tip: "多任务"; onClicked: mirrorView.key(187) }
+            Rule { visible: mirrorView.android || mirrorView.controllable }
+            Quick { iconName: "camera"; tip: "复制截图"; onClicked: mirrorView.screenshot() }
+            Quick { iconName: "download"; tip: "保存截图"; onClicked: saveImage.open() }
+            Quick { iconName: "record"; danger: mirrorView.recording; tip: danger ? "结束录屏" : "录屏"; onClicked: page.record() }
+            Quick { visible: mirrorView.android; enabled: !page.frozen; iconName: "rotate"; tip: "旋转"; onClicked: mirrorView.rotate() }
+            Rule { visible: mirrorView.android }
+            Quick { visible: mirrorView.android; iconName: "plus"; tip: "提高音量"; onClicked: mirrorView.key(24) }
+            Quick { visible: mirrorView.android; iconName: "minus"; tip: "降低音量"; onClicked: mirrorView.key(25) }
+        }
+    }
+    RowLayout {
+        visible: page.previewing && !page.focused
+        Layout.fillWidth: true
+        Text {
+            text: mirrorView.resolution + "  ·  " + (mirrorView.fps < 0 ? "采样中" : mirrorView.fps + " fps") +
+                  "  ·  " + (mirrorView.recording ? "录制 " : "") + mirrorView.elapsed
+            color: mirrorView.recording ? Theme.error : Theme.muted; font.pixelSize: 12
+        }
+        Text {
+            Layout.fillWidth: true; horizontalAlignment: Text.AlignRight
+            text: mirrorView.status; textFormat: Text.PlainText; color: Theme.accent
+            elide: Text.ElideRight; font.pixelSize: 12
+            Basic.ToolTip.text: text; Basic.ToolTip.visible: truncated && statusHover.hovered
+            HoverHandler { id: statusHover }
+        }
+        RowLayout {
+            visible: !page.managing
+            spacing: 0
+            Quick { iconName: "minus"; tip: "缩小预览"; implicitHeight: 26; enabled: page.fitScale > .5; onClicked: page.fitScale = Math.max(.5, page.fitScale - .125) }
+            WorkButton {
+                text: page.fitScale === 1 ? "适应窗口" : Math.round(page.fitScale * 100) + "%"
+                quiet: true; implicitHeight: 26; Accessible.name: "恢复适应窗口"
+                onClicked: page.fitScale = 1
             }
+            Quick { iconName: "plus"; tip: "放大预览"; implicitHeight: 26; enabled: page.fitScale < 1; onClicked: page.fitScale = Math.min(1, page.fitScale + .125) }
         }
     }
     Rectangle {
