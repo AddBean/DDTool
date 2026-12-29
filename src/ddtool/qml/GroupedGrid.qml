@@ -53,7 +53,13 @@ ListView {
         return item.builtin ? "确认后执行" : item.shell + " · 需确认"
     }
     function design(item) {
-        if (!item.preset) return [item.command.startsWith("open ") ? "folder" : "terminal", "#367569"]
+        if (!item.preset) {
+            const colors = ["#1f8296", "#8460b3", "#3578c1", "#b4653f", "#238464", "#b64b71"]
+            const hash = [...item.key].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0)
+            const icon = /https?:/.test(item.command) ? "globe" : /^(open |start )/.test(item.command) ? "folder" :
+                         item.schedule ? "clock" : item.hotkey ? "keyboard" : "terminal"
+            return [icon, colors[hash % colors.length]]
+        }
         return designs[item.key.slice(7).replace(/-macos$/, "")] || ["wrench", "#536b88"]
     }
     function reveal(key) {

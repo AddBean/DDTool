@@ -7,7 +7,7 @@ Basic.Button {
     property bool quiet: false
     property bool danger: false
     property string iconName: ""
-    readonly property color foreground: primary ? Theme.accentInk : danger ? Theme.error : Theme.ink
+    property color foreground: primary ? Theme.accentInk : danger ? Theme.error : Theme.ink
     implicitHeight: Theme.compact ? 30 : 34
     implicitWidth: Math.max(36, contents.implicitWidth + 24)
     opacity: enabled ? 1 : 0.48

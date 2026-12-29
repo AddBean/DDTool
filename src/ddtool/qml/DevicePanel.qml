@@ -9,28 +9,55 @@ ColumnLayout {
     readonly property bool files: section === "files"
     readonly property bool apps: section === "apps"
     readonly property bool info: section === "info"
-    spacing: 10
+    property bool grid: true
+    property bool systemApps: false
+    property var selected: null
+    readonly property var matches: mobile.rows.filter(row => {
+        const query = search.text.trim().toLowerCase()
+        return (!apps || !running.checked || row.running) &&
+            [row.label, row.title, row.value].join(" ").toLowerCase().includes(query)
+    })
+    spacing: 8
     onSectionChanged: {
+        selected = null
         search.clear()
+        upload.close()
+        save.close()
+        confirm.close()
+        preview.close()
         if (section) mobile.load(section)
-        else {
-            upload.close()
-            save.close()
-            confirm.close()
-        }
+    }
+    onMatchesChanged: selected = null
+    onVisibleChanged: if (!visible) { preview.close(); confirm.close() }
+    function receive(urls) {
+        if (!urls.length || workbench.busy) return
+        confirm.packageName = ""
+        confirm.urls = Array.from(urls)
+        confirm.title = apps ? "安装应用？" : "导入到当前文件夹？"
+        confirm.confirmText = apps ? "安装" : "导入"
+        confirm.message = (urls.length === 1 ? workbench.pathOf(urls[0]) : urls.length + " 个项目") +
+            "\n目标设备 " + mirrorView.device + (files ? "\n" + mobile.folder + "，同名文件将被覆盖。" : "\n已安装的同名应用可能会更新。")
+        confirm.open()
+    }
+    function openFile(row) {
+        if (row.directory) search.clear()
+        mobile.prepare(row.label, false)
+    }
+    function saveFile(row) {
+        save.filename = row.label
+        save.selectedFile = save.currentFolder + "/" + encodeURIComponent(row.label)
+        save.open()
+    }
+    function sizeText(bytes) {
+        if (bytes === undefined) return ""
+        return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes/1024).toFixed(1) + " KB" :
+            bytes < 1073741824 ? (bytes/1048576).toFixed(1) + " MB" : (bytes/1073741824).toFixed(1) + " GB"
     }
     FileDialog {
         id: upload
+        fileMode: FileDialog.OpenFiles
         nameFilters: panel.apps ? ["Android 安装包 (*.apk)"] : ["所有文件 (*)"]
-        title: panel.apps ? "选择安装包" : "选择要发送的文件"
-        onAccepted: {
-            confirm.packageName = ""
-            confirm.title = panel.apps ? "安装应用？" : "发送文件？"
-            confirm.confirmText = panel.apps ? "安装" : "发送"
-            confirm.message = workbench.pathOf(selectedFile) + "\n目标设备 " + mirrorView.device +
-                (panel.files ? "\n" + mobile.folder + "，同名文件将被覆盖。" : "\n已安装的同名应用可能会更新。")
-            confirm.open()
-        }
+        onAccepted: panel.receive(selectedFiles)
     }
     FileDialog {
         id: save
@@ -42,98 +69,239 @@ ColumnLayout {
     Prompt {
         id: confirm
         property string packageName
+        property var urls: []
         danger: packageName !== ""
         onAccepted: {
             if (packageName) mobile.application(packageName, true)
-            else mobile.upload(upload.selectedFile)
+            else mobile.uploadMany(urls)
+        }
+    }
+    Connections {
+        target: mobile
+        function onPreviewReady(name, text, url) {
+            if (!panel.visible) return
+            preview.title = name
+            body.text = text
+            photo.source = url
+            preview.open()
+        }
+    }
+    Basic.Popup {
+        id: preview
+        property string title
+        closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
+        parent: Basic.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(760, parent.width - 60)
+        height: Math.min(590, parent.height - 70)
+        modal: true; focus: true; padding: 16
+        background: FloatingPanel { radius: 12 }
+        onOpened: forceActiveFocus()
+        onClosed: { photo.source = ""; body.text = "" }
+        contentItem: ColumnLayout {
+            RowLayout {
+                Text { Layout.fillWidth: true; text: preview.title; textFormat: Text.PlainText; elide: Text.ElideMiddle; color: Theme.ink; font.pixelSize: 15 }
+                WorkButton { iconName: "x"; quiet: true; Accessible.name: "关闭预览"; onClicked: preview.close() }
+            }
+            Image {
+                id: photo
+                visible: source.toString() !== ""
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0; Layout.minimumWidth: 0
+                fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 1600
+                Text { visible: photo.status === Image.Error; anchors.centerIn: parent; color: Theme.muted; text: "图片读取失败" }
+            }
+            Basic.ScrollView {
+                visible: !photo.visible
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
+                Basic.TextArea {
+                    id: body; readOnly: true; selectByMouse: true; color: Theme.ink
+                    wrapMode: TextEdit.WrapAnywhere; textFormat: TextEdit.PlainText; font.family: Theme.mono
+                }
+            }
         }
     }
     RowLayout {
         enabled: !workbench.busy
         WorkButton {
-            visible: panel.files
-            enabled: mobile.folder !== "/sdcard"
-            iconName: "left"; text: "上级"
+            visible: panel.files; enabled: mobile.folder !== "/sdcard"
+            iconName: "left"; Accessible.name: "上级目录"
             onClicked: { search.clear(); mobile.enter("..") }
         }
+        WorkButton {
+            visible: panel.apps
+            text: panel.systemApps ? "系统应用" : "用户应用"
+            onClicked: { panel.systemApps = !panel.systemApps; mobile.showSystem(panel.systemApps) }
+        }
+        Toggle { id: running; visible: panel.apps; text: "运行中" }
         Field {
             id: search
-            visible: !panel.info
-            placeholderText: panel.apps ? "搜索第三方应用包名" : "搜索当前目录"
-            Layout.fillWidth: true
+            placeholderText: panel.apps ? "搜索名称或包名" : panel.files ? "搜索当前目录" : "搜索设备信息"
+            Layout.fillWidth: true; Layout.minimumWidth: 64
         }
-        Text {
-            visible: panel.info; Layout.fillWidth: true
-            text: "当前设备"; color: Theme.ink; font.pixelSize: 16; font.weight: Font.DemiBold
+        WorkButton {
+            visible: panel.files; iconName: panel.grid ? "rows" : "library"
+            text: panel.grid ? "列表" : "宫格"
+            onClicked: panel.grid = !panel.grid
         }
-        WorkButton { iconName: "refresh"; text: "刷新"; onClicked: mobile.load(panel.section) }
+        WorkButton { iconName: "refresh"; Accessible.name: "刷新"; onClicked: mobile.load(panel.section) }
         WorkButton {
             visible: !panel.info; primary: true; iconName: "plus"
-            text: panel.apps ? "安装 APK" : "上传文件"
+            text: panel.apps ? "安装 APK" : "导入"
             onClicked: upload.open()
         }
     }
-    Text {
+    RowLayout {
         visible: panel.files
-        text: mobile.folder; textFormat: Text.PlainText
-        Layout.fillWidth: true; elide: Text.ElideMiddle; color: Theme.muted
+        Basic.ScrollView {
+            Layout.fillWidth: true; Layout.preferredHeight: 36; clip: true
+            Basic.ScrollBar.horizontal.policy: Basic.ScrollBar.AlwaysOff
+            contentWidth: crumbs.width
+            onContentWidthChanged: contentItem.contentX = Math.max(0, contentWidth - availableWidth)
+            Row {
+                id: crumbs
+                Repeater {
+                    model: mobile.folder.split("/").slice(1)
+                    WorkButton {
+                        required property string modelData
+                        required property int index
+                        text: index ? "›  " + modelData : "内部存储"
+                        quiet: true; enabled: !workbench.busy
+                        onClicked: { search.clear(); mobile.ancestor(index+1) }
+                    }
+                }
+            }
+        }
+        WorkButton {
+            visible: panel.selected !== null && !panel.selected.directory
+            iconName: "download"; text: "另存为"
+            onClicked: panel.saveFile(panel.selected)
+        }
     }
     Rectangle {
-        Layout.fillWidth: true; Layout.fillHeight: true
-        color: Theme.panel; border.color: Theme.line; radius: 10
+        Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
+        color: Theme.panel; border.color: Theme.line; radius: 12
+        GridView {
+            id: filesView
+            objectName: "deviceFiles"
+            visible: panel.files
+            anchors.fill: parent; anchors.margins: 9
+            clip: true; boundsBehavior: Flickable.StopAtBounds
+            cellWidth: panel.grid ? Math.floor(width / Math.max(1, Math.floor(width / 122))) : width
+            cellHeight: panel.grid ? 112 : 46
+            model: visible ? panel.matches : []
+            onModelChanged: positionViewAtBeginning()
+            Basic.ScrollBar.vertical: Basic.ScrollBar {}
+            Keys.onSpacePressed: if (panel.selected) panel.openFile(panel.selected)
+            Keys.onReturnPressed: if (panel.selected) panel.openFile(panel.selected)
+            delegate: Rectangle {
+                id: file
+                required property var modelData
+                required property int index
+                objectName: "deviceFile:" + modelData.label
+                width: filesView.cellWidth - 4; height: filesView.cellHeight - 4; radius: 9
+                readonly property bool folder: !!modelData.directory
+                readonly property string ext: modelData.label.split(".").pop().toLowerCase()
+                readonly property color tint: folder ? "#499ee7" : ["jpg","png","jpeg","gif","webp"].includes(ext) ?
+                    "#a178db" : ext === "apk" ? "#36a47b" : ["mp4","mp3","mov"].includes(ext) ? "#dc8654" : "#8398af"
+                color: panel.selected?.label === modelData.label ? Theme.accentWash : pointer.containsMouse ? Theme.hover : "transparent"
+                Icon {
+                    id: symbol
+                    name: file.folder ? "folder" : file.ext === "apk" ? "library" : "file"
+                    tint: file.tint; size: panel.grid ? 42 : 22
+                    x: panel.grid ? (parent.width-width)/2 : 10; y: panel.grid ? 12 : 10
+                }
+                Text {
+                    x: panel.grid ? 6 : 44; y: panel.grid ? 61 : 12
+                    width: Math.max(8, parent.width - (panel.grid ? 12 : 290))
+                    horizontalAlignment: panel.grid ? Text.AlignHCenter : Text.AlignLeft
+                    text: file.modelData.label; textFormat: Text.PlainText; color: Theme.ink
+                    font.pixelSize: 13; elide: Text.ElideMiddle
+                }
+                Text {
+                    x: panel.grid ? 5 : parent.width - 235; y: panel.grid ? 82 : 13
+                    width: panel.grid ? parent.width - 10 : 220
+                    horizontalAlignment: panel.grid ? Text.AlignHCenter : Text.AlignRight
+                    text: (file.folder ? "文件夹" : panel.sizeText(file.modelData.bytes)) +
+                        (!panel.grid && file.modelData.date ? "      " + file.modelData.date : "")
+                    color: Theme.muted; font.pixelSize: 11
+                }
+                MouseArea {
+                    id: pointer
+                    anchors.fill: parent; hoverEnabled: true; preventStealing: true
+                    property point origin
+                    property bool dragging
+                    onPressed: m => {
+                        origin = Qt.point(m.x,m.y); dragging = false
+                        filesView.forceActiveFocus(); filesView.currentIndex = file.index
+                        panel.selected = file.modelData
+                    }
+                    onDoubleClicked: panel.openFile(file.modelData)
+                    onPositionChanged: m => {
+                        if (pressed && !dragging && Math.hypot(m.x-origin.x,m.y-origin.y) > 10) {
+                            dragging = true
+                            mobile.prepare(file.modelData.label, true)
+                        }
+                    }
+                    Basic.ToolTip.visible: containsMouse && !pressed
+                    Basic.ToolTip.delay: 650
+                    Basic.ToolTip.text: file.modelData.label
+                }
+            }
+        }
         ListView {
             id: list
-            anchors.fill: parent; anchors.margins: 7
-            clip: true
+            visible: !panel.files
+            anchors.fill: parent; anchors.margins: 8
+            clip: true; spacing: 3
             Basic.ScrollBar.vertical: Basic.ScrollBar {}
-            model: mobile.rows.filter(row => row.label.toLowerCase().includes(search.text.trim().toLowerCase()))
+            model: visible ? panel.matches : []
             onModelChanged: positionViewAtBeginning()
             delegate: Rectangle {
                 id: entry
                 required property var modelData
                 required property int index
-                width: list.width; height: 49; radius: 6
+                width: list.width; height: panel.apps ? 64 : 40; radius: 7
                 color: index % 2 ? Theme.inset : "transparent"
                 RowLayout {
-                    anchors.fill: parent; anchors.margins: 7; spacing: 10
+                    anchors.fill: parent; anchors.margins: 6; spacing: 6
                     enabled: !workbench.busy
-                    Icon {
-                        visible: !panel.info
-                        name: panel.apps ? "library" : entry.modelData.directory ? "folder" : "file"
-                        tint: Theme.accent; size: 18
-                    }
-                    Text {
-                        Layout.fillWidth: !panel.info; Layout.preferredWidth: panel.info ? 110 : 1
-                        text: entry.modelData.label; textFormat: Text.PlainText; elide: Text.ElideMiddle
-                        color: panel.info ? Theme.muted : Theme.ink; font.pixelSize: 13
-                    }
-                    Text {
-                        visible: panel.info; Layout.fillWidth: true
-                        text: entry.modelData.value || ""; textFormat: Text.PlainText
-                        elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 14
-                    }
-                    WorkButton {
-                        visible: !panel.info
-                        text: panel.apps ? "启动" : entry.modelData.directory ? "打开" : "下载"
-                        onClicked: {
-                            const name = entry.modelData.label
-                            if (panel.apps) mobile.application(name, false)
-                            else if (entry.modelData.directory) { search.clear(); mobile.enter(name) }
-                            else {
-                                save.filename = name
-                                save.selectedFile = save.currentFolder + "/" + encodeURIComponent(name)
-                                save.open()
-                            }
+                    Icon { visible: panel.apps; name: "library"; tint: entry.modelData.running ? Theme.accent : "#6999d4"; size: 22 }
+                    ColumnLayout {
+                        Layout.fillWidth: panel.apps; Layout.preferredWidth: panel.info ? 112 : 1; spacing: 4
+                        Text {
+                            Layout.fillWidth: true; text: entry.modelData.title || entry.modelData.label
+                            textFormat: Text.PlainText; elide: Text.ElideMiddle
+                            color: panel.info ? Theme.muted : Theme.ink; font.pixelSize: 13
+                        }
+                        Text {
+                            visible: panel.apps; Layout.fillWidth: true
+                            text: (entry.modelData.running ? "运行中 · " : "") + entry.modelData.label +
+                                (entry.modelData.versionCode ? "  ·  " + entry.modelData.versionCode : "")
+                            textFormat: Text.PlainText; elide: Text.ElideMiddle; color: Theme.muted; font.pixelSize: 11
                         }
                     }
+                    Basic.TextField {
+                        visible: panel.info; Layout.fillWidth: true; readOnly: true; selectByMouse: true
+                        text: entry.modelData.value || ""; color: Theme.ink; background: null
+                    }
+                    WorkButton { visible: panel.apps; text: "详情"; quiet: true; onClicked: mobile.appTool(entry.modelData.label,"details") }
+                    WorkButton { visible: panel.apps; text: "启动"; onClicked: mobile.application(entry.modelData.label, false) }
                     WorkButton {
-                        visible: panel.apps; text: "卸载"; danger: true; quiet: true
-                        onClicked: {
-                            confirm.packageName = entry.modelData.label
-                            confirm.title = "卸载应用？"
-                            confirm.confirmText = "卸载"
-                            confirm.message = "从 " + mirrorView.device + " 的主用户卸载 " + confirm.packageName + "，应用数据也会删除。"
-                            confirm.open()
+                        visible: panel.apps; iconName: "more"; quiet: true; Accessible.name: "更多应用操作"
+                        onClicked: appMenu.popup()
+                        Basic.Menu {
+                            id: appMenu
+                            Basic.MenuItem { text: "手机应用设置"; onTriggered: mobile.appTool(entry.modelData.label,"settings") }
+                            Basic.MenuItem { text: "停止运行"; enabled: !entry.modelData.system; onTriggered: mobile.appTool(entry.modelData.label,"stop") }
+                            Basic.MenuItem {
+                                text: "卸载"; enabled: !entry.modelData.system
+                                onTriggered: {
+                                    confirm.packageName = entry.modelData.label
+                                    confirm.title = "卸载应用？"; confirm.confirmText = "卸载"
+                                    confirm.message = "从 " + mirrorView.device + " 的主用户卸载 " + confirm.packageName + "，应用数据也会删除。"
+                                    confirm.open()
+                                }
+                            }
                         }
                     }
                 }
@@ -141,13 +309,23 @@ ColumnLayout {
         }
         Text {
             anchors.centerIn: parent; color: Theme.muted
-            visible: !list.count
-            text: workbench.busy ? "正在读取…" : search.text ? "没有匹配项" : panel.apps ? "未找到第三方应用" : "暂无内容"
+            visible: !panel.matches.length
+            text: workbench.busy ? "正在读取…" : search.text ? "没有匹配项" : "暂无内容"
+        }
+        DropArea {
+            anchors.fill: parent
+            enabled: !panel.info && !workbench.busy
+            onDropped: drop => { if (drop.hasUrls) panel.receive(drop.urls) }
+            Rectangle {
+                anchors.fill: parent; visible: parent.containsDrag; radius: 12
+                color: Theme.accentWash; border.color: Theme.accent
+                Text { anchors.centerIn: parent; color: Theme.ink; text: panel.apps ? "松开安装 APK" : "松开导入当前目录" }
+            }
         }
     }
     Text {
         Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText
         color: Theme.muted; font.pixelSize: 12
-        text: mobile.note || (panel.info ? "点击刷新获取最新设备信息" : "共 " + list.count + " 项")
+        text: mobile.note || ("共 " + panel.matches.length + " 项" + (panel.files ? "   ·   双击打开，拖入或拖出传输文件" : ""))
     }
 }

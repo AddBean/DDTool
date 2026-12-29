@@ -13,6 +13,7 @@ from PySide6.QtQuick import QQuickPaintedItem
 
 from ddtool import airplay_runtime, mirror_components
 from ddtool.airplay import AirPlay
+from ddtool.iphone_usb import IPhoneUSB
 from ddtool.annotations import Annotations
 from ddtool.ble_hid import HidControl
 from ddtool.mobile_manager import MobileManager
@@ -134,6 +135,8 @@ class MirrorView(QObject):
 
     @Property(str, notify=changed)
     def device(self):
+        if isinstance(self.session, IPhoneUSB):
+            return "iPhone · USB"
         return self.session.serial if self.android else "iPhone · AirPlay"
 
     @Property(str, notify=changed)
@@ -297,6 +300,11 @@ class MirrorView(QObject):
         session = Session(self._clipboard.emit, self.profile)
         session.serial = self._selected
         self._launch(session)
+
+    @Slot()
+    def iphoneUsb(self):
+        if IS_MACOS:
+            self._launch(IPhoneUSB())
 
     def _launch(self, session):
         if self.active or self.parent().mirroring or self.parent().busy or self.recording:

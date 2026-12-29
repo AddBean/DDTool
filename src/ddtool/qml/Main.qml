@@ -292,49 +292,7 @@ Basic.ApplicationWindow {
                     NavSection { heading: "工作台"; entries: ["actions", "automation", "shortcuts"] }
                     NavSection { heading: "设备与网络"; entries: hotspot.supported ? ["mirror", "devices", "hotspot"] : ["mirror", "devices"] }
                     NavSection { heading: "系统与集成"; entries: ["power", "mcp"] }
-                    Rectangle { Layout.fillWidth: true; Layout.margins: 6; height: 1; color: Theme.line }
-                    ListView {
-                        id: sidebarGroups
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        visible: !window.mini
-                        clip: true
-                        model: workbench.actionTree.filter(a => a.groupRow && !a.preset && a.treeKey !== "u:")
-                        header: RowLayout {
-                            width: parent.width
-                            Text { text: "分组"; Layout.fillWidth: true; leftPadding: 10; color: Theme.muted; font.pixelSize: 12 }
-                            WorkButton { iconName: "plus"; quiet: true; Accessible.name: "新建分组"; onClicked: { window.page = "actions"; actionPage.groupEditor("create","","") } }
-                        }
-                        delegate: Basic.ItemDelegate {
-                            required property var modelData
-                            width: ListView.view.width
-                            implicitHeight: 34
-                            onClicked: { window.page = "actions"; actionPage.openGroup(modelData.treeKey) }
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                onTapped: { window.page = "actions"; actionPage.rowMenu(parent.modelData, parent) }
-                            }
-                            background: Rectangle { color: actionPage.dragTarget === modelData.treeKey || (actionPage.scope === modelData.treeKey && window.page === "actions") ? Theme.accentWash : "transparent"; radius: 7 }
-                            contentItem: RowLayout {
-                                spacing: 6
-                                Text {
-                                    Layout.leftMargin: Math.min(4, modelData.depth) * 9
-                                    text: modelData.name
-                                    textFormat: Text.PlainText
-                                    color: Theme.ink
-                                    elide: Text.ElideRight
-                                    font.pixelSize: 13
-                                    Layout.minimumWidth: 0
-                                }
-                                GroupCount {
-                                    Layout.minimumWidth: implicitWidth
-                                    text: workbench.actionItems.filter(a => !a.preset && (a.menuPath === modelData.group || a.menuPath.startsWith(modelData.group + "/"))).length
-                                }
-                                Item { Layout.fillWidth: true }
-                            }
-                        }
-                    }
-                    Item { Layout.fillHeight: true; visible: window.mini }
+                    Item { Layout.fillHeight: true }
                     Basic.Button {
                         id: phoneLink
                         visible: !window.mini
@@ -365,7 +323,6 @@ Basic.ApplicationWindow {
                 ActionsPage {
                     id: actionPage
                     objectName: "library"
-                    sidebar: sidebarGroups
                     onRunRequested: key => window.run(key)
                     onBindRequested: item => shortcuts.configure(item)
                 }

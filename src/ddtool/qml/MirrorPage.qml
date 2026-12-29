@@ -108,6 +108,11 @@ ColumnLayout {
     }
     component Quick: WorkButton {
         required property string tip
+        foreground: primary ? Theme.accentInk : danger ? Theme.error : ({
+            "camera": "#399ae5", "record": "#dc6275", "download": "#3baa87",
+            "folder": "#459ee4", "library": "#9878d9", "mouse-pointer-2": "#dc9142",
+            "activity": "#39a8ae", "paste": "#4aa87b", "rotate": "#a279da"
+        })[iconName] || Theme.ink
         quiet: true; Accessible.name: tip
         Basic.ToolTip.text: tip; Basic.ToolTip.visible: hovered
     }

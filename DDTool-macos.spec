@@ -2,6 +2,9 @@
 
 import os
 import re
+import subprocess
+
+subprocess.run(["bash", "scripts/build-iphone.sh", "build/iphone-usb"], check=True)
 from pathlib import Path
 
 
@@ -18,7 +21,7 @@ airplay_data = [(airplay, "airplay")] if airplay else []
 a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
-    binaries=[],
+    binaries=[('build/iphone-usb', '.')],
     datas=airplay_data + [('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
@@ -69,8 +72,9 @@ app = BUNDLE(
         'CFBundleShortVersionString': app_version,
         'CFBundleVersion': app_version,
         'LSUIElement': True,
+        'NSCameraUsageDescription': '通过 USB 读取已连接 iPhone 的屏幕画面。',
         'NSAppleEventsUsageDescription': '豆荚工具需要使用系统事件执行锁屏操作。',
-        'NSBluetoothAlwaysUsageDescription': '豆荚工具需要使用蓝牙，以便在 AirPlay 镜像时反控 iPhone。',
-        'NSBluetoothPeripheralUsageDescription': '豆荚工具需要使用蓝牙，以便在 AirPlay 镜像时反控 iPhone。',
+        'NSBluetoothAlwaysUsageDescription': '豆荚工具需要使用蓝牙，以便在 USB 或 AirPlay 镜像时反控 iPhone。',
+        'NSBluetoothPeripheralUsageDescription': '豆荚工具需要使用蓝牙，以便在 USB 或 AirPlay 镜像时反控 iPhone。',
     },
 )

@@ -10,7 +10,6 @@ ColumnLayout {
     property bool organizing: false
     property var checkedKeys: []
     property string scope: ""
-    property var sidebar
     property alias dragTarget: list.targetKey
     signal bindRequested(var item)
     onFilterModeChanged: workbench.saveLayoutValue("libraryTab", filterMode)
@@ -89,13 +88,6 @@ ColumnLayout {
         return rows
     }
     spacing: 12
-
-    readonly property var actionIcons: ({
-        "ddtool:phone-screenshot": "smartphone",
-        "ddtool:keep-awake": "power",
-        "ddtool:postpone-lock": "activity",
-        "ddtool:lock-now": "shield"
-    })
 
     function select(key) { selectedKey = key }
     function edit(key, duplicate = false) {
@@ -341,16 +333,6 @@ ColumnLayout {
                         placement = ""
                         dropHint = "松手可取消 · Esc 取消"
                         const point = pointerPosition
-                        if (point.x < 0 && view.sidebar && view.sidebar.visible) {
-                            const p = list.mapToItem(view.sidebar, point.x, point.y)
-                            const group = view.sidebar.itemAt(p.x, p.y + view.sidebar.contentY)
-                            if (group && p.y >= 0 && p.y < view.sidebar.height && view.canMoveInto(sourceKey, group.modelData.treeKey)) {
-                                targetKey = group.modelData.treeKey
-                                placement = "inside"
-                                dropHint = "移入 " + group.modelData.group
-                            }
-                            return
-                        }
                         if (point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) return
                         const row = rowAt(point) || rowAt(Qt.point(point.x, point.y + spacing))
                             || rowAt(Qt.point(point.x, point.y - spacing))
@@ -467,9 +449,9 @@ ColumnLayout {
                             spacing: 9
                             Icon {
                                 size: 16
-                                tint: row.modelData.groupRow ? Theme.muted : row.modelData.builtin ? Theme.accent : Theme.ink
+                                tint: row.modelData.groupRow ? Theme.muted : Qt.lighter(tiles.design(row.modelData)[1], Theme.dark ? 1.55 : 1)
                                 name: row.modelData.groupRow ? (view.folded[row.modelData.treeKey] ? "chevron-right" : "chevron-down")
-                                    : row.modelData.builtin ? (view.actionIcons[row.modelData.command] || "shield") : "terminal"
+                                    : tiles.design(row.modelData)[0]
                             }
                             Text {
                                 Layout.fillWidth: true
@@ -564,7 +546,7 @@ ColumnLayout {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: list.dragging ? list.dropHint : view.organizing ? "点击选中 · 拖动行尾手柄排序或移入左侧分组" : search.text.trim()
+                    text: list.dragging ? list.dropHint : view.organizing ? "点击选中 · 拖动行尾手柄排序或移入分组" : search.text.trim()
                         ? "搜索时可右键选择“移动到分组”。"
                         : "单击确认后运行 · 空格预览 · 右键管理"
                     textFormat: Text.PlainText

@@ -1349,6 +1349,7 @@ class Workbench(QObject):
         self.monitor.close()
         self._auto_executor.shutdown(wait=True)
         self._executor.shutdown(wait=True, cancel_futures=True)
+        self.mirror_view.manager.close()
         self._update_executor.shutdown(wait=False, cancel_futures=True)
         callbacks = [self.lock_screen.cancel, self.keep_awake.stop, self.mirror.stop, self.forward.stop]
         if self.network.process is not None or self.network.dns_proxy is not None:
