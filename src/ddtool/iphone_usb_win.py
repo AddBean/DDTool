@@ -192,7 +192,7 @@ def filter_installed(device):
         return False
     import winreg
     try:
-        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\\" + device)
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum" + "\\" + device)
     except OSError:
         return False
     value = _reg_value(key, "UpperFilters")
@@ -466,7 +466,10 @@ def _open_qt_pipe(usb):
         usb.dll.usb_close(handle)
         return None
     config_value, setting = qt
-    usb.dll.usb_set_configuration(handle, config_value)
+    result = usb.dll.usb_set_configuration(handle, config_value)
+    if result < 0:
+        usb.dll.usb_close(handle)
+        raise RuntimeError(f"无法切换 iPhone USB 屏幕配置（{result}），请重新插拔数据线后重试")
     if usb.dll.usb_claim_interface(handle, setting.bInterfaceNumber) < 0:
         usb.dll.usb_close(handle)
         raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
@@ -520,50 +523,73 @@ def run_windows(session, status, receive):
     runtime = ensure_libusb(session.stop, status)
     av = decoder(session.stop, status)
     ensure_filter(runtime, status)
-    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
-    status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
-    pipe = None
     decoder_h264 = H264Decoder(av)
-    protocol = QtSession()
+    for attempt in range(2):
+        if session.stop.is_set():
+            return
+        if attempt:
+            status("未收到画面，正在重新连接 USB 屏幕…")
+            if session.stop.wait(1):
+                return
+        else:
+            status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
+        pipe = _wait_for_pipe(runtime, session.stop)
+        if pipe is None:
+            return
+        if _stream(pipe, session.stop, status, receive, decoder_h264, attempt):
+            return
+
+
+def _wait_for_pipe(runtime, stop):
+    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
     deadline = time.monotonic() + 20
+    while not stop.is_set():
+        pipe = _open_qt_pipe(usb)
+        if pipe is not None:
+            return pipe
+        if time.monotonic() >= deadline:
+            if not usb.apple_devices():
+                raise RuntimeError("USB 采集驱动未识别到手机，请重新插拔数据线，确认 Apple Devices 能看到手机后重试")
+            raise RuntimeError("无法启用 USB 屏幕，请重新插拔数据线后重试")
+        if stop.wait(0.6):
+            return None
+
+
+def _stream(pipe, stop, status, receive, decoder_h264, attempt):
+    protocol = QtSession()
+    deadline = time.monotonic() + 12
+    handshake = False
     try:
-        while not session.stop.is_set():
-            if pipe is None:
-                if not usb.apple_devices():
-                    ensure_filter(runtime, status)
-                    time.sleep(1.0)
-                    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
-                pipe = _open_qt_pipe(usb)
-                if pipe is None:
-                    if time.monotonic() > deadline:
-                        raise RuntimeError("无法启用 USB 屏幕，请重新插拔数据线后重试")
-                    time.sleep(0.6)
-                    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
-                    continue
+        status("USB 接口已打开，等待 iPhone 响应…")
+        while not stop.is_set():
             payload = pipe.read_packet(500)
-            if payload is None:
-                if session.stop.is_set():
-                    break
-                continue
-            replies, frames = protocol.handle(payload)
-            for reply in replies:
-                pipe.write(reply)
-            for annexb in frames:
-                for image in decoder_h264.decode(annexb):
-                    receive(image)
-                    deadline = None
-            if deadline and time.monotonic() > deadline + 20:
-                raise RuntimeError("未收到画面，请保持手机解锁后重试，或改用 AirPlay")
-        if pipe:
-            for packet in protocol.shutdown():
-                try:
-                    pipe.write(packet)
-                except Exception:
-                    pass
-    finally:
-        if pipe:
+            if stop.is_set():
+                break
+            if payload is not None:
+                if not handshake:
+                    handshake = True
+                    status("iPhone 已响应，等待首帧画面…")
+                replies, frames = protocol.handle(payload)
+                for reply in replies:
+                    pipe.write(reply)
+                for annexb in frames:
+                    for image in decoder_h264.decode(annexb):
+                        receive(image)
+                        deadline = None
+            if deadline is not None and time.monotonic() >= deadline:
+                if not attempt:
+                    return False
+                reason = "iPhone 已响应但未收到画面" if handshake else "USB 接口已打开但 iPhone 未响应"
+                raise RuntimeError(reason + "，请重新插拔数据线、解锁并信任电脑，或改用 AirPlay")
+        for packet in protocol.shutdown():
             try:
-                pipe.usb.dll.usb_control_msg(pipe.handle, 0x40, 0x52, 0x00, 0x00, None, 0, 1000)
+                pipe.write(packet)
             except Exception:
                 pass
-            pipe.close()
+        return True
+    finally:
+        try:
+            pipe.usb.dll.usb_control_msg(pipe.handle, 0x40, 0x52, 0x00, 0x00, None, 0, 1000)
+        except Exception:
+            pass
+        pipe.close()

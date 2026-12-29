@@ -212,3 +212,33 @@ class LibusbInstallTests(unittest.TestCase):
         self.assertTrue((target / "x86" / "libusb0_x86.dll").is_file())
         self.assertTrue((target / "libusb0.inf").is_file())
         self.assertFalse((target / "install-filter.pdb").exists())
+
+
+class UsbStreamTests(unittest.TestCase):
+    def test_empty_reads_reconnect_once_and_report_timeout(self):
+        from ddtool import iphone_usb_win as usb
+        session, pipe = Mock(), Mock()
+        session.stop.is_set.return_value = session.stop.wait.return_value = False
+        pipe.read_packet.return_value = None
+        with patch.object(usb, "list_apple_devices", return_value=["phone"]), \
+             patch.object(usb, "ensure_libusb", return_value=Path(".")), \
+             patch.object(usb, "decoder"), patch.object(usb, "ensure_filter") as install, \
+             patch.object(usb, "_wait_for_pipe", return_value=pipe) as connect, \
+             patch.object(usb.time, "monotonic", side_effect=[0, 1, 14, 16, 29]):
+            with self.assertRaisesRegex(RuntimeError, "未响应"):
+                usb.run_windows(session, Mock(), Mock())
+            self.assertEqual(connect.call_count, 2)
+            self.assertEqual(pipe.close.call_count, 2)
+            install.assert_called_once()
+
+    def test_first_frame_clears_timeout(self):
+        from ddtool import iphone_usb_win as usb
+        pipe, stop, decode, receive = Mock(), Mock(), Mock(), Mock()
+        stop.is_set.side_effect = [False, False, False, False, True]
+        pipe.read_packet.side_effect = [b"frame", None]
+        decode.decode.return_value = ["image"]
+        with patch.object(usb, "QtSession") as protocol, patch.object(usb.time, "monotonic", side_effect=[0]):
+            protocol.return_value.handle.return_value = ([], [b"h264"])
+            self.assertTrue(usb._stream(pipe, stop, Mock(), receive, decode, 0))
+        receive.assert_called_once_with("image")
+        pipe.close.assert_called_once()
