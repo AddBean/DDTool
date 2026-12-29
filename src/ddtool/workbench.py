@@ -631,12 +631,63 @@ class Workbench(QObject):
         self._settings.setValue("island/style", style)
         self.islandChanged.emit()
 
+    @Property(str, notify=dashboardChanged)
+    def islandSort(self):
+        return self._settings.value("island/sort", "smart")
+
+    @Slot(str)
+    def setIslandSort(self, mode):
+        if mode in ("smart", "recent", "name", "manual"):
+            self._settings.setValue("island/sort", mode)
+            self.dashboardChanged.emit()
+
     @Property("QVariantList", notify=dashboardChanged)
     def islandActions(self):
-        items = {a.id: {"key": a.id, "name": a.name, "group": a.menu_path or "快捷指令"}
-                 for a in self._actions}
-        keys = [*self.favorites, *(r["key"] for r in self.recent), *items]
-        return [items[key] for key in dict.fromkeys(keys) if key in items]
+        pins = self._settings.value("island/pins", [], list)
+        items = {a.id: {"key": a.id, "name": a.name, "group": a.menu_path or "快捷指令",
+                        "pinned": a.id in pins} for a in self._actions}
+        mode = self.islandSort
+        if mode == "manual":
+            order = self._settings.value("island/order", [], list)
+        elif mode == "name":
+            order = sorted(items, key=lambda k: items[k]["name"].casefold())
+        else:
+            order = [] if mode == "recent" else list(self.favorites)
+            order.extend(r["key"] for r in self.recent)
+        return [items[k] for k in dict.fromkeys([*pins, *order, *items]) if k in items]
+
+    @Slot(str)
+    def toggleIslandPin(self, key):
+        if not any(a.id == key for a in self._actions):
+            return
+        pins = self._settings.value("island/pins", [], list)
+        if key in pins:
+            pins.remove(key)
+        else:
+            pins.insert(0, key)
+        self._settings.setValue("island/pins", pins)
+        self.dashboardChanged.emit()
+
+    @Slot(str, str)
+    def moveIslandAction(self, key, target):
+        rows = self.islandActions
+        keys = [row["key"] for row in rows]
+        if key == target or key not in keys or target not in keys:
+            return
+        pins = [row["key"] for row in rows if row["pinned"]]
+        # A drag never changes pin status. Clamp drops to the nearest valid slot.
+        if key in pins:
+            index = min(keys.index(target), len(pins) - 1)
+            pins.remove(key)
+            pins.insert(index, key)
+            self._settings.setValue("island/pins", pins)
+            self.dashboardChanged.emit()
+        else:
+            index = max(keys.index(target), len(pins))
+            keys.remove(key)
+            keys.insert(index, key)
+            self._settings.setValue("island/order", keys)
+            self.setIslandSort("manual")
 
     @Property("QStringList", notify=trayChanged)
     def trayPins(self):

@@ -33,11 +33,21 @@ Window {
     readonly property color line: light ? "#1706283e" : "#13ffffff"
     readonly property var tabs: windows ? [0,3,4,5] : [0,3,1,2,5]
     readonly property int bar: touch ? 48 : cutHeight
-    width: vertical ? 362 : touch ? (opened ? 352 : 54) : (opened ? 620 : narrow)
-    height: vertical ? 422 : touch ? (opened ? 298 : 64) : bar + (opened ? 178 : 0)
+    property bool expanded: false
+    readonly property bool showingCommands: opened && page === 3
+    readonly property int shadow: opened ? 16 : 0
+    readonly property int normalHeight: vertical ? 422 : touch ? 298 : bar + 178
+    readonly property int extra: showingCommands && expanded
+        ? Math.max(0, Math.min(Screen.desktopAvailableHeight - normalHeight - 76,
+                              Math.ceil(commands.contentHeight - commands.baseHeight), 354)) : 0
+    width: (vertical ? 362 : touch ? (opened ? 352 : 54) : (opened ? 600 : narrow)) + (vertical ? 1 : 2) * shadow
+    height: opened ? normalHeight + (showingCommands ? 34 : 0) + extra + (vertical || touch ? 2 : 1) * shadow
+                   : touch ? 64 : bar
+    onPageChanged: expanded = false
 
     function dismiss() {
         feedback.visible = false
+        expanded = false
         opened = false
         pinned = false
         confirmStop = false
@@ -179,12 +189,30 @@ Window {
         detail: "应用缩放  ⌘ +"
         onClicked: island.zoom(true)
     }
+    // Draw inside transparent window margins so the shadow also works without a compositor effect.
+    Repeater {
+        model: root.opened ? 12 : 0
+        Rectangle {
+            required property int index
+            readonly property int spread: index + 1
+            x: shell.x - spread
+            y: shell.y - spread + (root.edge === "bottom" ? -3 : 3)
+            width: shell.width + 2 * spread
+            height: shell.height + 2 * spread
+            topLeftRadius: shell.topLeftRadius + spread
+            topRightRadius: shell.topRightRadius + spread
+            bottomLeftRadius: shell.bottomLeftRadius + spread
+            bottomRightRadius: shell.bottomRightRadius + spread
+            color: "black"
+            opacity: (12 - index) * (root.light ? 0.0036 : 0.006)
+        }
+    }
     Rectangle {
         id: shell
-        x: root.vertical ? (root.edge === "left" ? 0 : root.width - width) : (root.width - width) / 2
-        y: root.edge === "bottom" ? root.height - height : 0
-        width: root.vertical ? 268 : root.opened ? (root.touch ? 352 : 600) : root.width
-        height: root.vertical || root.touch ? root.height : root.bar + (root.opened ? 134 : 0)
+        x: root.edge === "left" ? 0 : root.shadow
+        y: root.vertical || root.touch || root.edge === "bottom" ? root.shadow : 0
+        width: root.vertical ? 362 : root.width - 2 * root.shadow
+        height: root.height - (root.vertical || root.touch ? 2 : 1) * root.shadow
         color: root.touch || root.edgeMenu ? root.base : "black"
         border.color: root.edgeMenu || root.touch ? root.line : "transparent"
         radius: root.opened ? 26 : root.touch ? 24 : 12
@@ -192,8 +220,8 @@ Window {
         topRightRadius: root.touch || root.edge === "bottom" || root.edge === "left" ? radius : 0
         bottomLeftRadius: root.edge === "bottom" || root.edge === "left" ? 0 : radius
         bottomRightRadius: root.edge === "bottom" || root.edge === "right" ? 0 : radius
-        Behavior on width { enabled: !root.edgeMenu; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
-        Behavior on height { enabled: !root.edgeMenu; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        Behavior on width { enabled: !root.edgeMenu && !root.showingCommands; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+        Behavior on height { enabled: !root.edgeMenu && !root.showingCommands; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
         Rectangle {
             visible: !root.edgeMenu && !root.touch && root.opened && (root.light || root.pine)
             y: root.bar
@@ -279,10 +307,10 @@ Window {
         Item {
             id: body
             objectName: "topMenuBody"
-            anchors.horizontalCenter: parent.horizontalCenter
+            x: root.vertical && root.edge === "right" ? 106 : 12
             y: root.bar + 4
             width: root.vertical ? 244 : root.touch ? 328 : 576
-            height: root.vertical ? 370 : root.touch ? 232 : 118
+            height: commands.baseHeight + root.extra
             opacity: root.opened && shell.width >= width ? 1 : 0
             enabled: opacity > 0.9
             Behavior on opacity { NumberAnimation { duration: 135 } }
@@ -341,6 +369,30 @@ Window {
             }
             GridView {
                 id: commands
+                objectName: "islandCommands"
+                readonly property int baseHeight: root.vertical ? 370 : root.touch ? 232 : 118
+                property int dropIndex: -1
+                property real pointerY: 0
+                property real pointerX: 0
+                property bool moving: false
+                function updateDrop() {
+                    dropIndex = indexAt(pointerX + contentX, pointerY + contentY)
+                }
+                function stopDrag() {
+                    moving = false
+                    dropIndex = -1
+                }
+                Timer {
+                    interval: 35
+                    repeat: true
+                    running: commands.moving
+                    onTriggered: {
+                        let step = commands.pointerY < 14 ? -9 : commands.pointerY > commands.height - 14 ? 9 : 0
+                        if (!step) return
+                        commands.contentY = Math.max(0, Math.min(commands.contentHeight - commands.height, commands.contentY + step))
+                        commands.updateDrop()
+                    }
+                }
                 visible: root.page === 3
                 anchors.fill: parent
                 clip: true
@@ -348,31 +400,62 @@ Window {
                 cellHeight: root.touch ? 77 : 59
                 boundsBehavior: Flickable.StopAtBounds
                 model: visible ? workbench.islandActions : []
+                onModelChanged: stopDrag()
                 delegate: Rectangle {
+                    id: command
                     required property var modelData
                     required property int index
-                    width: commands.cellWidth - 5; height: commands.cellHeight - 5; radius: 14
-                    color: commandMouse.containsMouse ? root.hover : root.card
-                    border.color: root.line
-                    Rectangle {
-                        x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: 32; height: 32; radius: 10; color: root.wash
-                        Icon {
-                            anchors.centerIn: parent
-                            name: workbench.favorites.includes(modelData.key) ? "pin" : "terminal"
-                            size: 16; tint: root.mint
-                        }
+                    width: commands.cellWidth - 5; height: commands.cellHeight - 5; radius: 12
+                    color: commands.dropIndex === index ? root.wash : commandMouse.containsMouse ? root.hover : root.card
+                    border.color: commands.dropIndex === index ? root.mint : root.line
+                    Icon {
+                        x: 6; anchors.verticalCenter: parent.verticalCenter
+                        name: "grip-vertical"; size: 16; tint: root.muted
                     }
                     Column {
-                        x: 51; anchors.verticalCenter: parent.verticalCenter; spacing: 2
-                        Text { width: commands.cellWidth - 65; text: modelData.name; color: root.ink; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; textFormat: Text.PlainText }
-                        Text { width: commands.cellWidth - 65; text: modelData.group; color: root.muted; font.pixelSize: 11; elide: Text.ElideRight; textFormat: Text.PlainText }
+                        x: 27; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                        Text { width: command.width - 62; text: modelData.name; color: root.ink; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; textFormat: Text.PlainText }
+                        Text { width: command.width - 62; text: modelData.group; color: root.muted; font.pixelSize: 11; elide: Text.ElideRight; textFormat: Text.PlainText }
                     }
                     MouseArea {
                         id: commandMouse
-                        anchors.fill: parent; hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.tool("action:" + modelData.key)
+                        width: parent.width - 34; height: parent.height
+                        hoverEnabled: true
+                        cursorShape: commands.moving ? Qt.ClosedHandCursor : mouseX < 26 ? Qt.OpenHandCursor : Qt.PointingHandCursor
+                        property point start
+                        preventStealing: !root.touch || start.x < 26
+                        onPressed: mouse => start = Qt.point(mouse.x, mouse.y)
+                        onPositionChanged: mouse => {
+                            if (!pressed || (!commands.moving && Math.hypot(mouse.x-start.x, mouse.y-start.y) < 6)) return
+                            let point = mapToItem(commands, mouse.x, mouse.y)
+                            commands.pointerX = point.x
+                            commands.pointerY = point.y
+                            commands.moving = true
+                            commands.updateDrop()
+                        }
+                        onCanceled: commands.stopDrag()
+                        onReleased: mouse => {
+                            if (commands.moving) {
+                                let target = commands.model[commands.dropIndex]
+                                commands.stopDrag()
+                                if (target) workbench.moveIslandAction(modelData.key, target.key)
+                            } else if (containsMouse && start.x >= 26) root.tool("action:" + modelData.key)
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
+                        width: 28; height: 30; radius: 9
+                        color: modelData.pinned ? root.wash : pinHit.containsMouse ? root.hover : "transparent"
+                        Icon { anchors.centerIn: parent; name: "pin"; size: 15; tint: modelData.pinned ? root.mint : root.muted }
+                        MouseArea {
+                            id: pinHit
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            Accessible.name: modelData.pinned ? "取消置顶" : "置顶"
+                            onClicked: {
+                                commands.positionViewAtBeginning()
+                                workbench.toggleIslandPin(modelData.key)
+                            }
+                        }
                     }
                 }
                 Rectangle {
@@ -384,6 +467,48 @@ Window {
                     color: root.mint
                 }
                 Text { visible: !commands.count; anchors.centerIn: parent; color: root.muted; text: "在工作台添加快捷指令" }
+            }
+            Row {
+                visible: root.showingCommands
+                y: parent.height + 3
+                spacing: 3
+                Text {
+                    visible: !root.vertical && !root.touch
+                    width: 48; height: 27; verticalAlignment: Text.AlignVCenter
+                    text: "排序"; color: root.muted; font.pixelSize: 12
+                }
+                Repeater {
+                    model: ["smart", "recent", "name", "manual", "expand"]
+                    Rectangle {
+                        required property string modelData
+                        required property int index
+                        readonly property bool expand: modelData === "expand"
+                        readonly property bool selected: expand ? root.expanded : workbench.islandSort === modelData
+                        objectName: "island-" + modelData
+                        width: root.vertical ? 46 : root.touch ? 62 : expand ? 106 : 66
+                        height: 27; radius: 8
+                        visible: !expand || commands.contentHeight > commands.baseHeight
+                        color: selected ? root.wash : option.containsMouse ? root.hover : "transparent"
+                        Text {
+                            anchors.centerIn: parent
+                            text: expand ? (root.expanded ? "收起" : root.vertical || root.touch ? "展开" : "展开 · " + commands.count + " 条")
+                                         : ["推荐", "最近", "名称", "手动"][index]
+                            color: selected || expand ? root.mint : root.muted
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            id: option
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (expand) root.expanded = !root.expanded
+                                else {
+                                    commands.positionViewAtBeginning()
+                                    workbench.setIslandSort(modelData)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             GridView {
                 anchors.fill: parent
@@ -434,44 +559,48 @@ Window {
                 }
             }
         }
-    }
-    Rectangle {
-        visible: !root.touch && root.opened
-        x: root.vertical ? (root.edge === "left" ? root.width - width : 0) : (root.width - width) / 2
-        y: root.vertical ? (root.height - height) / 2 : root.edge === "bottom" ? 0 : root.height - height
-        color: root.base; radius: 19
-        width: root.vertical ? 88 : root.tabs.length * 80 + 8
-        height: root.vertical ? root.tabs.length * 42 + 8 : 38
-        border.color: root.line
-        Grid {
-            columns: root.vertical ? 1 : root.tabs.length
-            anchors.centerIn: parent
-            Repeater {
-                model: root.tabs
-                Rectangle {
-                    required property int modelData
-                    readonly property bool current: root.page === modelData
-                    width: 80; height: root.vertical ? 42 : 30; radius: 15
-                    color: current ? root.wash : nav.containsMouse ? root.hover : "transparent"
-                    Behavior on color { ColorAnimation { duration: 125 } }
-                    Row {
-                        anchors.centerIn: parent; spacing: 5
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: ["home","panel-left","rows","terminal","search","settings"][modelData]
-                            size: 15; tint: current ? root.mint : root.muted
+        Item {
+            visible: !root.touch && root.opened
+            x: root.vertical ? (root.edge === "left" ? parent.width - width - 8 : 8) : 12
+            y: root.vertical ? (parent.height - height) / 2 : parent.height - height - 4
+            width: root.vertical ? 88 : parent.width - 24
+            height: root.vertical ? root.tabs.length * 42 + 8 : 40
+            Rectangle {
+                x: root.vertical && root.edge === "right" ? parent.width : 0
+                width: root.vertical ? 1 : parent.width
+                height: root.vertical ? parent.height : 1
+                color: root.line
+            }
+            Grid {
+                columns: root.vertical ? 1 : root.tabs.length
+                anchors.centerIn: parent
+                Repeater {
+                    model: root.tabs
+                    Rectangle {
+                        required property int modelData
+                        readonly property bool current: root.page === modelData
+                        width: 80; height: root.vertical ? 42 : 30; radius: 15
+                        color: current ? root.wash : nav.containsMouse ? root.hover : "transparent"
+                        Behavior on color { ColorAnimation { duration: 125 } }
+                        Row {
+                            anchors.centerIn: parent; spacing: 5
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: ["home","panel-left","rows","terminal","search","settings"][modelData]
+                                size: 15; tint: current ? root.mint : root.muted
+                            }
+                            Text { text: ["常用","远程","窗口","指令","搜索","设置"][modelData]; color: current ? root.mint : root.ink; font.pixelSize: 12 }
                         }
-                        Text { text: ["常用","远程","窗口","指令","搜索","设置"][modelData]; color: current ? root.mint : root.ink; font.pixelSize: 12 }
-                    }
-                    MouseArea {
-                        id: nav
-                        anchors.fill: parent; hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (modelData === 2) root.listApps()
-                            else if (modelData === 4) root.tool("search")
-                            else if (modelData === 5) root.tool("settings")
-                            else root.page = modelData
+                        MouseArea {
+                            id: nav
+                            anchors.fill: parent; hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (modelData === 2) root.listApps()
+                                else if (modelData === 4) root.tool("search")
+                                else if (modelData === 5) root.tool("settings")
+                                else root.page = modelData
+                            }
                         }
                     }
                 }

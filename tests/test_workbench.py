@@ -175,6 +175,29 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(items[0]["key"], self.bridge.favorites[0])
         self.assertEqual(len(items), len(self.bridge.actionItems))
 
+    def test_island_order_and_pins_survive_restart(self):
+        bridge = self.bridge
+        favorites = list(bridge.favorites)
+        first, second, third = [r["key"] for r in bridge.islandActions[:3]]
+        bridge.moveIslandAction(third, first)
+        self.assertEqual(bridge.islandSort, "manual")
+        bridge.toggleIslandPin(second)
+        bridge.toggleIslandPin(first)
+        bridge.moveIslandAction(second, first)
+        other = Workbench()
+        self.addCleanup(other.close)
+        self.assertEqual([r["key"] for r in other.islandActions[:3]], [second, first, third])
+        self.assertEqual(other.favorites, favorites)
+        other.setIslandSort("name")
+        rows = other.islandActions
+        self.assertEqual([r["key"] for r in rows if r["pinned"]], [second, first])
+        names = [r["name"].casefold() for r in rows[2:]]
+        self.assertEqual(names, sorted(names))
+        other.toggleIslandPin(first)
+        other.toggleIslandPin(second)
+        other.setIslandSort("manual")
+        self.assertEqual([r["key"] for r in other.islandActions[:3]], [third, first, second])
+
     def test_hidden_top_edge_and_command_launch(self):
         from ddtool.island import Island
         from types import SimpleNamespace
@@ -203,6 +226,22 @@ class WorkbenchTests(unittest.TestCase):
                 QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(270, 194))
                 self.assertEqual(panel.panel.property("page"), 3)
                 QTest.qWait(150)
+                window = panel.panel
+                first, second = [row["key"] for row in self.bridge.islandActions[:2]]
+                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(42, 68))
+                QTest.mouseMove(window, QPoint(270, 68), 30)
+                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(270, 68))
+                QTest.qWait(40)
+                self.assertEqual(self.bridge.islandActions[0]["key"], second)
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(390, 68))
+                QTest.qWait(40)
+                self.assertEqual(self.bridge.islandActions[0]["key"], first)
+                self.assertTrue(self.bridge.islandActions[0]["pinned"])
+                height = window.height()
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(390, 174))
+                QTest.qWait(60)
+                self.assertGreater(window.height(), height)
+                desktop._run_tool.assert_not_called()
                 QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(82, 71))
                 desktop._run_tool.assert_called_once_with("action:" + self.bridge.favorites[0])
                 self.assertFalse(panel.panel.isVisible())
