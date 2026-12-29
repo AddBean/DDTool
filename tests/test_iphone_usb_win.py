@@ -1,0 +1,171 @@
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from PySide6.QtCore import QObject
+
+from ddtool.mirror_view import MirrorView
+
+
+FIXTURES = Path(__file__).with_name("qt_fixtures")
+
+
+def fixture(name):
+    return (FIXTURES / name).read_bytes()
+
+
+class QuickTimeProtocolTests(unittest.TestCase):
+    def test_ping_packet_matches_known_bytes(self):
+        from ddtool.qt_protocol import ping_packet
+        self.assertEqual(ping_packet(), bytes.fromhex("10000000676e69700000000001000000"))
+
+    def test_hpd1_packet_matches_reference_fixture(self):
+        from ddtool.qt_protocol import hpd1_packet
+        self.assertEqual(hpd1_packet(), fixture("asyn-hpd1"))
+
+    def test_hpa1_packet_matches_reference_fixture(self):
+        from ddtool.qt_protocol import hpa1_packet
+        clock = struct.unpack_from("<Q", fixture("asyn-hpa1"), 8)[0]
+        self.assertEqual(hpa1_packet(clock), fixture("asyn-hpa1"))
+
+    def test_need_packet_uses_device_clock(self):
+        from ddtool.qt_protocol import need_packet
+        clock = struct.unpack_from("<Q", fixture("asyn-need"), 8)[0]
+        self.assertEqual(need_packet(clock), fixture("asyn-need"))
+
+    def test_cvrp_exposes_device_clock_and_h264_parameter_sets(self):
+        from ddtool.qt_protocol import parse_cvrp
+        packet = parse_cvrp(fixture("cvrp-request")[4:])
+        self.assertTrue(packet.device_clock)
+        self.assertTrue(packet.sps.startswith(b"\x67") or packet.sps[:1] == b"\x67" or packet.sps)
+        self.assertTrue(packet.pps)
+        self.assertGreater(packet.width, 0)
+        self.assertGreater(packet.height, 0)
+
+    def test_feed_extracts_length_prefixed_nalus(self):
+        from ddtool.qt_protocol import parse_feed, annexb_from_avcc
+        sample = parse_feed(fixture("asyn-feed")[4:])
+        self.assertTrue(sample.avcc)
+        annexb = annexb_from_avcc(sample.avcc)
+        self.assertTrue(annexb.startswith(b"\x00\x00\x00\x01"))
+        self.assertIn(b"\x00\x00\x00\x01", annexb[4:])
+
+    def test_session_replies_to_handshake_and_emits_video(self):
+        from ddtool.qt_protocol import QtSession, ping_packet
+        session = QtSession(clock=lambda: 0x1000)
+        replies, frames = session.handle(ping_packet()[4:])
+        self.assertEqual(replies, [ping_packet()])
+        replies, frames = session.handle(fixture("cwpa-request1")[4:])
+        kinds = [item[4:8] for item in replies]
+        self.assertIn(b"nysa", kinds)
+        self.assertIn(b"ylpr", kinds)
+        replies, _ = session.handle(fixture("afmt-request")[4:])
+        self.assertEqual(replies[0][4:8], b"ylpr")
+        replies, _ = session.handle(fixture("cvrp-request")[4:])
+        self.assertTrue(any(item[4:8] == b"ylpr" for item in replies))
+        self.assertTrue(session.need)
+        replies, frames = session.handle(fixture("asyn-feed")[4:])
+        self.assertTrue(frames)
+        self.assertTrue(frames[0].startswith(b"\x00\x00\x00\x01"))
+        self.assertEqual(replies[-1], session.need)
+
+    def test_afmt_reply_matches_fixture_when_correlation_matches(self):
+        from ddtool.qt_protocol import afmt_reply
+        request = fixture("afmt-request")
+        correlation = struct.unpack_from("<Q", request, 20)[0]
+        self.assertEqual(afmt_reply(correlation), fixture("afmt-reply"))
+
+    def test_clock_replies_match_handshake_fixtures(self):
+        from ddtool.qt_protocol import clock_reply
+        cwpa = fixture("cwpa-request1")
+        correlation = struct.unpack_from("<Q", cwpa, 20)[0]
+        clock = struct.unpack_from("<Q", fixture("cwpa-reply1"), 20)[0]
+        self.assertEqual(clock_reply(correlation, clock), fixture("cwpa-reply1"))
+        clok = fixture("clok-request")
+        correlation = struct.unpack_from("<Q", clok, 20)[0]
+        clock = struct.unpack_from("<Q", fixture("clok-reply"), 20)[0]
+        self.assertEqual(clock_reply(correlation, clock), fixture("clok-reply"))
+
+
+class WindowsUsbSupportTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = QObject()
+        self.owner._settings = Mock()
+        self.owner._settings.value.return_value = 1
+        self.owner.busy = False
+        self.view = MirrorView(self.owner)
+        self.addCleanup(self.view.close)
+
+    def test_usb_supported_on_windows_and_mac(self):
+        with patch("ddtool.mirror_view.IS_MACOS", False), patch("ddtool.mirror_view.IS_WINDOWS", True):
+            self.assertTrue(self.view.usb)
+        with patch("ddtool.mirror_view.IS_MACOS", True), patch("ddtool.mirror_view.IS_WINDOWS", False):
+            self.assertTrue(self.view.usb)
+
+    def test_windows_usb_launch_uses_shared_session(self):
+        from ddtool.iphone_usb import IPhoneUSB
+        with patch("ddtool.mirror_view.IS_MACOS", False), patch("ddtool.mirror_view.IS_WINDOWS", True), \
+             patch.object(self.view, "_launch") as launch:
+            self.view.iphoneUsb()
+            launch.assert_called_once()
+            self.assertIsInstance(launch.call_args.args[0], IPhoneUSB)
+
+    def test_libusb_package_is_version_pinned(self):
+        from ddtool.iphone_usb_win import LIBUSB_PACKAGE
+        url, digest = LIBUSB_PACKAGE
+        self.assertIn("libusb-win32-bin-1.4.0.3.zip", url)
+        self.assertEqual(len(digest), 64)
+
+    def test_usb_structures_match_packed_libusb_layout(self):
+        import ctypes
+        from ddtool.iphone_usb_win import (
+            UsbBus, UsbConfigDescriptor, UsbDevice, UsbDeviceDescriptor,
+            UsbEndpointDescriptor, UsbInterface, UsbInterfaceDescriptor,
+        )
+        self.assertEqual(ctypes.sizeof(UsbDeviceDescriptor), 18)
+        self.assertEqual(UsbEndpointDescriptor.extra.offset, 9)
+        self.assertEqual(UsbInterfaceDescriptor.endpoint.offset, 9)
+        self.assertEqual(UsbConfigDescriptor.interface.offset, 9)
+        self.assertEqual(ctypes.sizeof(UsbDevice._fields_[2][1]), 512)
+        self.assertEqual(UsbDevice.bus.offset, 528)
+        self.assertEqual(UsbDevice.descriptor.offset, 536)
+        self.assertEqual(UsbDevice.config.offset, 554)
+        self.assertEqual(UsbBus.devices.offset, 528)
+        self.assertEqual(ctypes.sizeof(UsbInterface), 12)
+
+    def test_filter_install_uses_full_usb_instance_id(self):
+        from ddtool.iphone_usb_win import filter_command, is_mobile_device
+        device = r"USB\VID_05AC&PID_12A8\00008030-001A2B3C"
+        self.assertEqual(filter_command(device), 'install "--device=USB\\VID_05AC&PID_12A8\\00008030-001A2B3C"')
+        self.assertTrue(is_mobile_device("USBAAPL64", "Apple Mobile Device USB Device"))
+        self.assertFalse(is_mobile_device("HidUsb", "Apple Keyboard"))
+
+    def test_bulk_write_keeps_embedded_nul_bytes(self):
+        from ddtool.iphone_usb_win import usb_buffer
+        payload = b"rply\x00\x01\x00tmfa"
+        buf = usb_buffer(payload)
+        self.assertEqual(bytes(buf[:len(payload)]), payload)
+
+
+class LibusbInstallTests(unittest.TestCase):
+    def test_runtime_extracts_only_needed_driver_files(self):
+        from ddtool.iphone_usb_win import prepare_libusb
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        archive = folder / "libusb.zip"
+        import zipfile
+        with zipfile.ZipFile(archive, "w") as zipped:
+            prefix = "libusb-win32-bin-1.4.0.3/bin/"
+            for name in ("amd64/install-filter.exe", "amd64/libusb0.dll", "amd64/libusb0.sys",
+                         "x86/libusb0.sys", "x86/libusb0_x86.dll",
+                         "libusb0.inf", "libusb0.cat", "amd64/install-filter.pdb"):
+                zipped.writestr(prefix + name, name.encode())
+        target = folder / "libusb"
+        prepare_libusb(target, archive)
+        self.assertTrue((target / "install-filter.exe").is_file())
+        self.assertTrue((target / "amd64" / "libusb0.dll").is_file())
+        self.assertTrue((target / "amd64" / "libusb0.sys").is_file())
+        self.assertTrue((target / "x86" / "libusb0_x86.dll").is_file())
+        self.assertTrue((target / "libusb0.inf").is_file())
+        self.assertFalse((target / "install-filter.pdb").exists())

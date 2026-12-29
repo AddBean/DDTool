@@ -63,7 +63,9 @@ Basic.ApplicationWindow {
         objectName: "nav-" + pageKey
         Layout.fillWidth: true
         implicitHeight: window.height < 640 ? 31 : 37
-        horizontalPadding: window.mini ? 0 : 12
+        padding: 0
+        leftPadding: window.mini ? 0 : 12
+        rightPadding: window.mini ? 0 : 10
         text: modelData.label
         Accessible.name: modelData.label
         hoverEnabled: true
@@ -75,12 +77,37 @@ Basic.ApplicationWindow {
             border.color: nav.visualFocus ? Theme.accent : "transparent"
             Behavior on color { ColorAnimation { duration: 110 } }
         }
-        contentItem: RowLayout {
-            spacing: window.mini ? 0 : 11
-            Item { visible: window.mini; Layout.fillWidth: true }
-            Icon { Layout.alignment: Qt.AlignVCenter; name: nav.modelData.icon; tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted; size: 17 }
-            Text { Layout.fillWidth: true; visible: !window.mini; verticalAlignment: Text.AlignVCenter; font.weight: window.page === nav.pageKey ? Font.DemiBold : Font.Normal; text: nav.modelData.label; color: window.page === nav.pageKey ? Theme.accent : Theme.ink; font.pixelSize: 13 }
-            Item { visible: window.mini; Layout.fillWidth: true }
+        contentItem: Item {
+            Icon {
+                anchors.centerIn: parent
+                visible: window.mini
+                name: nav.modelData.icon
+                tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted
+                size: 17
+            }
+            Row {
+                visible: !window.mini
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 11
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: nav.modelData.icon
+                    tint: window.page === nav.modelData.key ? Theme.accent : Theme.muted
+                    size: 17
+                }
+                Text {
+                    width: parent.width - 28
+                    anchors.verticalCenter: parent.verticalCenter
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    font.weight: window.page === nav.pageKey ? Font.DemiBold : Font.Normal
+                    text: nav.modelData.label
+                    color: window.page === nav.pageKey ? Theme.accent : Theme.ink
+                    font.pixelSize: 13
+                }
+            }
         }
         Basic.ToolTip.visible: hovered && window.mini
         Basic.ToolTip.delay: 500
@@ -222,39 +249,45 @@ Basic.ApplicationWindow {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: workbench.mac && window.visibility !== Window.FullScreen ? 86 : 12
-                anchors.rightMargin: Qt.platform.os === "windows" ? 154 : 14
-                spacing: 8
-                WorkButton { iconName: "left"; quiet: true; Accessible.name: "后退"; enabled: window.position > 0; onClicked: window.browse(-1) }
-                WorkButton { iconName: "chevron-right"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
-                Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
+                anchors.rightMargin: Qt.platform.os === "windows" ? 148 : 14
+                spacing: 6
+                WorkButton {
+                    iconName: "left"; quiet: true; implicitHeight: 30; implicitWidth: 30
+                    Accessible.name: "后退"; enabled: window.position > 0
+                    onClicked: window.browse(-1)
+                }
+                WorkButton {
+                    iconName: "chevron-right"; quiet: true; implicitHeight: 30; implicitWidth: 30
+                    Accessible.name: "前进"; enabled: window.position + 1 < window.history.length
+                    onClicked: window.browse(1)
+                }
+                Text {
+                    text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"
+                    color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: Math.max(72, window.width * 0.22)
+                }
                 Item { Layout.fillWidth: true }
                 Basic.Button {
                     id: paletteButton
-                    Layout.preferredWidth: Math.min(410, window.width * 0.34)
-                    Layout.minimumWidth: 155
-                    Layout.preferredHeight: 31
-                    horizontalPadding: 11
+                    Layout.preferredWidth: Math.min(280, Math.max(148, window.width * 0.24))
+                    Layout.minimumWidth: 132
+                    Layout.preferredHeight: 30
+                    horizontalPadding: 10
                     hoverEnabled: true
                     Accessible.name: "打开命令面板"
                     onClicked: window.openPalette()
                     background: Rectangle {
-                        radius: 9
+                        radius: 8
                         color: paletteButton.hovered ? Theme.accentWash : Theme.inset
                         border.color: paletteButton.visualFocus ? Theme.accent : Theme.line
                     }
                     contentItem: RowLayout {
+                        spacing: 7
                         Icon { name: "search"; tint: Theme.muted; size: 14 }
-                        Text { Layout.fillWidth: true; text: "搜索工具或页面"; color: Theme.muted; font.pixelSize: 13 }
-                        Text { text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 12 }
+                        Text { Layout.fillWidth: true; text: window.width < 920 ? "搜索" : "搜索工具或页面"; color: Theme.muted; font.pixelSize: 12; elide: Text.ElideRight }
+                        Text { visible: window.width >= 920; text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 11 }
                     }
-                }
-                WorkButton {
-                    visible: window.page === "actions"
-                    objectName: "newAction"
-                    iconName: "plus"
-                    text: "新建操作"
-                    primary: true
-                    onClicked: { window.page = "actions"; actionPage.createAction() }
                 }
             }
         }
@@ -284,6 +317,8 @@ Basic.ApplicationWindow {
                         implicitHeight: window.height < 640 ? 28 : 33
                         iconName: window.mini ? "chevron-right" : "panel-left"
                         text: window.mini ? "" : "收起侧栏"
+                        leftPadding: window.mini ? 0 : 12
+                        rightPadding: window.mini ? 0 : 12
                         Accessible.name: window.mini ? "展开侧栏" : "收起侧栏"
                         Basic.ToolTip.text: Accessible.name
                         Basic.ToolTip.visible: hovered
@@ -291,7 +326,7 @@ Basic.ApplicationWindow {
                     }
                     NavSection { heading: "工作台"; entries: ["actions", "automation", "shortcuts"] }
                     NavSection { heading: "设备与网络"; entries: hotspot.supported ? ["mirror", "devices", "hotspot"] : ["mirror", "devices"] }
-                    NavSection { heading: "系统与集成"; entries: ["power", "mcp"] }
+                    NavSection { heading: "系统与集成"; entries: ["power", "mcp", "context", "tray"] }
                     Item { Layout.fillHeight: true }
                     Basic.Button {
                         id: phoneLink

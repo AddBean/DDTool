@@ -29,6 +29,9 @@ class IPhoneUSB:
             self.process.terminate()
 
     def run(self, status, receive):
+        if sys.platform == "win32":
+            from ddtool.iphone_usb_win import run_windows
+            return run_windows(self, status, receive)
         root = app_base_dir()
         helper = root / "iphone-usb"
         if not getattr(sys, "frozen", False):

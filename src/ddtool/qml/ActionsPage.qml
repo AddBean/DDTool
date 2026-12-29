@@ -251,6 +251,14 @@ ColumnLayout {
         WorkButton { visible: view.organizing; text: "新建分组"; quiet: true; iconName: "folder-plus"; onClicked: view.groupEditor("create", "", "") }
         WorkButton { text: view.organizing ? "完成" : "整理"; primary: view.organizing; onClicked: view.organizing = !view.organizing }
         WorkButton { visible: !view.organizing; iconName: view.grid ? "rows" : "library"; text: view.grid ? "列表" : "网格"; onClicked: view.grid = !view.grid }
+        WorkButton {
+            visible: !view.organizing
+            objectName: "newAction"
+            iconName: "plus"
+            text: "新建"
+            primary: true
+            onClicked: view.createAction()
+        }
     }
     Prompt {
         id: bulkConfirm

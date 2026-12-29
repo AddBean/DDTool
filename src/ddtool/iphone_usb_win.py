@@ -1,0 +1,555 @@
+"""Windows iPhone USB capture using the QuickTime USB protocol."""
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+from PySide6.QtGui import QImage
+
+from ddtool.https_client import download_context
+from ddtool.mirror_components import decoder
+from ddtool.platform import subprocess_creation_flags
+from ddtool.qt_protocol import QtSession
+from ddtool.resources import mirror_cache
+
+
+LIBUSB_VERSION = "1.4.0.3"
+LIBUSB_PACKAGE = (
+    "https://github.com/mcuee/libusb-win32/releases/download/snapshot_1.4.0.3/libusb-win32-bin-1.4.0.3.zip",
+    "49687ea33dd0655512ba294d86b748dc3674d34495075ecd1fe5c1f34a11ca1b",
+)
+APPLE_VID = 0x05AC
+QT_SUBCLASS = 0x2A
+USB_CLASS_VENDOR = 0xFF
+PATH_MAX = 512
+SEE_MASK_NOCLOSEPROCESS = 0x00000040
+
+
+def runtime_dir():
+    return mirror_cache() / f"libusb-win32-{LIBUSB_VERSION}"
+
+
+def libusb_ready(target):
+    target = Path(target)
+    return all((target / name).is_file() for name in (
+        "install-filter.exe", "libusb0.inf", "libusb0.cat",
+        "amd64/libusb0.dll", "amd64/libusb0.sys", "x86/libusb0_x86.dll",
+    ))
+
+
+def usb_buffer(data):
+    return (ctypes.c_char * len(data)).from_buffer_copy(data)
+
+
+def filter_command(device):
+    return f'install "--device={device}"'
+
+
+def is_mobile_device(service, description):
+    service = (service or "").upper()
+    text = f"{service} {description or ''}".upper()
+    if "USBAAPL" in service:
+        return True
+    return any(token in text for token in ("IPHONE", "IPAD", "APPLE MOBILE DEVICE"))
+
+
+def prepare_libusb(target, archive):
+    target = Path(target)
+    if libusb_ready(target):
+        return target
+    target.mkdir(parents=True, exist_ok=True)
+    needed = {
+        "bin/amd64/install-filter.exe": target / "install-filter.exe",
+        "bin/amd64/libusb0.dll": target / "amd64" / "libusb0.dll",
+        "bin/amd64/libusb0.sys": target / "amd64" / "libusb0.sys",
+        "bin/x86/libusb0.sys": target / "x86" / "libusb0.sys",
+        "bin/x86/libusb0_x86.dll": target / "x86" / "libusb0_x86.dll",
+        "bin/libusb0.inf": target / "libusb0.inf",
+        "bin/libusb0.cat": target / "libusb0.cat",
+    }
+    with zipfile.ZipFile(archive) as zipped:
+        names = zipped.namelist()
+        inf = next((name for name in names if name.endswith("bin/libusb0.inf")), "")
+        prefix = inf[:-len("bin/libusb0.inf")] if inf else ""
+        for source, dest in needed.items():
+            member = prefix + source if prefix + source in names else source
+            if member not in names:
+                raise RuntimeError("USB 采集组件不完整")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(zipped.read(member))
+    return target
+
+
+def ensure_libusb(stop, report):
+    target = runtime_dir()
+    if libusb_ready(target):
+        return target
+    report("正在下载 USB 采集组件 · 11.3 MB")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    url, digest = LIBUSB_PACKAGE
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        archive = Path(directory) / "libusb.zip"
+        checksum = hashlib.sha256()
+        with urllib.request.urlopen(url, timeout=30, context=download_context()) as response, archive.open("wb") as out:
+            while data := response.read(262144):
+                if stop.is_set():
+                    raise InterruptedError
+                checksum.update(data)
+                out.write(data)
+                report(f"正在下载 USB 采集组件 · {out.tell()/1048576:.1f} MB")
+        if checksum.hexdigest() != digest:
+            raise ValueError("USB 采集组件校验失败，请重试")
+        stage = Path(directory) / "files"
+        prepare_libusb(stage, archive)
+        if target.exists():
+            shutil.rmtree(target)
+        stage.rename(target)
+    return target
+
+
+def apple_mobile_device_ready():
+    if sys.platform != "win32":
+        return False
+    query = subprocess.run(["sc", "query", "Apple Mobile Device Service"], capture_output=True,
+                           creationflags=subprocess_creation_flags())
+    text = (query.stdout + query.stderr).decode("utf8", errors="replace")
+    if "RUNNING" in text or "STOPPED" in text:
+        return True
+    roots = [
+        Path(r"C:\Program Files\Common Files\Apple\Mobile Device Support"),
+        Path(r"C:\Program Files (x86)\Common Files\Apple\Mobile Device Support"),
+    ]
+    return any(path.exists() for path in roots)
+
+
+def _reg_value(key, name):
+    import winreg
+    try:
+        value, _ = winreg.QueryValueEx(key, name)
+        return value
+    except OSError:
+        return ""
+
+
+def list_apple_devices():
+    if sys.platform != "win32":
+        return []
+    import winreg
+    found = []
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\USB")
+    except OSError:
+        return []
+    index = 0
+    while True:
+        try:
+            name = winreg.EnumKey(root, index)
+        except OSError:
+            break
+        index += 1
+        if not name.upper().startswith("VID_05AC"):
+            continue
+        try:
+            device = winreg.OpenKey(root, name)
+        except OSError:
+            continue
+        sub = 0
+        while True:
+            try:
+                instance = winreg.EnumKey(device, sub)
+            except OSError:
+                break
+            sub += 1
+            try:
+                node = winreg.OpenKey(device, instance)
+            except OSError:
+                continue
+            if is_mobile_device(_reg_value(node, "Service"), _reg_value(node, "DeviceDesc")):
+                found.append(f"USB\\{name}\\{instance}")
+    return found
+
+
+def filter_installed(device):
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\\" + device)
+    except OSError:
+        return False
+    value = _reg_value(key, "UpperFilters")
+    filters = [value] if isinstance(value, str) else list(value or [])
+    return any(str(item).lower() == "libusb0" for item in filters)
+
+
+def _elevate(executable, arguments, cwd):
+    class SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", wintypes.ULONG),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIcon", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        ]
+
+    info = SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = SEE_MASK_NOCLOSEPROCESS
+    info.lpVerb = "runas"
+    info.lpFile = str(executable)
+    info.lpParameters = arguments
+    info.lpDirectory = str(cwd)
+    info.nShow = 1
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):
+        raise RuntimeError("需要管理员权限安装 USB 采集驱动")
+    if info.hProcess:
+        ctypes.windll.kernel32.WaitForSingleObject(info.hProcess, 120000)
+        code = wintypes.DWORD()
+        ctypes.windll.kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(info.hProcess)
+        if code.value:
+            raise RuntimeError("USB 采集驱动安装失败，请重新插拔数据线后重试")
+
+
+def ensure_filter(runtime, report):
+    devices = list_apple_devices()
+    if not devices:
+        raise RuntimeError("未发现 iPhone。请用数据线连接、解锁并选择信任此电脑。")
+    pending = [device for device in devices if not filter_installed(device)]
+    if not pending:
+        return
+    installer = runtime / "install-filter.exe"
+    for device in pending:
+        report("正在安装 USB 采集驱动，请在系统提示中允许。")
+        _elevate(installer, filter_command(device), runtime)
+
+
+class UsbDeviceDescriptor(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8),
+        ("bcdUSB", ctypes.c_uint16), ("bDeviceClass", ctypes.c_uint8),
+        ("bDeviceSubClass", ctypes.c_uint8), ("bDeviceProtocol", ctypes.c_uint8),
+        ("bMaxPacketSize0", ctypes.c_uint8), ("idVendor", ctypes.c_uint16),
+        ("idProduct", ctypes.c_uint16), ("bcdDevice", ctypes.c_uint16),
+        ("iManufacturer", ctypes.c_uint8), ("iProduct", ctypes.c_uint8),
+        ("iSerialNumber", ctypes.c_uint8), ("bNumConfigurations", ctypes.c_uint8),
+    ]
+
+
+class UsbEndpointDescriptor(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8),
+        ("bEndpointAddress", ctypes.c_uint8), ("bmAttributes", ctypes.c_uint8),
+        ("wMaxPacketSize", ctypes.c_uint16), ("bInterval", ctypes.c_uint8),
+        ("bRefresh", ctypes.c_uint8), ("bSynchAddress", ctypes.c_uint8),
+        ("extra", ctypes.c_void_p), ("extralen", ctypes.c_int),
+    ]
+
+
+class UsbInterfaceDescriptor(ctypes.Structure):
+    _pack_ = 1
+
+
+class UsbInterface(ctypes.Structure):
+    _pack_ = 1
+
+
+class UsbConfigDescriptor(ctypes.Structure):
+    _pack_ = 1
+
+
+class UsbDevice(ctypes.Structure):
+    _pack_ = 1
+
+
+class UsbBus(ctypes.Structure):
+    _pack_ = 1
+
+
+UsbInterfaceDescriptor._fields_ = [
+    ("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8),
+    ("bInterfaceNumber", ctypes.c_uint8), ("bAlternateSetting", ctypes.c_uint8),
+    ("bNumEndpoints", ctypes.c_uint8), ("bInterfaceClass", ctypes.c_uint8),
+    ("bInterfaceSubClass", ctypes.c_uint8), ("bInterfaceProtocol", ctypes.c_uint8),
+    ("iInterface", ctypes.c_uint8),
+    ("endpoint", ctypes.POINTER(UsbEndpointDescriptor)),
+    ("extra", ctypes.c_void_p), ("extralen", ctypes.c_int),
+]
+UsbInterface._fields_ = [
+    ("altsetting", ctypes.POINTER(UsbInterfaceDescriptor)),
+    ("num_altsetting", ctypes.c_int),
+]
+UsbConfigDescriptor._fields_ = [
+    ("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8),
+    ("wTotalLength", ctypes.c_uint16), ("bNumInterfaces", ctypes.c_uint8),
+    ("bConfigurationValue", ctypes.c_uint8), ("iConfiguration", ctypes.c_uint8),
+    ("bmAttributes", ctypes.c_uint8), ("MaxPower", ctypes.c_uint8),
+    ("interface", ctypes.POINTER(UsbInterface)),
+    ("extra", ctypes.c_void_p), ("extralen", ctypes.c_int),
+]
+UsbDevice._fields_ = [
+    ("next", ctypes.POINTER(UsbDevice)), ("prev", ctypes.POINTER(UsbDevice)),
+    ("filename", ctypes.c_char * PATH_MAX),
+    ("bus", ctypes.POINTER(UsbBus)),
+    ("descriptor", UsbDeviceDescriptor),
+    ("config", ctypes.POINTER(UsbConfigDescriptor)),
+    ("dev", ctypes.c_void_p),
+    ("devnum", ctypes.c_uint8),
+    ("num_children", ctypes.c_ubyte),
+    ("children", ctypes.POINTER(ctypes.POINTER(UsbDevice))),
+]
+UsbBus._fields_ = [
+    ("next", ctypes.POINTER(UsbBus)), ("prev", ctypes.POINTER(UsbBus)),
+    ("dirname", ctypes.c_char * PATH_MAX),
+    ("devices", ctypes.POINTER(UsbDevice)),
+    ("location", ctypes.c_uint32),
+    ("root_dev", ctypes.POINTER(UsbDevice)),
+]
+
+
+class LibUsb0:
+    def __init__(self, dll_path):
+        loader = ctypes.WinDLL if sys.platform == "win32" else ctypes.CDLL
+        self.dll = loader(str(dll_path))
+        self.dll.usb_init.restype = None
+        self.dll.usb_find_busses.restype = ctypes.c_int
+        self.dll.usb_find_devices.restype = ctypes.c_int
+        self.dll.usb_get_busses.restype = ctypes.POINTER(UsbBus)
+        self.dll.usb_open.argtypes = [ctypes.POINTER(UsbDevice)]
+        self.dll.usb_open.restype = ctypes.c_void_p
+        self.dll.usb_close.argtypes = [ctypes.c_void_p]
+        self.dll.usb_close.restype = ctypes.c_int
+        self.dll.usb_set_configuration.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.dll.usb_set_configuration.restype = ctypes.c_int
+        self.dll.usb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.dll.usb_claim_interface.restype = ctypes.c_int
+        self.dll.usb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.dll.usb_release_interface.restype = ctypes.c_int
+        self.dll.usb_control_msg.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                             ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+        self.dll.usb_control_msg.restype = ctypes.c_int
+        self.dll.usb_bulk_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        self.dll.usb_bulk_read.restype = ctypes.c_int
+        self.dll.usb_bulk_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        self.dll.usb_bulk_write.restype = ctypes.c_int
+        self.dll.usb_clear_halt.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        self.dll.usb_clear_halt.restype = ctypes.c_int
+        self.dll.usb_init()
+
+    def refresh(self):
+        self.dll.usb_find_busses()
+        self.dll.usb_find_devices()
+
+    def apple_devices(self):
+        self.refresh()
+        found = []
+        bus = self.dll.usb_get_busses()
+        while bus:
+            device = bus.contents.devices
+            while device:
+                desc = device.contents.descriptor
+                if desc.idVendor == APPLE_VID:
+                    found.append(device)
+                device = device.contents.next
+            bus = bus.contents.next
+        return found
+
+    def qt_config(self, device):
+        configs = device.contents.config
+        count = device.contents.descriptor.bNumConfigurations
+        if not configs:
+            return None
+        for index in range(count):
+            config = configs[index]
+            for iface_index in range(config.bNumInterfaces):
+                iface = config.interface[iface_index]
+                for alt in range(iface.num_altsetting):
+                    setting = iface.altsetting[alt]
+                    if setting.bInterfaceClass == USB_CLASS_VENDOR and setting.bInterfaceSubClass == QT_SUBCLASS:
+                        return config.bConfigurationValue, setting
+        return None
+
+
+class UsbPipe:
+    def __init__(self, usb, handle, iface, in_ep, out_ep):
+        self.usb = usb
+        self.handle = handle
+        self.iface = iface
+        self.in_ep = in_ep
+        self.out_ep = out_ep
+        self.buffer = b""
+
+    def write(self, data):
+        buf = usb_buffer(data)
+        written = self.usb.dll.usb_bulk_write(self.handle, self.out_ep, buf, len(data), 2000)
+        if written != len(data):
+            raise RuntimeError("USB 写入失败")
+
+    def read_packet(self, timeout=1000):
+        while len(self.buffer) < 4:
+            chunk = self._read(65536, timeout)
+            if not chunk:
+                return None
+            self.buffer += chunk
+        length = int.from_bytes(self.buffer[:4], "little")
+        if not 8 <= length <= 16 * 1024 * 1024:
+            raise RuntimeError("USB 画面长度异常")
+        while len(self.buffer) < length:
+            chunk = self._read(max(65536, length - len(self.buffer)), timeout)
+            if not chunk:
+                return None
+            self.buffer += chunk
+        packet = self.buffer[:length]
+        self.buffer = self.buffer[length:]
+        return packet[4:]
+
+    def _read(self, size, timeout):
+        buf = ctypes.create_string_buffer(size)
+        got = self.usb.dll.usb_bulk_read(self.handle, self.in_ep, buf, size, timeout)
+        if got < 0:
+            return b""
+        return buf.raw[:got]
+
+    def close(self):
+        try:
+            self.usb.dll.usb_release_interface(self.handle, self.iface)
+        except Exception:
+            pass
+        self.usb.dll.usb_close(self.handle)
+
+
+def _open_qt_pipe(usb):
+    devices = usb.apple_devices()
+    if not devices:
+        return None
+    if len(devices) != 1:
+        raise RuntimeError("请只连接一台 iPhone 或 iPad。")
+    device = devices[0]
+    handle = usb.dll.usb_open(device)
+    if not handle:
+        raise RuntimeError("无法打开 iPhone，请确认已安装 Apple USB 驱动并允许访问。")
+    qt = usb.qt_config(device)
+    if qt is None:
+        usb.dll.usb_control_msg(handle, 0x40, 0x52, 0x00, 0x02, None, 0, 1000)
+        usb.dll.usb_close(handle)
+        return None
+    config_value, setting = qt
+    usb.dll.usb_set_configuration(handle, config_value)
+    if usb.dll.usb_claim_interface(handle, setting.bInterfaceNumber) < 0:
+        usb.dll.usb_close(handle)
+        raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
+    in_ep = out_ep = None
+    for index in range(setting.bNumEndpoints):
+        endpoint = setting.endpoint[index]
+        if endpoint.bmAttributes & 0x03 != 0x02:
+            continue
+        if endpoint.bEndpointAddress & 0x80:
+            in_ep = endpoint.bEndpointAddress
+        else:
+            out_ep = endpoint.bEndpointAddress
+    if in_ep is None or out_ep is None:
+        usb.dll.usb_close(handle)
+        raise RuntimeError("未找到 USB 屏幕端点")
+    usb.dll.usb_clear_halt(handle, in_ep)
+    usb.dll.usb_clear_halt(handle, out_ep)
+    return UsbPipe(usb, handle, setting.bInterfaceNumber, in_ep, out_ep)
+
+
+class H264Decoder:
+    def __init__(self, av):
+        self.av = av
+        self.codec = av.CodecContext.create("h264", "r")
+        self.codec.thread_count = 1
+
+    def decode(self, annexb):
+        frames = []
+        for frame in self.codec.decode(self.av.Packet(annexb)):
+            rgb = frame.reformat(format="rgb24")
+            plane = rgb.planes[0]
+            frames.append(QImage(memoryview(plane), rgb.width, rgb.height, plane.line_size,
+                                 QImage.Format_RGB888).copy())
+        return frames
+
+
+def run_windows(session, status, receive):
+    if not apple_mobile_device_ready():
+        raise RuntimeError("请先安装 Apple Devices 或 iTunes，以便 Windows 识别 iPhone。")
+    runtime = ensure_libusb(session.stop, status)
+    av = decoder(session.stop, status)
+    status("请用数据线连接 iPhone，解锁并选择信任此电脑…")
+    wait_until = time.monotonic() + 20
+    while not list_apple_devices():
+        if session.stop.is_set():
+            return
+        if time.monotonic() > wait_until:
+            raise RuntimeError("未发现 iPhone。请用数据线连接、解锁并选择信任此电脑。")
+        time.sleep(0.5)
+    ensure_filter(runtime, status)
+    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
+    status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
+    pipe = None
+    decoder_h264 = H264Decoder(av)
+    protocol = QtSession()
+    deadline = time.monotonic() + 20
+    try:
+        while not session.stop.is_set():
+            if pipe is None:
+                if not usb.apple_devices():
+                    ensure_filter(runtime, status)
+                    time.sleep(1.0)
+                    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
+                pipe = _open_qt_pipe(usb)
+                if pipe is None:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("无法启用 USB 屏幕，请重新插拔数据线后重试")
+                    time.sleep(0.6)
+                    usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
+                    continue
+            payload = pipe.read_packet(500)
+            if payload is None:
+                if session.stop.is_set():
+                    break
+                continue
+            replies, frames = protocol.handle(payload)
+            for reply in replies:
+                pipe.write(reply)
+            for annexb in frames:
+                for image in decoder_h264.decode(annexb):
+                    receive(image)
+                    deadline = None
+            if deadline and time.monotonic() > deadline + 20:
+                raise RuntimeError("未收到画面，请保持手机解锁后重试，或改用 AirPlay")
+        if pipe:
+            for packet in protocol.shutdown():
+                try:
+                    pipe.write(packet)
+                except Exception:
+                    pass
+    finally:
+        if pipe:
+            try:
+                pipe.usb.dll.usb_control_msg(pipe.handle, 0x40, 0x52, 0x00, 0x00, None, 0, 1000)
+            except Exception:
+                pass
+            pipe.close()

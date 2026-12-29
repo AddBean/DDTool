@@ -1,0 +1,4 @@
+QuickTime USB packet dumps from danielpaulus/quicktime_video_hack
+https://github.com/danielpaulus/quicktime_video_hack
+MIT License, Copyright Daniel Paulus and contributors.
+These fixtures are used only to verify DDTool's independent protocol implementation.

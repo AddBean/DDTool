@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic as Basic
 
 Basic.ScrollView {
     id: root
-    readonly property bool wired: apple && mirrorView.mac && usbMode.checked
+    readonly property bool wired: apple && mirrorView.usb && usbMode.checked
     objectName: "mirrorConnect"
     property int mode: 0
     readonly property bool chosen: mirrorView.selected >= 0
@@ -123,7 +123,7 @@ Basic.ScrollView {
                 }
                 Toggle {
                     id: usbMode
-                    visible: root.apple && mirrorView.mac
+                    visible: root.apple && mirrorView.usb
                     checked: true
                     text: "使用 USB 数据线"
                 }
@@ -211,10 +211,13 @@ Basic.ScrollView {
                 anchors.fill: parent; anchors.margins: 16; spacing: 11
                 Heading { text: root.apple ? "如何投屏" : "连接提示" }
                 Repeater {
-                    model: root.wired ? ["连接一台 iPhone，解锁并选择信任此电脑。首次采集请允许系统相机权限。",
+                    model: root.wired ? (mirrorView.mac ? ["连接一台 iPhone，解锁并选择信任此电脑。首次采集请允许系统相机权限。",
                         "在 iPhone 的辅助功能 → 触控里打开辅助触控，蓝牙配对「豆荚工具」。",
                         "画面出现后，点击左侧设置，核对设备再确认控制。受保护内容可能无法显示。",
-                        "未检测到画面时，可关闭 USB 选项改用 AirPlay。"] : root.apple ? [requirePin.checked ? "让 iPhone 和电脑接入同一网络，启动 AirPlay。" : "免码时同一网络的其他设备也能投屏，请仅在可信网络启动 AirPlay。", "打开 iPhone 控制中心，在「屏幕镜像」中选择「豆荚助手」" + (requirePin.checked ? "，输入电脑显示的配对码。" : "。"), "反控需打开 iPhone 辅助触控，并在蓝牙中配对" + (mirrorView.mac ? "「豆荚工具」。" : "这台电脑的蓝牙名称。"), "受保护的内容可能无法显示。"] :
+                        "未检测到画面时，可关闭 USB 选项改用 AirPlay。"] : ["用数据线连接一台 iPhone，解锁并选择信任此电脑。",
+                        "首次使用需安装 Apple Devices 或 iTunes，并允许下载采集组件和管理员驱动确认。",
+                        "操控请打开辅助触控，并在蓝牙中配对这台电脑的蓝牙名称。",
+                        "未检测到画面时，可关闭 USB 选项改用 AirPlay。"]) : root.apple ? [requirePin.checked ? "让 iPhone 和电脑接入同一网络，启动 AirPlay。" : "免码时同一网络的其他设备也能投屏，请仅在可信网络启动 AirPlay。", "打开 iPhone 控制中心，在「屏幕镜像」中选择「豆荚助手」" + (requirePin.checked ? "，输入电脑显示的配对码。" : "。"), "反控需打开 iPhone 辅助触控，并在蓝牙中配对" + (mirrorView.mac ? "「豆荚工具」。" : "这台电脑的蓝牙名称。"), "受保护的内容可能无法显示。"] :
                            root.mode === 1 ? ["打开开发者选项中的「无线调试」，选择使用配对码配对。", "配对和连接的端口通常不同。连接成功后点击「启动镜像」。"] :
                            ["用支持数据传输的 USB 线连接一台 Android 手机。", "在开发者选项中打开 USB 调试，并在手机上允许这台电脑访问。", "首次启动会按需下载 ADB 和解码器，请保持电脑联网。"]
                     RowLayout {

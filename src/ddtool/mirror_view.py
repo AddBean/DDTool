@@ -20,7 +20,7 @@ from ddtool.mobile_manager import MobileManager
 from ddtool.gesture_replay import GestureReplay
 from ddtool.mirror_record import Recording
 from ddtool.mirror_session import PROFILES, Session, keypress, paste, touch
-from ddtool.platform import IS_MACOS, subprocess_creation_flags
+from ddtool.platform import IS_MACOS, IS_WINDOWS, subprocess_creation_flags
 
 
 class MirrorSurface(QQuickPaintedItem):
@@ -196,6 +196,10 @@ class MirrorView(QObject):
     def mac(self):
         return IS_MACOS
 
+    @Property(bool, constant=True)
+    def usb(self):
+        return IS_MACOS or IS_WINDOWS
+
     @Slot(str)
     def _status(self, text):
         self.message = text
@@ -303,7 +307,7 @@ class MirrorView(QObject):
 
     @Slot()
     def iphoneUsb(self):
-        if IS_MACOS:
+        if IS_MACOS or IS_WINDOWS:
             self._launch(IPhoneUSB())
 
     def _launch(self, session):
