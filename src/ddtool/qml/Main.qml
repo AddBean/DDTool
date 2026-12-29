@@ -7,8 +7,11 @@ Basic.ApplicationWindow {
     id: window
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
-    flags: Qt.Window | ((Qt.platform.os === "osx" || Qt.platform.os === "windows")
-                        ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)
+    readonly property bool windowsFrame: Qt.platform.os === "windows"
+    // Keep the native caption buttons without painting a second icon and title.
+    flags: Qt.Window
+           | (windowsFrame || Qt.platform.os === "osx" ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)
+           | (windowsFrame ? Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint : 0)
     topPadding: 0
     minimumWidth: 800
     minimumHeight: 535
@@ -235,7 +238,11 @@ Basic.ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             objectName: "workspaceHeader"
-            Layout.preferredHeight: 50
+            id: header
+            readonly property bool macControls: workbench.mac && window.visibility !== Window.FullScreen
+            readonly property bool winControls: window.windowsFrame && window.visibility !== Window.FullScreen
+            readonly property int captionHeight: Math.max(32, window.SafeArea.margins.top)
+            Layout.preferredHeight: macControls || winControls ? captionHeight : 40
             MouseArea {
                 anchors.fill: parent
                 onDoubleClicked: {
@@ -248,16 +255,19 @@ Basic.ApplicationWindow {
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: workbench.mac && window.visibility !== Window.FullScreen ? 86 : 12
-                anchors.rightMargin: Qt.platform.os === "windows" ? 148 : 14
+                anchors.leftMargin: header.macControls ? 84 : 12
+                // Qt Windows reserves 1.5 caption heights for each of the three buttons.
+                anchors.rightMargin: header.winControls ? Math.ceil(header.captionHeight * 4.5) + 18 : 14
+                anchors.bottomMargin: 2
                 spacing: 6
                 WorkButton {
-                    iconName: "left"; quiet: true; implicitHeight: 30; implicitWidth: 30
+                    objectName: "headerBack"
+                    iconName: "left"; quiet: true; implicitHeight: 26; implicitWidth: 26
                     Accessible.name: "后退"; enabled: window.position > 0
                     onClicked: window.browse(-1)
                 }
                 WorkButton {
-                    iconName: "chevron-right"; quiet: true; implicitHeight: 30; implicitWidth: 30
+                    iconName: "chevron-right"; quiet: true; implicitHeight: 26; implicitWidth: 26
                     Accessible.name: "前进"; enabled: window.position + 1 < window.history.length
                     onClicked: window.browse(1)
                 }
@@ -270,15 +280,17 @@ Basic.ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 Basic.Button {
                     id: paletteButton
+                    objectName: "headerSearch"
                     Layout.preferredWidth: Math.min(280, Math.max(148, window.width * 0.24))
                     Layout.minimumWidth: 132
-                    Layout.preferredHeight: 30
-                    horizontalPadding: 10
+                    Layout.preferredHeight: 24
+                    verticalPadding: 0
+                    horizontalPadding: 9
                     hoverEnabled: true
                     Accessible.name: "打开命令面板"
                     onClicked: window.openPalette()
                     background: Rectangle {
-                        radius: 8
+                        radius: 6
                         color: paletteButton.hovered ? Theme.accentWash : Theme.inset
                         border.color: paletteButton.visualFocus ? Theme.accent : Theme.line
                     }

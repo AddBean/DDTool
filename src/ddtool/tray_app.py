@@ -388,6 +388,20 @@ def ui_smoke_test() -> int:
         toggle = window.findChild(QObject, "toggleRail")
         if not window.flags() & Qt.ExpandedClientAreaHint and sys.platform in ("darwin", "win32"):
             warnings.append("The native window controls do not share the workspace header.")
+        if sys.platform in ("darwin", "win32"):
+            back = window.findChild(QObject, "headerBack")
+            search = window.findChild(QObject, "headerSearch")
+            caption = max(32, window.safeAreaMargins().top())
+            for control in (back, search):
+                center = control.mapToScene(control.boundingRect().center())
+                if abs(center.y() - caption / 2) > 1:
+                    warnings.append(f"Misaligned title bar control: {control.objectName()}")
+            if sys.platform == "darwin" and back.mapToScene(QPointF()).x() < 80:
+                warnings.append("Back button too close to macOS window controls.")
+            if sys.platform == "win32":
+                right = search.mapToScene(search.boundingRect().topRight()).x()
+                if window.width() - right < 4.5 * caption + 12 or window.flags() & Qt.WindowTitleHint:
+                    warnings.append("Workspace header overlaps the Windows caption area.")
         for mini in (False, True, False):
             toggle.click()
             QTest.qWait(180)
