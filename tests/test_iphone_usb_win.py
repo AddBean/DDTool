@@ -140,7 +140,50 @@ class WindowsUsbSupportTests(unittest.TestCase):
         device = r"USB\VID_05AC&PID_12A8\00008030-001A2B3C"
         self.assertEqual(filter_command(device), 'install "--device=USB\\VID_05AC&PID_12A8\\00008030-001A2B3C"')
         self.assertTrue(is_mobile_device("USBAAPL64", "Apple Mobile Device USB Device"))
+        self.assertTrue(is_mobile_device("AppleUSB", "Apple Mobile Device USB Composite Device"))
         self.assertFalse(is_mobile_device("HidUsb", "Apple Keyboard"))
+
+    def test_store_composite_target_requires_online_parent(self):
+        from ddtool import iphone_usb_win as usb
+        name = "VID_05AC&PID_12A8"
+        info = {"Service": "usbccgp", "LowerFilters": ["AppleLowerFilter"]}
+        with patch.object(usb, "_device_present") as present, \
+             patch.object(usb, "_reg_value", side_effect=lambda node, key: node.get(key, "")):
+            present.return_value = True
+            self.assertEqual(usb._capture_target(name, "phone", info), r"USB\VID_05AC&PID_12A8\phone")
+            for suffix in ("&MI_00", "&MI_01", "&MI_02"):
+                self.assertIsNone(usb._capture_target(name + suffix, "child", info))
+            present.return_value = False
+            self.assertIsNone(usb._capture_target(name, "old", info))
+
+    def test_store_phone_reaches_download_without_legacy_service(self):
+        from ddtool import iphone_usb_win as usb
+        session = Mock()
+        session.stop.is_set.return_value = False
+        with patch.object(usb, "list_apple_devices", return_value=["phone"]), \
+             patch.object(usb, "ensure_libusb", side_effect=InterruptedError) as download:
+            with self.assertRaises(InterruptedError):
+                usb.run_windows(session, Mock(), Mock())
+            download.assert_called_once()
+
+    def test_offline_timeout_before_download(self):
+        from ddtool import iphone_usb_win as usb
+        session = Mock()
+        session.stop.is_set.return_value = False
+        with patch.object(usb, "list_apple_devices", return_value=[]), \
+             patch.object(usb.time, "monotonic", side_effect=[0, 21]), \
+             patch.object(usb, "ensure_libusb") as download:
+            with self.assertRaisesRegex(RuntimeError, "在线"):
+                usb.run_windows(session, Mock(), Mock())
+            download.assert_not_called()
+
+    def test_multiple_phones_do_not_install_filters(self):
+        from ddtool import iphone_usb_win as usb
+        with patch.object(usb, "list_apple_devices", return_value=["one", "two"]), \
+             patch.object(usb, "_elevate") as elevate:
+            with self.assertRaisesRegex(RuntimeError, "只连接一台"):
+                usb.ensure_filter(Path("."), Mock())
+            elevate.assert_not_called()
 
     def test_bulk_write_keeps_embedded_nul_bytes(self):
         from ddtool.iphone_usb_win import usb_buffer

@@ -6,7 +6,6 @@ from ctypes import wintypes
 import hashlib
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -17,7 +16,6 @@ from PySide6.QtGui import QImage
 
 from ddtool.https_client import download_context
 from ddtool.mirror_components import decoder
-from ddtool.platform import subprocess_creation_flags
 from ddtool.qt_protocol import QtSession
 from ddtool.resources import mirror_cache
 
@@ -57,7 +55,7 @@ def filter_command(device):
 def is_mobile_device(service, description):
     service = (service or "").upper()
     text = f"{service} {description or ''}".upper()
-    if "USBAAPL" in service:
+    if "USBAAPL" in service or service == "APPLEUSB":
         return True
     return any(token in text for token in ("IPHONE", "IPAD", "APPLE MOBILE DEVICE"))
 
@@ -116,19 +114,29 @@ def ensure_libusb(stop, report):
     return target
 
 
-def apple_mobile_device_ready():
-    if sys.platform != "win32":
-        return False
-    query = subprocess.run(["sc", "query", "Apple Mobile Device Service"], capture_output=True,
-                           creationflags=subprocess_creation_flags())
-    text = (query.stdout + query.stderr).decode("utf8", errors="replace")
-    if "RUNNING" in text or "STOPPED" in text:
-        return True
-    roots = [
-        Path(r"C:\Program Files\Common Files\Apple\Mobile Device Support"),
-        Path(r"C:\Program Files (x86)\Common Files\Apple\Mobile Device Support"),
-    ]
-    return any(path.exists() for path in roots)
+def _device_present(instance_id):
+    # CM_LOCATE_DEVNODE_NORMAL (0) excludes disconnected registry entries.
+    locate = ctypes.windll.cfgmgr32.CM_Locate_DevNodeW
+    locate.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.ULONG]
+    locate.restype = wintypes.ULONG
+    node = wintypes.DWORD()
+    return locate(ctypes.byref(node), ctypes.create_unicode_buffer(instance_id), 0) == 0
+
+
+def _capture_target(name, instance, node):
+    # Only the physical device, never MTP, Ethernet or other child interfaces.
+    if "&MI_" in name.upper():
+        return None
+    instance_id = f"USB\\{name}\\{instance}"
+    if not _device_present(instance_id):
+        return None
+    filters = _reg_value(node, "LowerFilters") or []
+    if isinstance(filters, str):
+        filters = [filters]
+    if any(item.lower() == "applelowerfilter" for item in filters) or is_mobile_device(
+            _reg_value(node, "Service"), _reg_value(node, "DeviceDesc")):
+        return instance_id
+    return None
 
 
 def _reg_value(key, name):
@@ -173,8 +181,9 @@ def list_apple_devices():
                 node = winreg.OpenKey(device, instance)
             except OSError:
                 continue
-            if is_mobile_device(_reg_value(node, "Service"), _reg_value(node, "DeviceDesc")):
-                found.append(f"USB\\{name}\\{instance}")
+            target = _capture_target(name, instance, node)
+            if target:
+                found.append(target)
     return found
 
 
@@ -234,6 +243,8 @@ def ensure_filter(runtime, report):
     devices = list_apple_devices()
     if not devices:
         raise RuntimeError("未发现 iPhone。请用数据线连接、解锁并选择信任此电脑。")
+    if len(devices) > 1:
+        raise RuntimeError("请只连接一台 iPhone 或 iPad。")
     pending = [device for device in devices if not filter_installed(device)]
     if not pending:
         return
@@ -493,18 +504,21 @@ class H264Decoder:
 
 
 def run_windows(session, status, receive):
-    if not apple_mobile_device_ready():
-        raise RuntimeError("请先安装 Apple Devices 或 iTunes，以便 Windows 识别 iPhone。")
-    runtime = ensure_libusb(session.stop, status)
-    av = decoder(session.stop, status)
     status("请用数据线连接 iPhone，解锁并选择信任此电脑…")
     wait_until = time.monotonic() + 20
-    while not list_apple_devices():
-        if session.stop.is_set():
-            return
+    while not session.stop.is_set():
+        devices = list_apple_devices()
+        if devices:
+            break
         if time.monotonic() > wait_until:
-            raise RuntimeError("未发现 iPhone。请用数据线连接、解锁并选择信任此电脑。")
+            raise RuntimeError("未检测到在线的 iPhone。请重新连接并解锁，在 Apple Devices 或 iTunes 中确认能看到手机。")
         time.sleep(0.5)
+    if session.stop.is_set():
+        return
+    if len(devices) > 1:
+        raise RuntimeError("请只连接一台 iPhone 或 iPad。")
+    runtime = ensure_libusb(session.stop, status)
+    av = decoder(session.stop, status)
     ensure_filter(runtime, status)
     usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
     status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
