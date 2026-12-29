@@ -55,7 +55,8 @@ class MirrorAnnotationInput(unittest.TestCase):
         )
         (self.window,) = self.engine.rootObjects()
         self.addCleanup(_dispose_window, self.engine, self.window)
-        QTest.qWait(35)
+        self.assertTrue(QTest.qWaitForWindowExposed(self.window))
+        self.window.contentItem().ensurePolished()
 
     def item(self, name):
         def walk(item):
@@ -86,9 +87,10 @@ class MirrorAnnotationInput(unittest.TestCase):
         QTest.keyClick(self.window, Qt.Key_Return)
         self.app.processEvents()
 
-    def test_android_preview_uses_one_secondary_panel(self):
+    def check_android_preview_uses_one_secondary_panel(self):
         from ddtool.mirror_session import Session
         view = self.bridge.mirror_view
+        original_session = view.session
         view.session = Session()
         with patch.object(self.bridge, "_checking", True):
             view.changed.emit()
@@ -104,23 +106,39 @@ class MirrorAnnotationInput(unittest.TestCase):
             self.assertTrue(self.item("mirrorScreen").isVisible())
             self.assertFalse(self.warnings)
 
-    def test_preview_panels_toggle_without_losing_screen(self):
+        view.session = original_session
+        view.changed.emit()
+        self.app.processEvents()
+
+    def check_preview_panels_toggle_without_losing_screen(self):
         page = self.item("mirrorPage")
         width = self.item("mirrorScreen").parentItem().width()
         self.item("mode-extras").click()
-        QTest.qWait(40)
+        surface = self.item("mirrorScreen").parentItem()
+        for _ in range(100):
+            if surface.width() < width:
+                break
+            QTest.qWait(20)
         self.assertTrue(page.property("extras"))
         self.assertLess(self.item("mirrorScreen").parentItem().width(), width)
         self.item("markEnter").click()
         self.assertTrue(page.property("marking"))
         self.assertFalse(page.property("extras"))
         self.item("markEnter").click()
-        QTest.qWait(40)
+        for _ in range(100):
+            if surface.width() == width:
+                break
+            QTest.qWait(20)
         self.assertFalse(page.property("marking"))
         self.assertEqual(self.item("mirrorScreen").parentItem().width(), width)
         self.assertFalse(self.warnings)
 
-    def test_airplay_annotation_lifecycle(self):
+    def test_preview_and_airplay_annotation_lifecycle(self):
+        # Switch sources in one engine, matching the desktop application's lifecycle.
+        with self.subTest("Android panels"):
+            self.check_android_preview_uses_one_secondary_panel()
+        with self.subTest("AirPlay panels"):
+            self.check_preview_panels_toggle_without_losing_screen()
         entry = self.item("markEnter")
         QTest.mouseClick(self.window, Qt.LeftButton, pos=entry.mapToScene(entry.boundingRect().center()).toPoint())
         self.app.processEvents()
