@@ -388,6 +388,13 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(self.bridge.setActionAutomation(action, False, ""), "")
         self.assertFalse(self.bridge._schedule_timer.isActive())
 
+    def test_direct_run_requires_original_preset_command(self):
+        from dataclasses import replace
+        from ddtool.quick_actions import DEFAULT_QUICK_ACTIONS
+        capture = next(a for a in DEFAULT_QUICK_ACTIONS if a.id == "preset-phone-screenshot")
+        self.bridge._actions = [capture, replace(capture, id="custom"), replace(capture, command="echo changed")]
+        self.assertEqual([a["direct"] for a in self.bridge.actionItems], [True, False, False])
+
     def test_phone_screenshot_accepts_qt_byte_array(self):
         with patch("ddtool.workbench.copy_png_to_clipboard") as copy:
             self.bridge._apply_phone_screenshot(QByteArray(b"png"))

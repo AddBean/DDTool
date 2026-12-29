@@ -31,11 +31,13 @@ ColumnLayout {
         if (organizing) {
             if (!item.preset) checkedKeys = checkedKeys.includes(item.key)
                 ? checkedKeys.filter(k => k !== item.key) : checkedKeys.concat(item.key)
-        } else if (!workbench.busy && !runConfirm.visible) {
-            if (item.command === "ddtool:lock-now") {
-                runRequested(item.key) // Main.qml provides the lock-specific confirmation.
-                return
-            }
+        } else requestRun(item)
+    }
+    function requestRun(item) {
+        if (!item || workbench.busy || runConfirm.visible) return
+        if (item.direct || item.command === "ddtool:lock-now") {
+            runRequested(item.key)
+        } else {
             runConfirm.target = item
             runConfirm.open()
         }
@@ -233,11 +235,22 @@ ColumnLayout {
             }
         }
         Item { Layout.fillWidth: true }
+        WorkButton {
+            visible: !search.visible
+            iconName: "search"
+            quiet: true
+            Accessible.name: "筛选当前分组"
+            onClicked: { search.expanded = true; search.forceActiveFocus() }
+        }
         Field {
             id: search
+            property bool expanded: false
+            visible: expanded || text.length > 0
+            onActiveFocusChanged: if (!activeFocus) expanded = false
+            Keys.onEscapePressed: { clear(); expanded = false }
             Layout.preferredWidth: 208
             Layout.minimumWidth: 110
-            placeholderText: "筛选工具"
+            placeholderText: "筛选当前视图"
             Accessible.name: "筛选工具"
             leftPadding: 33
             Icon { name: "search"; x: 11; size: 14; tint: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
@@ -260,12 +273,22 @@ ColumnLayout {
         Text { text: view.scope.slice(2); textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
         WorkButton { text: "返回全部"; quiet: true; onClicked: view.resetFilter() }
     }
-    RowLayout {
+    Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 46
+        color: Theme.accentWash
+        radius: 10
         visible: workbench.powerActive || workbench.mirroring || workbench.sharing
-        Text { Layout.fillWidth: true; text: workbench.powerActive ? workbench.powerStatus : "正在运行"; color: Theme.accent; elide: Text.ElideRight }
-        WorkButton { visible: workbench.powerActive; text: "停止防睡眠"; onClicked: workbench.stopPower() }
-        WorkButton { visible: workbench.mirroring; text: "停止镜像"; onClicked: workbench.runDevice("stop-mirror") }
-        WorkButton { visible: workbench.sharing; text: "停止共享"; onClicked: workbench.runDevice("stop-network") }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 13
+            anchors.rightMargin: 6
+            Rectangle { width: 7; height: 7; radius: 4; color: Theme.accent }
+            Text { Layout.fillWidth: true; text: workbench.powerActive ? workbench.powerStatus : "正在运行"; color: Theme.accent; elide: Text.ElideRight }
+            WorkButton { visible: workbench.powerActive; text: "停止防睡眠"; onClicked: workbench.stopPower() }
+            WorkButton { visible: workbench.mirroring; text: "停止镜像"; onClicked: workbench.runDevice("stop-mirror") }
+            WorkButton { visible: workbench.sharing; text: "停止共享"; onClicked: workbench.runDevice("stop-network") }
+        }
     }
     GroupedGrid {
         id: tiles
@@ -647,7 +670,7 @@ ColumnLayout {
             background: Rectangle { color: menuItem.highlighted || menuItem.hovered ? Theme.hover : "transparent"; radius: 4 }
         }
         Basic.Action { text: "设置快捷键"; onTriggered: view.bindRequested(view.selected) }
-        Basic.Action { text: "运行"; enabled: !workbench.busy && !view.organizing; onTriggered: view.runRequested(view.selectedKey) }
+        Basic.Action { text: "运行"; enabled: !workbench.busy && !view.organizing; onTriggered: view.requestRun(view.selected) }
         Basic.Action { text: "编辑"; onTriggered: view.edit(view.selectedKey) }
         Basic.Action { text: "复制为新操作"; enabled: !!view.selected && !view.selected.builtin; onTriggered: view.edit(view.selectedKey, true) }
         Basic.Action { text: workbench.favorites.includes(view.selectedKey) ? "取消收藏" : "收藏"; onTriggered: workbench.favorite(view.selectedKey) }

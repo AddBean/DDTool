@@ -212,17 +212,9 @@ Basic.ApplicationWindow {
                 WorkButton { iconName: "chevron-right"; quiet: true; Accessible.name: "前进"; enabled: window.position + 1 < window.history.length; onClicked: window.browse(1) }
                 Text { text: window.pages.find(p => p.key === window.page)?.label || "豆荚工具"; color: Theme.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
-                WorkButton {
-                    visible: window.page === "actions"
-                    objectName: "newAction"
-                    iconName: "plus"
-                    text: "新建操作"
-                    primary: true
-                    onClicked: { window.page = "actions"; actionPage.createAction() }
-                }
                 Basic.Button {
                     id: paletteButton
-                    Layout.preferredWidth: 194
+                    Layout.preferredWidth: Math.min(410, window.width * 0.36)
                     Layout.preferredHeight: 31
                     horizontalPadding: 11
                     hoverEnabled: true
@@ -235,9 +227,17 @@ Basic.ApplicationWindow {
                     }
                     contentItem: RowLayout {
                         Icon { name: "search"; tint: Theme.muted; size: 14 }
-                        Text { Layout.fillWidth: true; text: "搜索操作"; color: Theme.muted; font.pixelSize: 13 }
+                        Text { Layout.fillWidth: true; text: "搜索工具或页面"; color: Theme.muted; font.pixelSize: 13 }
                         Text { text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 12 }
                     }
+                }
+                WorkButton {
+                    visible: window.page === "actions"
+                    objectName: "newAction"
+                    iconName: "plus"
+                    text: "新建操作"
+                    primary: true
+                    onClicked: { window.page = "actions"; actionPage.createAction() }
                 }
             }
         }
@@ -300,6 +300,23 @@ Basic.ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true; visible: window.collapsed || window.width < 910 }
+                    Basic.Button {
+                        id: phoneLink
+                        visible: !window.collapsed && window.width >= 910
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        horizontalPadding: 9
+                        hoverEnabled: true
+                        Accessible.name: workbench.phoneStatus
+                        onClicked: window.page = "devices"
+                        Basic.ToolTip.visible: hovered
+                        Basic.ToolTip.text: workbench.phoneStatus
+                        background: Rectangle { color: phoneLink.hovered ? Theme.hover : Theme.panel; radius: 9 }
+                        contentItem: RowLayout {
+                            Rectangle { width: 7; height: 7; radius: 4; color: workbench.connected ? Theme.accent : Theme.muted }
+                            Text { Layout.fillWidth: true; text: workbench.connected ? workbench.phoneStatus : "Android 未就绪"; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 12 }
+                        }
+                    }
                     NavButton { pageKey: "settings" }
                 }
             }
@@ -454,10 +471,10 @@ Basic.ApplicationWindow {
                     const item = model[currentIndex]
                     if (!item) return
                     box.dismiss()
-                    if (item.page || item.command === "ddtool:lock-now" || item.command === "ddtool:keep-awake")
+                    if (item.page || !item.direct || item.command === "ddtool:keep-awake")
                         box.reveal()
                     if (item.page) window.page = item.key
-                    else window.run(item.key)
+                    else actionPage.requestRun(item)
                 }
                 delegate: Basic.ItemDelegate {
                     id: result
@@ -469,7 +486,13 @@ Basic.ApplicationWindow {
                     onClicked: { results.currentIndex = index; results.choose() }
                     contentItem: RowLayout {
                         Text { Layout.fillWidth: true; text: result.modelData.name; textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight }
-                        Text { text: result.modelData.group; textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 12 }
+                        Text {
+                            text: result.modelData.page ? "前往" : result.modelData.direct ? "直接执行" : "需确认"
+                            color: result.modelData.direct ? Theme.accent : Theme.muted
+                            font.pixelSize: 11
+                            visible: results.currentIndex === result.index
+                        }
+                        Text { Layout.maximumWidth: 140; elide: Text.ElideRight; text: result.modelData.group; textFormat: Text.PlainText; color: Theme.muted; font.pixelSize: 12 }
                     }
                     background: Rectangle { color: results.currentIndex === result.index ? Theme.accentWash : result.hovered ? Theme.hover : "transparent"; radius: 5 }
                 }

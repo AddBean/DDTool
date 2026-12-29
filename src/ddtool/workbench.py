@@ -66,6 +66,7 @@ class Workbench(QObject):
     _reported = Signal(str, str)
     _finished = Signal()
     _screenshotReady = Signal(object)
+    screenshotStatus = Signal(str, bool)
     hotkeyRecordingChanged = Signal(bool)
     captured = Signal(str)
     chordProgress = Signal(str)
@@ -143,8 +144,17 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def actionItems(self) -> list[dict]:
+        direct = {
+            preset.id: preset.command for preset in actions.DEFAULT_QUICK_ACTIONS
+            if preset.id in {
+                "preset-phone-screenshot", "preset-keep-awake", "preset-finder-macos",
+                "preset-downloads-macos", "preset-applications-macos", "preset-network-settings-macos",
+                "preset-activity-monitor", "preset-taskmgr",
+            }
+        }
         return [
             {
+                "direct": direct.get(action.id) == action.command,
                 "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
                 "menuPath": action.menu_path, "location": actions.action_full_path(action), "command": action.command,
                 "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
@@ -1192,9 +1202,11 @@ class Workbench(QObject):
             self._submit(name, callback)
 
     def _capture_phone_screenshot(self) -> None:
+        self.screenshotStatus.emit("正在截屏…", False)
         try:
             png = capture_phone_png()
-        except RuntimeError as exc:
+        except Exception as exc:
+            self.screenshotStatus.emit("截屏失败 · 查看运行动态", True)
             self._reported.emit("error", str(exc))
             return
         self._screenshotReady.emit(png)
@@ -1202,13 +1214,16 @@ class Workbench(QObject):
     @Slot(object)
     def _apply_phone_screenshot(self, png: object) -> None:
         if not isinstance(png, (bytes, bytearray, QByteArray)):
+            self.screenshotStatus.emit("图片传输失败", True)
             self._record("error", "截屏传输失败，剪贴板未收到图片字节。")
             return
         try:
             copy_png_to_clipboard(bytes(png))
         except RuntimeError as exc:
+            self.screenshotStatus.emit("复制失败 · 查看运行动态", True)
             self._record("error", str(exc))
             return
+        self.screenshotStatus.emit("已复制到剪贴板", False)
         self._record("info", "已截屏并复制到剪贴板，可直接粘贴。")
 
     def _stop_network(self) -> None:

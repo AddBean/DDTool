@@ -12,8 +12,27 @@ ListView {
     signal preview(var item)
     readonly property int columns: Math.max(1, Math.floor((width + 2) / (Theme.compact ? 144 : 160)))
     readonly property int unit: Math.floor((width - 4) / columns)
-    readonly property int cardHeight: Theme.compact ? 62 : 76
+    readonly property int cardHeight: Theme.compact ? 62 : 80
+    property string captureMessage: ""
+    property bool captureFailed: false
+    Timer { id: clearCapture; interval: 3500; onTriggered: grid.captureMessage = "" }
+    Connections {
+        target: workbench
+        function onScreenshotStatus(message, failed) {
+            grid.captureMessage = message
+            grid.captureFailed = failed
+            clearCapture.stop()
+            if (!workbench.busy) clearCapture.restart()
+        }
+        function onBusyChanged() {
+            if (!workbench.busy && grid.captureMessage) clearCapture.restart()
+        }
+    }
     readonly property var designs: ({
+        "finder": ["folder", "#3479ba"], "downloads": ["download", "#238475"],
+        "applications": ["library", "#6659b0"], "disk-space": ["rows", "#527095"],
+        "battery": ["power", "#19825e"], "caffeinate": ["clock", "#b96b28"],
+        "display-sleep": ["minimize-2", "#5c6da3"], "restart-finder": ["refresh", "#b9634a"],
         "phone-screenshot": ["smartphone", "#167b69"], "lock-now": ["lock", "#6262ba"],
         "postpone-lock": ["clock", "#b96b28"], "keep-awake": ["power", "#148663"],
         "ifconfig": ["globe", "#2e70bd"], "ipconfig": ["globe", "#2e70bd"],
@@ -23,6 +42,16 @@ ListView {
         "taskmgr": ["activity", "#16816c"], "explorer": ["folder", "#b97620"],
         "terminal": ["terminal", "#44536b"], "powershell": ["terminal", "#305db1"]
     })
+    function description(item) {
+        if (item.command === "ddtool:keep-awake") return workbench.powerActive ? workbench.powerStatus : "设置保持唤醒时长"
+        if (item.command === "ddtool:phone-screenshot") return grid.captureMessage || "截屏并复制到剪贴板"
+        if (item.command === "ddtool:lock-now") return "确认后锁定电脑"
+        if (item.scheduleLabel) return item.scheduleLabel
+        if (item.eventLabel) return item.eventLabel
+        if (item.runOnStartup) return "应用启动时运行"
+        if (item.direct) return "点击直接打开"
+        return item.builtin ? "确认后执行" : item.shell + " · 需确认"
+    }
     function design(item) {
         if (!item.preset) return [item.command.startsWith("open ") ? "folder" : "terminal", "#367569"]
         return designs[item.key.slice(7).replace(/-macos$/, "")] || ["wrench", "#536b88"]
@@ -106,6 +135,7 @@ ListView {
                     id: tile
                     required property var modelData
                     readonly property var styleInfo: grid.design(modelData)
+                    readonly property bool feedback: modelData.command === "ddtool:phone-screenshot" && grid.captureMessage !== ""
                     readonly property bool favorite: workbench.favorites.includes(modelData.key)
                     width: Math.floor((section.width + 9) / Math.min(section.modelData.tools.length, grid.columns)) - 9
                     height: grid.cardHeight
@@ -122,18 +152,19 @@ ListView {
                     Basic.ToolTip.text: modelData.name
                     background: Rectangle {
                         radius: 12
-                        color: tile.down ? Theme.accentWash : Theme.surface
+                        color: tile.down ? Theme.accentWash : tile.hovered ? Theme.hover : Theme.surface
+                        Behavior on color { ColorAnimation { duration: 110 } }
                         border.color: tile.visualFocus ? Theme.accent : tile.hovered ? Qt.tint(Theme.line, Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.5)) : Theme.line
                         Behavior on border.color { ColorAnimation { duration: 130 } }
                     }
                     contentItem: Item {
                         Rectangle {
-                            x: 11; y: 10; width: 26; height: 26; radius: 8
+                            x: 11; y: 7; width: 24; height: 24; radius: 8
                             color: tile.styleInfo[1]
                             Icon { anchors.centerIn: parent; name: tile.styleInfo[0]; tint: "white"; size: 16 }
                         }
                         Text {
-                            x: 44; y: 15; width: Math.max(0, parent.width - 76)
+                            x: 41; y: 12; width: Math.max(0, parent.width - 99)
                             text: workbench.hotkeyLabel(tile.modelData.hotkey)
                             font.pixelSize: 11; color: Theme.muted; elide: Text.ElideRight
                         }
@@ -142,18 +173,34 @@ ListView {
                             anchors.left: parent.left
                             anchors.leftMargin: 11
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: Theme.compact ? 6 : 10
-                            width: parent.width - (tile.favorite ? 38 : 20)
-                            text: tile.modelData.name
+                            anchors.bottomMargin: Theme.compact ? 8 : 26
+                            width: parent.width - 20
+                            text: Theme.compact && tile.feedback ? grid.captureMessage : tile.modelData.name
                             textFormat: Text.PlainText
                             color: Theme.ink
                             font.pixelSize: 13
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                         }
-                        Text { visible: tile.favorite; text: "★"; color: Theme.dark ? "#f3bd5b" : "#b5730b"; font.pixelSize: 13; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: label.verticalCenter }
+                        Text {
+                            visible: !Theme.compact
+                            x: 11; y: 57; width: parent.width - 20
+                            text: grid.description(tile.modelData)
+                            textFormat: Text.PlainText
+                            font.pixelSize: 11
+                            color: tile.feedback ? (grid.captureFailed ? Theme.error : Theme.accent) : Theme.muted
+                            elide: Text.ElideRight
+                        }
                         WorkButton {
-                            anchors.right: parent.right; anchors.rightMargin: 4; y: 6
+                            anchors.right: parent.right; anchors.rightMargin: 32; y: 4
+                            width: 26; height: 29; quiet: true
+                            opacity: tile.favorite || hovered || tile.hovered || visualFocus ? 1 : 0
+                            text: tile.favorite ? "★" : "☆"
+                            Accessible.name: tile.favorite ? "取消收藏" : "收藏"
+                            onClicked: workbench.favorite(tile.modelData.key)
+                        }
+                        WorkButton {
+                            anchors.right: parent.right; anchors.rightMargin: 4; y: 4
                             width: 30; height: 30; iconName: "more"; quiet: true
                             opacity: hovered || tile.hovered || visualFocus ? 1 : 0.55
                             Accessible.name: "更多操作"

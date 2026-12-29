@@ -636,6 +636,11 @@ def ui_smoke_test() -> int:
                 if execute.call_count != 1 or execute.call_args.args[0].id != created["key"]:
                     warnings.append("Confirming a card did not run the selected tool exactly once.")
             bridge.deleteAction(created["key"])
+        with patch.object(bridge, "_run_action") as execute:
+            QTest.qWait(150)
+            click_control("toolTile:preset-phone-screenshot")
+            if execute.call_count != 1 or execute.call_args.args[0].id != "preset-phone-screenshot":
+                warnings.append("The screenshot tile did not run directly.")
         if "kjjp" not in bridge.searchTerms("快捷截屏", ""):
             warnings.append("Pinyin initials were not indexed.")
         window.setProperty("page", "actions")
@@ -657,6 +662,7 @@ def ui_smoke_test() -> int:
         if snapshot:
             window.resize(1120, 740)
             app.processEvents()
+            QTest.qWait(300)
             window.grabWindow().save(snapshot)
         _dispose_window(engine, window)
         bridge.close()
