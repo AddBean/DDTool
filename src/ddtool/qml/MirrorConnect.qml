@@ -6,9 +6,9 @@ Basic.ScrollView {
     id: root
     readonly property bool wired: apple && mirrorView.usb && usbMode.checked
     objectName: "mirrorConnect"
-    property int mode: 0
+    property bool wireless: false
     readonly property bool chosen: mirrorView.selected >= 0
-    readonly property bool apple: mode === 2
+    property bool apple: false
     readonly property bool available: !workbench.busy && !workbench.mirroring && !mirrorView.recording
     clip: true
     contentWidth: availableWidth
@@ -38,15 +38,30 @@ Basic.ScrollView {
         RowLayout {
             spacing: 6
             Repeater {
-                model: ["USB 连接", "无线连接", "iPhone"]
+                model: ["安卓", "iPhone"]
                 WorkButton {
                     required property int index
                     required property string modelData
                     text: modelData
-                    iconName: ["usb","wifi","smartphone"][index]
-                    primary: root.mode === index
+                    iconName: "smartphone"
+                    primary: root.apple === (index === 1)
                     quiet: !primary
-                    onClicked: root.mode = index
+                    onClicked: root.apple = index === 1
+                }
+            }
+        }
+        RowLayout {
+            visible: !root.apple
+            spacing: 6
+            Repeater {
+                model: ["USB 连接", "无线连接"]
+                WorkButton {
+                    required property int index
+                    required property string modelData
+                    text: modelData
+                    iconName: index ? "wifi" : "usb"
+                    quiet: root.wireless !== (index === 1)
+                    onClicked: root.wireless = index === 1
                 }
             }
             Item { Layout.fillWidth: true }
@@ -88,7 +103,7 @@ Basic.ScrollView {
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 7
                         radius: 5; color: Theme.accentWash
-                        Icon { anchors.centerIn: parent; name: (root.apple && !root.wired) || root.mode === 1 ? "wifi" : "usb"; size: 28; tint: Theme.accent }
+                        Icon { anchors.centerIn: parent; name: (root.apple && !root.wired) || (!root.apple && root.wireless) ? "wifi" : "usb"; size: 28; tint: Theme.accent }
                     }
                     Rectangle { y: parent.height + 5; anchors.horizontalCenter: parent.horizontalCenter; width: 62; height: 4; radius: 2; color: Theme.accent }
                 }
@@ -114,12 +129,12 @@ Basic.ScrollView {
                 }
                 Heading {
                     font.pixelSize: 22; maximumLineCount: 2; elide: Text.ElideRight
-                    text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.mode ? "无线连接手机" : "通过 USB 连接手机"
+                    text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.wireless ? "无线连接手机" : "通过 USB 连接手机"
                 }
                 Note {
                     text: root.wired ? "数据线传输画面，蓝牙操控。请保持手机解锁。" : root.apple ? "AirPlay 支持观看、标注和点击反控。" + mirrorView.airplayDescription :
                           root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
-                          root.mode ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
+                          root.wireless ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }
                 Toggle {
                     id: usbMode
@@ -156,7 +171,7 @@ Basic.ScrollView {
             WorkButton { visible: workbench.mirroring; text: "关闭备用窗口"; onClicked: workbench.runDevice("stop-mirror") }
         }
         ColumnLayout {
-            visible: root.mode === 1
+            visible: (!root.apple && root.wireless)
             spacing: 8
             Heading { text: "无线调试" }
             Note { text: "首次使用填配对地址和六位配对码。配对成功后改填无线调试主页的连接地址，留空配对码再连接。" }
@@ -218,7 +233,7 @@ Basic.ScrollView {
                         "首次使用请安装 Microsoft Store 的「Apple Devices」并打开一次，或安装 Apple 官网 iTunes，然后允许下载采集组件和管理员驱动确认。",
                         "操控请打开辅助触控，并在蓝牙中配对这台电脑的蓝牙名称。",
                         "未检测到画面时，可关闭 USB 选项改用 AirPlay。"]) : root.apple ? [requirePin.checked ? "让 iPhone 和电脑接入同一网络，启动 AirPlay。" : "免码时同一网络的其他设备也能投屏，请仅在可信网络启动 AirPlay。", "打开 iPhone 控制中心，在「屏幕镜像」中选择「豆荚助手」" + (requirePin.checked ? "，输入电脑显示的配对码。" : "。"), "反控需打开 iPhone 辅助触控，并在蓝牙中配对" + (mirrorView.mac ? "「豆荚工具」。" : "这台电脑的蓝牙名称。"), "受保护的内容可能无法显示。"] :
-                           root.mode === 1 ? ["打开开发者选项中的「无线调试」，选择使用配对码配对。", "配对和连接的端口通常不同。连接成功后点击「启动镜像」。"] :
+                           (!root.apple && root.wireless) ? ["打开开发者选项中的「无线调试」，选择使用配对码配对。", "配对和连接的端口通常不同。连接成功后点击「启动镜像」。"] :
                            ["用支持数据传输的 USB 线连接一台 Android 手机。", "在开发者选项中打开 USB 调试，并在手机上允许这台电脑访问。", "首次启动会按需下载 ADB 和解码器，请保持电脑联网。"]
                     RowLayout {
                         required property string modelData

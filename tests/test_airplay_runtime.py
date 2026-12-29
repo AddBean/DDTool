@@ -81,6 +81,35 @@ class AirPlayRuntimeTests(unittest.TestCase):
             fetch.assert_called_once()
             self.assertTrue(fetch.call_args.args[0].endswith("/v1.10.0/DDTool-Windows-x64.airplay.zip"))
 
+    def test_upgrade_offline_then_repair_and_clear(self):
+        bundle.publish(self.archive, self.root, embedded=False)
+        path = self.root / "build/airplay/runtime.json"
+        data = runtime.manifest()
+        with zipfile.ZipFile(self.archive) as archive:
+            data["files"] = {name: hashlib.sha256(archive.read(name)).hexdigest()
+                             for name in archive.namelist()}
+        path.write_text(json.dumps(data))
+        stop = threading.Event()
+        with patch("urllib.request.urlopen", side_effect=lambda *a, **kw: self.archive.open("rb")) as fetch:
+            binary, _ = runtime.resolve(stop, Mock())
+            with patch.object(runtime, "current_version", return_value="1.25.2"), \
+                    patch("urllib.request.urlopen", side_effect=AssertionError):
+                self.assertEqual(runtime.resolve(stop, Mock())[0], binary)
+            binary.write_bytes(b"oops")
+            runtime.resolve(stop, Mock())
+            self.assertEqual(binary.read_bytes(), b"fake")
+            binary.unlink()
+            runtime.resolve(stop, Mock())
+            self.assertTrue(binary.exists())
+            from ddtool import mirror_components
+            with patch.object(mirror_components, "mirror_cache", runtime.mirror_cache), \
+                    patch.dict("sys.modules") as modules:
+                modules.pop("av", None)
+                mirror_components.uninstall()
+            self.assertFalse(binary.exists())
+            runtime.resolve(stop, Mock())
+            self.assertEqual(fetch.call_count, 4)
+
     def test_no_manifest_uses_system_installation(self):
         with patch.object(runtime, "find_executable", return_value=Path("/usr/local/bin/uxplay")):
             self.assertEqual(runtime.resolve(threading.Event(), Mock()), (Path("/usr/local/bin/uxplay"), None))

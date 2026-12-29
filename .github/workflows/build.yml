@@ -47,49 +47,24 @@ jobs:
           version=0.0.0
           if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then version="${BASH_REMATCH[1]}"; fi
           echo "DDTOOL_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Prepare Windows AirPlay build tools
+      - name: Stage verified AirPlay component
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/pinned_airplay.py
+      - name: Test Windows AirPlay
         if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_check)
-        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-libplist
-            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
-            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
-            mingw-w64-ucrt-x86_64-gst-libav
-      - name: Compile Windows receiver
-        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_check)
-        shell: msys2 {0}
-        run: bash scripts/win-airplay/build.sh
-      - name: Package and test Windows AirPlay
-        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_check)
-        shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl /EHsc /std:c++17 /MT /LD /O2 scripts\win-airplay\dnssd.cpp dnsapi.lib ws2_32.lib /link /OUT:build\win-airplay\dnssd.dll || exit /b 1
-          python scripts/win-airplay/package.py || exit /b 1
-          python scripts/win-airplay/check.py || exit /b 1
+        run: python scripts/win-airplay/check.py
       - name: Build Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\scripts\build.ps1
-      - name: Prepare private AirPlay runtime
-        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_check)
-        run: bash scripts/prepare-airplay.sh
       - name: Build macOS
         if: runner.os == 'macOS'
         run: |
-          for attempt in 1 2; do
-            zsh ./scripts/build-macos.sh
-            pkgbuild --component 'dist/豆荚工具.app' --install-location /Applications --identifier com.ddtool.app.installer --version "$DDTOOL_VERSION" 'dist/DDTool-macOS-arm64.pkg'
-            if [[ -z "${DDTOOL_AIRPLAY_DIR:-}" ]]; then break; fi
-            python scripts/airplay_bundle.py --check-installers
-            if [[ "$attempt" == 2 || -f "$DDTOOL_AIRPLAY_DIR/DDTool-macOS-arm64.airplay.zip" ]]; then break; fi
-            echo "Rebuilding with AirPlay as a separate release asset"
-          done
+          zsh ./scripts/build-macos.sh
+          pkgbuild --component 'dist/豆荚工具.app' --install-location /Applications --identifier com.ddtool.app.installer --version "$DDTOOL_VERSION" 'dist/DDTool-macOS-arm64.pkg'
+          if [[ -n "${DDTOOL_AIRPLAY_DIR:-}" ]]; then python scripts/airplay_bundle.py --check-installers; fi
       - name: Smoke-test the Windows package
         if: runner.os == 'Windows'
         shell: pwsh

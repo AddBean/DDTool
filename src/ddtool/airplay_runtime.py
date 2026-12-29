@@ -1,5 +1,7 @@
 """Load the version-pinned private UxPlay runtime on Apple Silicon and Windows x64."""
+import hashlib
 import json
+import shutil
 import os
 from pathlib import Path
 import sys
@@ -27,13 +29,26 @@ def manifest():
     return None
 
 
+def cache_valid(root, data):
+    try:
+        if not all((root / name).is_file() for name in binaries()):
+            return False
+        for name, digest in data.get("files", {}).items():
+            with (root / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def describe():
     data = manifest()
     if not data:
         return "需安装支持 -vrtp 的 UxPlay 和 GStreamer。"
     if data["embedded"]:
         return "组件已内置，首次使用时自动解压。"
-    if (mirror_cache() / data["directory"] / binaries()[0]).is_file():
+    if all((mirror_cache() / data["directory"] / name).is_file() for name in binaries()):
         return "投屏组件已就绪。"
     return f"首次使用自动下载投屏组件（{data['size']/1000000:.1f} MB）。"
 
@@ -48,6 +63,8 @@ def resolve(stop, report):
 
     root = mirror_cache() / data["directory"]
     executable, scanner = binaries()
+    if root.is_dir() and not cache_valid(root, data):
+        shutil.rmtree(root)
     asset = WINDOWS_ASSET if sys.platform == "win32" else ASSET
     if data["embedded"]:
         source = app_base_dir() / "airplay" / asset
