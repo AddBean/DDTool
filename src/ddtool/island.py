@@ -95,6 +95,8 @@ class Island(QObject):
         self.panel.openedChanged.connect(self.visibility)
         if not self.windows:
             self.setup_mac()
+            # Qt reapplies the standard tool-window level when focus flags change.
+            self.panel.searchingChanged.connect(self.restore_mac_panel)
         self.panel.widthChanged.connect(self.position)
         self.panel.heightChanged.connect(self.position)
         self.refresh = QTimer(self, singleShot=True, interval=180, timeout=self.layout)
@@ -119,6 +121,11 @@ class Island(QObject):
                                            NS.NSWindowCollectionBehaviorFullScreenAuxiliary |
                                            NS.NSWindowCollectionBehaviorIgnoresCycle)
 
+    def restore_mac_panel(self):
+        self.setup_mac()
+        if self.panel.property("searching"):
+            self.native.makeKeyAndOrderFront_(None)
+
     def visibility(self):
         if self.poll.isActive() and not self.panel.property("opened"):
             self.panel.hide()
@@ -131,7 +138,7 @@ class Island(QObject):
             if not on_trigger and not self.panel.geometry().contains(point):
                 if self.desktop.app.mouseButtons() != Qt.NoButton:
                     self.panel.dismiss()
-                elif not self.panel.property("pinned"):
+                elif not self.panel.property("pinned") and not self.panel.property("searching"):
                     self.outside_ticks += 1
                     if self.outside_ticks >= 5:
                         self.panel.dismiss()

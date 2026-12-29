@@ -621,7 +621,7 @@ class Workbench(QObject):
 
     @Property(str, notify=islandChanged)
     def islandStyle(self):
-        return self._settings.value("island/style", "pearl" if sys.platform == "win32" else "ink")
+        return self._settings.value("island/style", "ink")
 
     @Slot(str, str)
     def configureIsland(self, mode, style):

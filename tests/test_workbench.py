@@ -227,18 +227,48 @@ class WorkbenchTests(unittest.TestCase):
                 self.assertEqual(panel.panel.property("page"), 3)
                 QTest.qWait(150)
                 window = panel.panel
+                def click_control(name):
+                    pending = [window.contentItem()]
+                    while pending:
+                        item = pending.pop()
+                        if item.objectName() == name:
+                            break
+                        pending.extend(item.childItems())
+                    else:
+                        self.fail(f"Missing menu control: {name}")
+                    point = item.mapToScene(item.boundingRect().center()).toPoint()
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                    QTest.qWait(50)
+
+                click_control("islandSort")
+                click_control("island-name")
+                self.assertEqual(self.bridge.islandSort, "name")
+                click_control("islandSort")
+                click_control("island-smart")
+                click_control("islandSearch")
+                QTest.keyClick(window, Qt.Key_I)
+                QTest.keyClick(window, Qt.Key_P)
+                QTest.qWait(40)
+                count = window.findChild(QObject, "islandCommands").property("count")
+                self.assertGreater(count, 0)
+                self.assertLess(count, len(self.bridge.islandActions))
+                QTest.keyClick(window, Qt.Key_Escape)
+                QTest.qWait(50)
+                self.assertFalse(window.property("searching"))
                 first, second = [row["key"] for row in self.bridge.islandActions[:2]]
                 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(42, 68))
-                QTest.mouseMove(window, QPoint(270, 68), 30)
-                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(270, 68))
+                QTest.mouseMove(window, QPoint(420, 68), 30)
+                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(420, 68))
                 QTest.qWait(40)
                 self.assertEqual(self.bridge.islandActions[0]["key"], second)
-                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(390, 68))
+                QTest.mouseMove(window, QPoint(580, 78))
+                QTest.qWait(60)
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(580, 78))
                 QTest.qWait(40)
                 self.assertEqual(self.bridge.islandActions[0]["key"], first)
                 self.assertTrue(self.bridge.islandActions[0]["pinned"])
                 height = window.height()
-                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(390, 174))
+                click_control("island-expand")
                 QTest.qWait(60)
                 self.assertGreater(window.height(), height)
                 desktop._run_tool.assert_not_called()
