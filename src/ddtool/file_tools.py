@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import hashlib
 import json
 import os
@@ -9,6 +11,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
+from ddtool.video_tools import EXTENSIONS, VIDEOS, render
 from ddtool.platform import subprocess_creation_flags
 from ddtool.phone_forward import _find_adb
 
@@ -20,6 +23,18 @@ GRADLE = {
     "signingReport": "生成签名报告",
 }
 IMAGES = {
+    "left": "逆时针旋转",
+    "upside": "旋转 180°",
+    "vertical": "垂直翻转",
+    "invert": "反色",
+    "blur": "高斯模糊",
+    "sharp": "锐化",
+    "contrast": "自动对比度",
+    "bright": "提亮",
+    "circle": "圆形头像",
+    "avatar": "512 像素头像",
+    "pdf": "图片转 PDF",
+    "thumb": "生成缩略图",
     "compress": "压缩图片",
     "png": "转 PNG",
     "jpeg": "转 JPEG",
@@ -35,6 +50,7 @@ IMAGES = {
 LABELS = {
     **GRADLE,
     **IMAGES,
+    **VIDEOS,
     "apk": "安装 APK",
     "sha256": "生成 SHA-256 校验文件",
     "zip": "压缩为 ZIP",
@@ -55,13 +71,19 @@ def available(path: Path) -> list[str]:
         ]
     if not path.is_file():
         return []
+    return file_keys(path)
+
+
+def file_keys(path):
     ext = path.suffix.lower()
     keys = []
+    if ext in EXTENSIONS:
+        keys.extend(VIDEOS)
     if ext == ".apk":
         keys.append("apk")
     if ext in {".zip", ".apk", ".jar", ".aab"}:
         keys.append("verify")
-    if ext in {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".gif"}:
+    if ext in {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif", ".gif"}:
         keys.extend(IMAGES)
     if ext == ".json":
         keys.extend(["pretty", "minify"])
@@ -132,7 +154,7 @@ def install_apk(path, serial=""):
 
 
 def image_tool(path, key):
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, ImageFilter, ImageEnhance, ImageDraw
 
     with Image.open(path) as source:
         if key == "dimensions":
@@ -140,7 +162,34 @@ def image_tool(path, key):
         if getattr(source, "is_animated", False):
             raise ValueError("不支持动图转换，避免丢帧")
         image = ImageOps.exif_transpose(source).convert("RGBA")
-    if key == "resize":
+    if key == "thumb":
+        image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+    elif key in {"circle", "avatar"}:
+        side = 512 if key == "avatar" else min(image.size)
+        image = ImageOps.fit(image, (side, side), Image.Resampling.LANCZOS)
+        if key == "circle":
+            mask = Image.new("L", image.size)
+            ImageDraw.Draw(mask).ellipse((0, 0, side - 1, side - 1), fill=255)
+            image = Image.composite(image, Image.new("RGBA", image.size), mask)
+    elif key in {"contrast", "invert"}:
+        old_alpha = image.getchannel("A")
+        image = (ImageOps.autocontrast if key == "contrast" else ImageOps.invert)(
+            image.convert("RGB")
+        )
+        image.putalpha(old_alpha)
+    elif key in {"blur", "sharp"}:
+        image = image.filter(
+            ImageFilter.GaussianBlur(5) if key == "blur" else ImageFilter.SHARPEN
+        )
+    elif key == "bright":
+        image = ImageEnhance.Brightness(image).enhance(1.2)
+    elif key == "left":
+        image = image.transpose(Image.Transpose.ROTATE_90)
+    elif key == "upside":
+        image = image.transpose(Image.Transpose.ROTATE_180)
+    elif key == "vertical":
+        image = ImageOps.flip(image)
+    elif key == "resize":
         image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
     elif key == "rotate":
         image = image.transpose(Image.Transpose.ROTATE_270)
@@ -151,8 +200,10 @@ def image_tool(path, key):
     elif key == "square":
         image = ImageOps.fit(image, (min(image.size),) * 2)
     image.info.clear()
-    fmt = {"compress": "WEBP", "webp": "WEBP", "jpeg": "JPEG"}.get(key, "PNG")
-    if fmt == "JPEG":
+    fmt = {"pdf": "PDF", "compress": "WEBP", "webp": "WEBP", "jpeg": "JPEG"}.get(
+        key, "PNG"
+    )
+    if fmt in {"JPEG", "PDF"}:
         background = Image.new("RGB", image.size, "white")
         background.paste(image, mask=image.getchannel("A"))
         image = background
@@ -192,6 +243,19 @@ def save(path, key, suffix, write):
 def run(path: Path, key: str, serial="") -> str:
     if key not in available(path):
         raise ValueError("所选项目不可用，请重新右键选择")
+    if key in VIDEOS:
+        suffix = {"webm": "webm", "audio": "mp3", "frame": "png", "gif": "gif"}.get(
+            key, "mp4"
+        )
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            output = Path(tmp) / ("result." + suffix)
+            info = render(path, key, output, command)
+            if key == "vinfo":
+                return info
+            if key == "smaller" and output.stat().st_size >= path.stat().st_size:
+                return "原视频已经更小，未创建副本"
+            with output.open("rb") as stream:
+                return save(path, key, suffix, lambda f: shutil.copyfileobj(stream, f))
     if key in IMAGES:
         return image_tool(path, key)
     if key == "apk":

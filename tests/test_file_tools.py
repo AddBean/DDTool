@@ -29,6 +29,11 @@ class ToolsTests(unittest.TestCase):
                 if key == "dimensions":
                     self.assertIn("2000 × 80", result)
                     continue
+                if key == "pdf":
+                    self.assertTrue(
+                        Path(result.split("：", 1)[1]).read_bytes().startswith(b"%PDF")
+                    )
+                    continue
                 with Image.open(result.split("：", 1)[1]) as out:
                     out.load()
                     self.assertEqual(
@@ -37,6 +42,10 @@ class ToolsTests(unittest.TestCase):
                             "resize": (1920, 77),
                             "square": (80, 80),
                             "rotate": (80, 2000),
+                            "left": (80, 2000),
+                            "thumb": (320, 13),
+                            "circle": (80, 80),
+                            "avatar": (512, 512),
                         }.get(key, (2000, 80)),
                     )
                     self.assertEqual(
@@ -47,6 +56,64 @@ class ToolsTests(unittest.TestCase):
                     )
         self.assertEqual(path.read_bytes(), original)
         self.assertIn("-1.png", tools.run(path, "png"))
+
+    def test_video_profiles(self):
+        from ddtool.resources import find_executable
+
+        exe = find_executable("ffmpeg")
+        probe = find_executable("ffprobe")
+        if not exe or not probe:
+            self.skipTest("FFmpeg unavailable")
+        path = self.folder / "录像.mp4"
+        tools.command(
+            [
+                str(exe),
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x90:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                str(path),
+            ]
+        )
+        for key in tools.VIDEOS:
+            with self.subTest(key=key):
+                result = tools.run(path, key)
+                if key == "vinfo":
+                    self.assertIn("width=160", result)
+                elif result.startswith("已保存"):
+                    data = json.loads(
+                        tools.command(
+                            [
+                                str(probe),
+                                "-v",
+                                "error",
+                                "-of",
+                                "json",
+                                "-show_streams",
+                                result.split("：", 1)[1],
+                            ]
+                        )
+                    )
+                    streams = data["streams"]
+                    self.assertEqual(
+                        streams[0]["codec_type"], "audio" if key == "audio" else "video"
+                    )
+                    if key == "silent":
+                        self.assertEqual(len(streams), 1)
+                    if key == "vrotate":
+                        self.assertEqual(streams[0]["width"], 90)
+                else:
+                    self.assertEqual(key, "smaller")
 
     def test_files(self):
         path = self.folder / "文本.json"
