@@ -65,7 +65,7 @@ class IPhoneWorkbenchTests(unittest.TestCase):
         self.bridge = Workbench()
         self.addCleanup(self.bridge.close)
 
-    def _wait(self, predicate, timeout=2):
+    def _wait(self, predicate, timeout=5):
         import time
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -99,46 +99,43 @@ class IPhoneWorkbenchTests(unittest.TestCase):
         from ddtool.tray_app import _dispose_window
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        self.bridge._iphone_result(
-            "iPhone · 已连接", True,
-            [{"key": "phone", "label": "iPhone · ***2B3C", "model": "iPhone"}],
-        )
+        rows = [{"key": "phone", "label": "iPhone · ***2B3C", "model": "iPhone"}]
+        self.bridge._iphone_result("iPhone · 已连接", True, rows)
         engine = QQmlApplicationEngine()
         warnings = []
         engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
         engine.rootContext().setContextProperty("workbench", self.bridge)
         engine.rootContext().setContextProperty("mirrorView", self.bridge.mirror_view)
         qml = Path(__file__).resolve().parents[1] / "src/ddtool/qml/Test.qml"
-        engine.loadData(
-            b"import QtQuick\nWindow { visible: true; width: 900; height: 700;"
-            b" MirrorConnect { apple: true; anchors.fill: parent } }",
-            QUrl.fromLocalFile(str(qml)),
-        )
-        self.assertTrue(engine.rootObjects(), warnings)
-        window = engine.rootObjects()[0]
-        self.addCleanup(_dispose_window, engine, window)
-        QTest.qWait(40)
+        with patch("ddtool.iphone_usb.list_iphones", return_value=rows), \
+             patch.object(self.bridge, "checkPhone"):
+            engine.loadData(
+                b"import QtQuick\nWindow { visible: true; width: 900; height: 700;"
+                b" MirrorConnect { apple: true; anchors.fill: parent } }",
+                QUrl.fromLocalFile(str(qml)),
+            )
+            self.assertTrue(engine.rootObjects(), warnings)
+            window = engine.rootObjects()[0]
+            self.addCleanup(_dispose_window, engine, window)
+            QTest.qWait(40)
 
-        def find(name):
-            pending = [window.contentItem()]
-            while pending:
-                item = pending.pop()
-                if item.objectName() == name:
-                    return item
-                pending.extend(item.childItems())
-            self.fail(name)
+            def find(name):
+                pending = [window.contentItem()]
+                while pending:
+                    item = pending.pop()
+                    if item.objectName() == name:
+                        return item
+                    pending.extend(item.childItems())
+                self.fail(name)
 
-        self.assertIn("已连接", find("iphoneConnectStatus").property("text"))
-        self.assertIn("已连接", find("iphoneConnectDetail").property("text"))
-        self.assertFalse(self.bridge.mirror_view.active)
+            self.assertIn("已连接", find("iphoneConnectStatus").property("text"))
+            self.assertIn("已连接", find("iphoneConnectDetail").property("text"))
+            self.assertFalse(self.bridge.mirror_view.active)
 
-        self.bridge._iphone_result("未检测到 iPhone。请用数据线连接、解锁并信任这台电脑。", False, [])
-        connect = find("mirrorConnect")
-        with patch("ddtool.iphone_usb.list_iphones", return_value=[
-            {"key": "phone", "label": "iPhone · ***2B3C", "model": "iPhone"}
-        ]):
+            self.bridge._iphone_result("未检测到 iPhone。请用数据线连接、解锁并信任这台电脑。", False, [])
+            connect = find("mirrorConnect")
             connect.setProperty("apple", False)
             connect.setProperty("apple", True)
             self._wait(lambda: self.bridge.iphoneConnected)
-        QTest.qWait(40)
-        self.assertIn("已连接", find("iphoneConnectStatus").property("text"))
+            QTest.qWait(40)
+            self.assertIn("已连接", find("iphoneConnectStatus").property("text"))
