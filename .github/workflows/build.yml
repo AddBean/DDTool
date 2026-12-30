@@ -126,6 +126,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installed upgrade failed' }
           $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'DDTool.exe'))) { throw 'Uninstall failed' }
+      - name: Upgrade real Windows 1.25.9 releases with their original workers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $legacy = Join-Path $env:RUNNER_TEMP 'legacy'
+          gh release download v1.25.9 --repo AddBean/DDTool --dir "$legacy" -p DDTool-Windows-x64.zip -p DDTool-Windows-x64-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch baseline' }
+          $zip = Join-Path $legacy 'DDTool-Windows-x64.zip'
+          $setup = Join-Path $legacy 'DDTool-Windows-x64-Setup.exe'
+          if ((Get-FileHash $zip).Hash -ne '3faaa37d12e8b89de52204e9ac8498bfcc0cf9c1876cd8268a9966d85457d3b0' -or
+              (Get-FileHash $setup).Hash -ne 'f2cb0d13c12ba269fb4c5350ecc98db5254b1deafda735aa6ace7d52796d9e94') {
+            throw 'Unexpected baseline checksum'
+          }
+          Expand-Archive $zip -DestinationPath $legacy
+          python scripts/check-update.py "$legacy/DDTool" dist/DDTool-Windows-x64.zip "$env:DDTOOL_VERSION" --legacy
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy portable update failed' }
+          $target = Join-Path $legacy 'installed'
+          $argsSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
+          $process = Start-Process $setup -ArgumentList $argsSetup -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Baseline install failed' }
+          python scripts/check-update.py "$target" dist/DDTool-Windows-x64-Setup.exe "$env:DDTOOL_VERSION" --installed --legacy
+          if ($LASTEXITCODE -ne 0) { throw 'Legacy installed update failed' }
       - name: Smoke-test the macOS package
         if: runner.os == 'macOS'
         run: |

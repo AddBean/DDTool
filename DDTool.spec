@@ -10,7 +10,7 @@ version_file.parent.mkdir(exist_ok=True)
 version_file.write_text(os.environ.get('DDTOOL_VERSION', '0.0.0'), encoding='utf-8')
 
 airplay = os.environ.get("DDTOOL_AIRPLAY_DIR")
-subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
+subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--paths", str(Path("src").resolve()),
                 "--add-data", str(Path("scripts/prepare-upgrade.ps1").resolve()) + ";.",
                 "--name", "DDToolUpdater", "--specpath", "build/helper",
                 "--workpath", "build/helper/work", "--distpath", "build/helper/dist",
@@ -58,3 +58,5 @@ exe = EXE(
 )
 
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='DDTool')
+
+subprocess.run([sys.executable, "src/ddtool/win_runtime.py", str(Path(DISTPATH) / "DDTool/_internal")], check=True)

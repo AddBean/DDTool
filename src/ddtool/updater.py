@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import zipfile
@@ -122,19 +123,57 @@ def replace_files(source: Path, target: Path, backup: Path, rollback: ExitStack)
         shutil.copy2(item, dest)
 
 
-def prepare_portable(target: Path, work: Path) -> None:
+def prepare_windows(target: Path, work: Path) -> None:
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return
+    # This standalone worker never loads Qt. Clear its one-file extraction
+    # directory before spawning PowerShell, Setup or the new app.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    if not kernel.SetDllDirectoryW(None):
+        raise ctypes.WinError(ctypes.get_last_error())
     script = Path(sys._MEIPASS) / "prepare-upgrade.ps1"
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                     "-File", script, target, work / "locked.txt"], check=True,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+                   env=launch_env(target), creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def launch_env(target: Path) -> dict[str, str]:
+    if sys.platform == "win32":
+        from ddtool.win_runtime import child_environment
+
+        return child_environment(target / "_internal")
+    return dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+
+
+def restore_runtime(target: Path, previous: Path) -> None:
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink(missing_ok=True)
+    if previous.exists():
+        previous.rename(target)
+
+
+def backup_windows(exe: Path, work: Path, rollback: ExitStack) -> Path:
+    # Same-volume renames also work for portable installs on another drive.
+    runtime = exe.parent / "_internal"
+    if runtime.resolve() != exe.parent.resolve() / "_internal" or exe.is_symlink():
+        raise ValueError("更新目录中存在重定向路径。")
+    backup = Path(tempfile.mkdtemp(prefix=".ddtool-previous-", dir=exe.parent))
+    rollback.callback(backup.rmdir)
+    (work / "backup-path.txt").write_text(str(backup), encoding="utf-8")
+    for item in (exe, runtime):
+        saved = backup / item.name
+        if item.exists():
+            item.rename(saved)
+        rollback.callback(restore_runtime, item, saved)
+    return backup
 
 
 def launch(exe: Path, work: Path, version: str) -> subprocess.Popen:
-    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1", DDTOOL_UPDATE_VERSION=version,
-               DDTOOL_UPDATE_JOB=str(work))
+    env = launch_env(exe.parent)
+    env.update(DDTOOL_UPDATE_VERSION=version, DDTOOL_UPDATE_JOB=str(work))
     return subprocess.Popen([exe], cwd=exe.parent, env=env)
 
 
@@ -145,24 +184,25 @@ def install(package: Path, exe: Path, work: Path, version: str, staged: Path | N
             backup = work / "previous.app"
             swap_mac(bundle, staged, backup)
             rollback.callback(swap_mac, bundle, backup, work / "failed.app")
-        elif package.suffix == ".zip":
-            prepare_portable(exe.parent, work)
-            replace_files(staged, exe.parent, work / "previous", rollback)
         else:
-            # Inno Setup has its own rollback for failed installs. Keep the
-            # previous runtime too, in case the installed app cannot start.
-            previous = work / "previous"
-            previous.mkdir()
-            shutil.copy2(exe, previous / exe.name)
-            shutil.copytree(exe.parent / "_internal", previous / "_internal")
-            subprocess.run([package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
-                            "/NOCLOSEAPPLICATIONS", f"/DIR={exe.parent}", f"/LOG={work / 'setup.log'}"],
-                           check=True)
-            rollback.callback(shutil.copytree, previous, exe.parent, dirs_exist_ok=True)
+            prepare_windows(exe.parent, work)
+            backup = backup_windows(exe, work, rollback)
+            if package.suffix == ".zip":
+                replace_files(staged, exe.parent, work / "previous", rollback)
+            else:
+                subprocess.run([package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                                "/NOCLOSEAPPLICATIONS", f"/DIR={exe.parent}", f"/LOG={work / 'setup.log'}"],
+                               check=True, env=launch_env(exe.parent))
+            from ddtool.win_runtime import verify
+
+            count = verify(exe.parent / "_internal")
+            (work / "verified.txt").write_text(str(count), encoding="ascii")
         child = launch(exe, work, version)
         for _ in range(600):
             if (work / "started").exists():
                 rollback.pop_all()
+                if package.suffix != ".dmg":
+                    shutil.rmtree(backup, ignore_errors=True)
                 return
             if child.poll() is not None:
                 raise RuntimeError("新版本未能启动。")

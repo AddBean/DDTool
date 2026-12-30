@@ -367,7 +367,7 @@ class UsbSelectionTests(unittest.TestCase):
         self.usb.apple_devices = Mock(return_value=[self.mux, self.phone])
         self.usb.qt_config = Mock(return_value=None)
         self.qt = (5, Mock(bInterfaceNumber=3, bAlternateSetting=0, bNumEndpoints=2, endpoint=[
-            Mock(bmAttributes=2, bEndpointAddress=0x81),
+            Mock(bmAttributes=2, bEndpointAddress=0x81, wMaxPacketSize=512),
             Mock(bmAttributes=2, bEndpointAddress=2),
         ]))
 
@@ -424,6 +424,7 @@ class UsbSelectionTests(unittest.TestCase):
 
     def test_refresh_prefers_active_qt_interface(self):
         self.usb.apple_devices.side_effect = [[self.mux, self.phone], [self.phone, self.mux]]
+        self._report_active_configuration(5)
         self.usb.qt_config.side_effect = [None, None, None, self.qt]
         stop = Mock()
         stop.is_set.return_value = stop.wait.return_value = False
@@ -460,6 +461,69 @@ class UsbSelectionTests(unittest.TestCase):
             return 0
 
         self.dll.usb_control_msg.side_effect = control
+
+    def test_fragmented_ping_survives_read_error_and_preserves_next_packet(self):
+        from ddtool.qt_protocol import QtSession, ping_packet
+        ping = ping_packet()
+        chunks = iter([ping[:2], -116, ping[2:] + ping])
+
+        def read(handle, ep, buf, size, timeout):
+            self.assertEqual((ep, size, timeout), (0x86, 512, 500))
+            chunk = next(chunks)
+            if isinstance(chunk, int):
+                return chunk
+            buf[:len(chunk)] = chunk
+            return len(chunk)
+
+        self.dll.usb_bulk_read.side_effect = read
+        self.dll.usb_strerror.return_value = "读取超时".encode()
+        pipe = self.module.UsbPipe(self.usb, self.phone, 2, 0x86, 5)
+        with self.assertLogs(self.module.logger, level="INFO") as logs:
+            self.assertIsNone(pipe.read_packet(500))
+            payload = pipe.read_packet(500)
+            self.assertEqual(QtSession().handle(payload), ([ping], []))
+            self.assertEqual(pipe.read_packet(500), payload)
+        self.assertIn("rc=-116 读取超时", str(logs.output))
+        self.assertIn(ping.hex(), str(logs.output))
+        self.assertIn("bytes=2", str(logs.output))
+
+    def test_inactive_qt_reenables_once_and_bounds_configuration_calls(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(4)
+        self.dll.usb_set_configuration.return_value = -22
+        for _ in range(8):
+            self.assertIsNone(self.module._open_qt_pipe(self.usb))
+        requests = [c.args[1:5] for c in self.dll.usb_control_msg.call_args_list]
+        self.assertEqual(requests.count((0x40, 0x52, 0, 2)), 1)
+        self.assertEqual(requests.count((0, 9, 5, 0)), 2)
+        self.assertEqual(self.dll.usb_set_configuration.call_count, 4)
+        self.assertEqual(self.dll.usb_close.call_count, 8)
+        self.dll.usb_claim_interface.assert_not_called()
+        self._report_active_configuration(5)
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.dll.usb_claim_interface.assert_called_once()
+        pipe.close()
+
+    def test_reconnect_discards_stale_configuration_and_failed_probe(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        values = iter([5, -5, 4, 4, 4])
+
+        def control(handle, req_type, request, value, index, buf, size, timeout):
+            active = next(values)
+            if active < 0:
+                return active
+            buf[0] = active
+            return 1
+
+        self.dll.usb_control_msg.side_effect = control
+        stop = Mock()
+        stop.wait.return_value = stop.is_set.return_value = False
+        self.assertTrue(self.module._stable_device(self.usb, stop, self.module.time.monotonic() + 20))
+        self.assertEqual(self.dll.usb_close.call_count, 5)
+        self.dll.usb_claim_interface.assert_not_called()
+        self.dll.usb_set_configuration.assert_not_called()
 
     def test_already_active_qt_config_claims_without_switching(self):
         self.usb.apple_devices.return_value = [self.phone]

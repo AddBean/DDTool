@@ -2,13 +2,14 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from ddtool import updater, updates
+from ddtool import updater, updates, win_runtime
 
 
 class UpdaterTests(unittest.TestCase):
@@ -20,10 +21,22 @@ class UpdaterTests(unittest.TestCase):
         self.exe.write_bytes(b"old")
         self.extra = self.target / "private.txt"
         self.extra.write_bytes(b"keep")
+        self.runtime = self.target / "_internal"
+        self.runtime.mkdir()
+        (self.runtime / "stale.dll").write_bytes(b"old")
+        self.new = self.root / "new"
+        for name in win_runtime.REQUIRED:
+            path = self.new / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"dll")
+        win_runtime.write_manifest(self.new)
         self.package = self.root / "test.zip"
         with zipfile.ZipFile(self.package, "w") as archive:
             archive.writestr("DDTool/DDTool.exe", b"new")
             archive.writestr("DDTool/_internal/new.dat", b"data")
+            for path in self.new.rglob("*"):
+                if path.is_file():
+                    archive.write(path, "DDTool/_internal/" + path.relative_to(self.new).as_posix())
 
     def install(self):
         staged = updater.stage_zip(self.package, self.root)
@@ -36,6 +49,74 @@ class UpdaterTests(unittest.TestCase):
             start.assert_called_once_with(self.exe, self.root, "v2.0.0")
         self.assertEqual(self.exe.read_bytes(), b"new")
         self.assertEqual(self.extra.read_bytes(), b"keep")
+
+        self.assertFalse((self.runtime / "stale.dll").exists())
+        self.assertFalse(list(self.target.glob(".ddtool-previous-*")))
+
+    def test_missing_or_corrupt_widgets_prevents_launch(self):
+        staged = updater.stage_zip(self.package, self.root)
+        dll = staged / "_internal/PySide6/Qt6Widgets.dll"
+        for data in (None, b"corrupt"):
+            if data is None:
+                dll.unlink()
+            else:
+                dll.write_bytes(data)
+            with patch.object(updater, "launch") as start, self.assertRaisesRegex(
+                (FileNotFoundError, ValueError), "Qt6Widgets"
+            ):
+                updater.install(self.package, self.exe, self.root, "v2.0.0", staged)
+            start.assert_not_called()
+            self.assertEqual(self.exe.read_bytes(), b"old")
+            self.assertEqual(list(self.runtime.iterdir()), [self.runtime / "stale.dll"])
+
+    def test_setup_failure_restores_only_previous_runtime(self):
+        def fail(*args, **kwargs):
+            self.assertFalse(self.runtime.exists())
+            self.runtime.mkdir()
+            (self.runtime / "partial.dll").touch()
+            self.exe.write_bytes(b"partial")
+            raise subprocess.CalledProcessError(1, "setup")
+
+        with patch.object(updater.subprocess, "run", side_effect=fail), self.assertRaises(subprocess.CalledProcessError):
+            updater.install(self.root / "setup.exe", self.exe, self.root, "v2.0.0", None)
+        self.assertEqual(self.exe.read_bytes(), b"old")
+        self.assertEqual(list(self.runtime.iterdir()), [self.runtime / "stale.dll"])
+
+    def test_environment_only_removes_bundled_paths(self):
+        keep = str(self.root / "user")
+        with patch.dict(os.environ, PATH=os.pathsep.join([keep, str(self.runtime)]),
+                        QT_PLUGIN_PATH=str(self.runtime / "PySide6/plugins"), QT_QPA_PLATFORM="offscreen"):
+            env = win_runtime.child_environment(self.runtime)
+            self.assertEqual(env["PATH"], keep)
+            self.assertNotIn("QT_PLUGIN_PATH", env)
+            self.assertEqual(env["QT_QPA_PLATFORM"], "offscreen")
+            self.assertIn("QT_PLUGIN_PATH", os.environ)
+
+    def test_loader_failure_identifies_dll_even_when_hashes_match(self):
+        with patch.dict(os.environ, APPDATA=str(self.root), DDTOOL_UPDATE_JOB="job-test"), \
+                patch.object(win_runtime.sys, "_MEIPASS", str(self.new), create=True), \
+                patch.object(win_runtime.os, "add_dll_directory", create=True), \
+                patch.object(win_runtime, "_dll_handles", []), \
+                patch.object(win_runtime.ctypes, "WinDLL", create=True,
+                             side_effect=[object(), object(), OSError("load failed")]) as load:
+            with self.assertRaises(OSError):
+                win_runtime.prepare_startup()
+            load.assert_called_with(str(self.new / "PySide6/Qt6Widgets.dll"))
+        log = (self.root / "DDTool/updates/startup.log").read_text(encoding="utf-8")
+        self.assertIn("Failed to load", log)
+        self.assertIn("Qt6Widgets.dll", log)
+
+    def test_old_helper_startup_diagnostic_survives_rollback(self):
+        with patch.dict(os.environ, APPDATA=str(self.root), DDTOOL_UPDATE_JOB="job-test"), \
+                patch.object(win_runtime.sys, "_MEIPASS", str(self.new), create=True):
+            (self.new / "PySide6/Qt6Widgets.dll").unlink()
+            try:
+                win_runtime.prepare_startup()
+            except FileNotFoundError:
+                win_runtime.startup_failure()
+        log = (self.root / "DDTool/updates/startup.log").read_text(encoding="utf-8")
+        self.assertIn("Qt6Widgets.dll", log)
+        self.assertIn("version=dll", log)
 
     def test_failure_to_launch_rolls_back(self):
         with patch.object(updater, "launch", side_effect=PermissionError), self.assertRaises(PermissionError):

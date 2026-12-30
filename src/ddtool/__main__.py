@@ -40,10 +40,20 @@ if __name__ == "__main__":
         raise SystemExit(smoke_test())
     if sys.argv[1:] == ["--mirror-smoke-test"]:
         raise SystemExit(run_mirror_smoke_test(load_config()))
-    if sys.argv[1:] == ["--ui-smoke-test"]:
-        from ddtool.tray_app import ui_smoke_test
+    windows_bundle = sys.platform == "win32" and getattr(sys, "frozen", False)
+    if windows_bundle:
+        import os
+        from ddtool import win_runtime
 
-        raise SystemExit(ui_smoke_test())
-    from ddtool.tray_app import main
-
-    raise SystemExit(main())
+    try:
+        if windows_bundle:
+            win_runtime.prepare_startup()
+        from ddtool.tray_app import main, ui_smoke_test
+    except Exception:
+        if windows_bundle:
+            win_runtime.startup_failure()
+            # Do not block rollback on PyInstaller's modal traceback dialog.
+            if os.environ.get("DDTOOL_UPDATE_JOB"):
+                raise SystemExit(1)
+        raise
+    raise SystemExit(ui_smoke_test() if sys.argv[1:] == ["--ui-smoke-test"] else main())

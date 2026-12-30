@@ -241,6 +241,10 @@ def prepare_install(package: Path, release: Release) -> Path:
     try:
         shutil.copy2(app_base_dir() / worker, job / worker)
         env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+        if sys.platform == "win32":
+            from ddtool.win_runtime import child_environment
+
+            env = child_environment(app_base_dir())
         process = subprocess.Popen(
             [job / worker, str(os.getpid()), package, exe, release.tag, release.digest or _checksum_manifest(release)],
             cwd=job, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

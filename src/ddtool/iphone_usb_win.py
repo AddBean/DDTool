@@ -18,7 +18,7 @@ from PySide6.QtGui import QImage
 
 from ddtool.https_client import download_context
 from ddtool.mirror_components import decoder
-from ddtool.qt_protocol import QtSession
+from ddtool.qt_protocol import ASYN, PING, SYNC, QtSession
 from ddtool.resources import mirror_cache
 
 
@@ -366,14 +366,26 @@ def _log_descriptors(device):
                             alt.bInterfaceSubClass, alt.bInterfaceProtocol, alt.bNumEndpoints, endpoints)
 
 
+def _usb_error_text(error):
+    if not isinstance(error, bytes):
+        return ""
+    try:
+        return error.decode("utf-8")
+    except UnicodeDecodeError:
+        return error.decode("mbcs" if sys.platform == "win32" else "gb18030", errors="replace")
+
+
 class LibUsb0:
+    mode_requests = 0
+    switch_failures = 0
+
     pending = ""
     last_error = ""
 
     def trace(self, operation, result):
         if result is None or (isinstance(result, int) and result < 0):
             error = self.dll.usb_strerror() if hasattr(self.dll, "usb_strerror") else None
-            detail = error.decode(errors="replace") if isinstance(error, bytes) else ""
+            detail = _usb_error_text(error)
             self.last_error = f"{operation} rc={result} {detail}".strip()
             logger.warning("%s", self.last_error)
         else:
@@ -489,23 +501,30 @@ class LibUsb0:
 
 
 class UsbPipe:
-    def __init__(self, usb, handle, iface, in_ep, out_ep):
+    def __init__(self, usb, handle, iface, in_ep, out_ep, packet_size=512):
         self.usb = usb
         self.handle = handle
         self.iface = iface
         self.in_ep = in_ep
         self.out_ep = out_ep
         self.buffer = b""
+        self.packet_size = packet_size
+        self.first_packet = True
+        self.last_read = None
 
     def write(self, data):
         buf = usb_buffer(data)
         written = self.usb.dll.usb_bulk_write(self.handle, self.out_ep, buf, len(data), 2000)
+        if written != len(data) or data[4:8] == PING.to_bytes(4, "little"):
+            self.usb.trace(f"usb_bulk_write ep={self.out_ep:#04x} size={len(data)}", written)
         if written != len(data):
             raise RuntimeError("USB 写入失败")
 
     def read_packet(self, timeout=1000):
         while len(self.buffer) < 4:
-            chunk = self._read(65536, timeout)
+            # Ask for one endpoint packet during startup, before switching to
+            # larger video transfers. Preserve partial headers across timeouts.
+            chunk = self._read(self.packet_size if self.first_packet else 65536, timeout)
             if not chunk:
                 return None
             self.buffer += chunk
@@ -513,27 +532,35 @@ class UsbPipe:
         if not 8 <= length <= 16 * 1024 * 1024:
             raise RuntimeError("USB 画面长度异常")
         while len(self.buffer) < length:
-            chunk = self._read(max(65536, length - len(self.buffer)), timeout)
+            chunk = self._read(self.packet_size if self.first_packet else 65536, timeout)
             if not chunk:
                 return None
             self.buffer += chunk
         packet = self.buffer[:length]
         self.buffer = self.buffer[length:]
+        if self.first_packet:
+            logger.info("首包 length=%d header=%s", length, packet[:16].hex())
+            self.first_packet = False
         return packet[4:]
 
     def _read(self, size, timeout):
         buf = ctypes.create_string_buffer(size)
         got = self.usb.dll.usb_bulk_read(self.handle, self.in_ep, buf, size, timeout)
-        if got < 0:
+        self.last_read = got
+        self.usb.trace(f"usb_bulk_read ep={self.in_ep:#04x} size={size} timeout={timeout}ms "
+                       f"bytes={max(got, 0)} buffered={len(self.buffer)}", got)
+        if got <= 0:
             return b""
-        return buf.raw[:got]
+        chunk = buf.raw[:got]
+        if self.first_packet and len(self.buffer) < 16:
+            logger.info("首包片段 offset=%d hex=%s", len(self.buffer), chunk[:16 - len(self.buffer)].hex())
+        return chunk
 
     def close(self):
         try:
-            self.usb.dll.usb_release_interface(self.handle, self.iface)
-        except Exception:
-            pass
-        self.usb.dll.usb_close(self.handle)
+            self.usb.trace("usb_release_interface", self.usb.dll.usb_release_interface(self.handle, self.iface))
+        finally:
+            self.usb.trace("usb_close", self.usb.dll.usb_close(self.handle))
 
 
 def _select_qt_device(usb, devices):
@@ -578,8 +605,7 @@ def _active_configuration(usb, handle):
     return None
 
 
-def _ensure_qt_configuration(usb, handle, config_value):
-    active = _active_configuration(usb, handle)
+def _ensure_qt_configuration(usb, handle, config_value, active):
     if active == config_value:
         return True
     result = usb.set_config(handle, config_value)
@@ -610,6 +636,16 @@ def _claim_qt_interface(usb, handle, config_value, setting):
         raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
 
 
+def _enable_mode(usb, handle):
+    # A successful vendor request can reset the device asynchronously.
+    # Close this handle and poll fresh descriptors before any further switch.
+    if usb.mode_requests >= 2:
+        return
+    usb.mode_requests += 1
+    result = usb.screen_mode(handle, 2)
+    usb.pending += f"，0x52 返回 {result}"
+
+
 def _open_qt_pipe(usb):
     devices = usb.apple_devices()
     if not devices:
@@ -624,17 +660,28 @@ def _open_qt_pipe(usb):
     if qt is None:
         try:
             active = _active_configuration(usb, handle)
-            result = usb.screen_mode(handle, 2)
-            usb.pending = f"未发现 QuickTime 接口 FF/2A，当前配置={active}，0x52 返回 {result}"
+            usb.pending = f"未发现 QuickTime 接口 FF/2A，当前配置={active}"
+            _enable_mode(usb, handle)
         finally:
             usb.dll.usb_close(handle)
         return None
     config_value, setting = qt
-    usb.last_error = ""
-    usb.pending = f"无法切换至 QuickTime 配置 {config_value}"
+
     logger.info("选择 config=%d iface=%d", config_value, setting.bInterfaceNumber)
     try:
-        if not _ensure_qt_configuration(usb, handle, config_value):
+        active = _active_configuration(usb, handle)
+        if active is None and usb.mode_requests:
+            usb.pending = "模式切换后暂时无法读取活动配置"
+            usb.dll.usb_close(handle)
+            return None
+        if active != config_value and usb.switch_failures >= 2:
+            usb.dll.usb_close(handle)
+            return None
+        if not _ensure_qt_configuration(usb, handle, config_value, active):
+            usb.switch_failures += 1
+            usb.pending = f"无法切换至 QuickTime 配置 {config_value}，当前配置={active}"
+            if usb.switch_failures == 1:
+                _enable_mode(usb, handle)
             usb.dll.usb_close(handle)
             return None
         _claim_qt_interface(usb, handle, config_value, setting)
@@ -650,6 +697,7 @@ def _open_qt_pipe(usb):
             continue
         if endpoint.bEndpointAddress & 0x80:
             in_ep = endpoint.bEndpointAddress
+            packet_size = endpoint.wMaxPacketSize
         else:
             out_ep = endpoint.bEndpointAddress
     if in_ep is None or out_ep is None:
@@ -657,7 +705,7 @@ def _open_qt_pipe(usb):
         raise RuntimeError("未找到 USB 屏幕端点")
     for ep in (in_ep, out_ep):
         usb.trace(f"usb_clear_halt({ep:#04x})", usb.dll.usb_clear_halt(handle, ep))
-    return UsbPipe(usb, handle, setting.bInterfaceNumber, in_ep, out_ep)
+    return UsbPipe(usb, handle, setting.bInterfaceNumber, in_ep, out_ep, packet_size or 512)
 
 
 class H264Decoder:
@@ -730,7 +778,7 @@ def _run_windows(session, status, receive):
         else:
             status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
         logger.info("打开通道 attempt=%d", attempt + 1)
-        pipe = _wait_for_pipe(runtime, session.stop)
+        pipe = _wait_for_pipe(runtime, session.stop, reconnect=bool(attempt))
         if pipe is None:
             return
         if _stream(pipe, session.stop, status, receive, decoder_h264, attempt):
@@ -764,10 +812,43 @@ def _capture_lost(pipe):
         return True
 
 
-def _wait_for_pipe(runtime, stop):
+def _stable_device(usb, stop, deadline):
+    previous = None
+    matches = 0
+    while not stop.is_set() and time.monotonic() < deadline:
+        devices = usb.apple_devices()
+        sample = None
+        if devices:
+            device, qt = _select_qt_device(usb, devices)
+            handle = usb.dll.usb_open(device)
+            if handle:
+                try:
+                    active = _active_configuration(usb, handle)
+                    if active is not None:
+                        desc = device.contents.descriptor
+                        sample = (desc.idProduct, desc.bNumConfigurations, active, qt[0] if qt else None)
+                finally:
+                    usb.dll.usb_close(handle)
+        matches = matches + 1 if sample and sample == previous else 1
+        previous = sample
+        logger.info("关闭模式后重新枚举 sample=%s consecutive=%d", sample, matches)
+        # A stale QT configuration may still answer briefly after disable.
+        if sample and matches >= (5 if sample[2] == sample[3] else 3):
+            return True
+        if stop.wait(0.6):
+            return False
+    if not stop.is_set():
+        raise RuntimeError("关闭投屏后 USB 设备未恢复稳定，请重新插拔数据线")
+    return False
+
+
+def _wait_for_pipe(runtime, stop, reconnect=False):
     usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
     deadline = time.monotonic() + 20
+    if reconnect and not _stable_device(usb, stop, deadline):
+        return None
     while not stop.is_set():
+        requests = usb.mode_requests
         logger.info("重新枚举 USB 设备")
         pipe = _open_qt_pipe(usb)
         if pipe is not None:
@@ -779,7 +860,7 @@ def _wait_for_pipe(runtime, stop):
             if usb.last_error:
                 reason += "。最近错误 " + usb.last_error
             raise RuntimeError("无法启用 USB 屏幕，" + reason)
-        if stop.wait(0.6):
+        if stop.wait(2 if usb.mode_requests != requests else 0.6):
             return None
 
 
@@ -796,9 +877,12 @@ def _stream(pipe, stop, status, receive, decoder_h264, attempt):
                 break
             if payload is not None:
                 if not handshake:
-                    logger.info("收到首包 type=%r", payload[:4])
-                    handshake = True
-                    status("iPhone 已响应，等待首帧画面…")
+                    magic = int.from_bytes(payload[:4], "little")
+                    kind = {PING: "PING", SYNC: "SYNC", ASYN: "ASYN"}.get(magic)
+                    logger.info("握手解析 type=%s magic=%08X", kind, magic)
+                    if kind:
+                        handshake = True
+                        status("iPhone 已响应，等待首帧画面…")
                 replies, frames = protocol.handle(payload)
                 for reply in replies:
                     pipe.write(reply)
@@ -815,8 +899,12 @@ def _stream(pipe, stop, status, receive, decoder_h264, attempt):
                 if not list_apple_devices():
                     raise RuntimeError(LOST_PHONE)
                 raise RuntimeError("USB 连接已断开，请重新插拔数据线、解锁并确认信任这台电脑")
+            if payload is None and isinstance(pipe, UsbPipe) and pipe.last_read is not None and pipe.last_read < 0:
+                # Some driver errors return immediately. Avoid spinning on a stale pipe.
+                if stop.wait(0.05):
+                    break
             if deadline is not None and time.monotonic() >= deadline:
-                logger.warning("首帧超时 handshake=%s", handshake)
+                logger.warning("首帧超时 handshake=%s last_read=%s", handshake, getattr(pipe, "last_read", None))
                 if not attempt:
                     return False
                 if not list_apple_devices():

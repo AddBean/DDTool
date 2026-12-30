@@ -35,6 +35,11 @@ def check(old: Path, asset: Path, version: str) -> None:
         if windows:
             exe = target / "DDTool.exe"
             worker = target / "_internal/DDToolUpdater.exe"
+            legacy = "--legacy" in sys.argv
+            if legacy:
+                assert (worker.parent / "ddtool-version.txt").read_text().strip() == "1.25.9"
+            else:
+                (worker.parent / "stale.dll").touch()
         else:
             exe = target / "Contents/MacOS/DDTool"
             worker = target / "Contents/Frameworks/DDToolUpdater"
@@ -53,8 +58,14 @@ def check(old: Path, asset: Path, version: str) -> None:
                     if parent.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError("Old app did not start")
                     time.sleep(.1)
+                helper_env = env.copy()
+                if windows:
+                    # Simulate the Qt runtime hook in a frozen parent.
+                    helper_env["PATH"] = str(worker.parent) + os.pathsep + env["PATH"]
+                    helper_env["QT_PLUGIN_PATH"] = str(worker.parent / "PySide6/plugins")
+                    helper_env["QML2_IMPORT_PATH"] = str(worker.parent / "PySide6/qml")
                 helper = subprocess.Popen([job / worker.name, str(parent.pid), package, exe, "v" + version, digest],
-                                          cwd=job, env=env)
+                                          cwd=job, env=helper_env)
                 deadline = time.monotonic() + 180
                 while not (job / "ready").exists():
                     if helper.poll() is not None or time.monotonic() > deadline:
@@ -83,6 +94,16 @@ def check(old: Path, asset: Path, version: str) -> None:
                 if pid != parent.pid and str(pid).encode() == lock.read_bytes().splitlines()[0]:
                     os.kill(pid, signal.SIGTERM)
                     time.sleep(1)
+        if windows:
+            if not legacy:
+                assert (job / "verified.txt").exists()
+                assert not (worker.parent / "stale.dll").exists()
+                assert not list(target.glob(".ddtool-previous-*"))
+            assert "Verified " in (updates / "startup.log").read_text(encoding="utf-8")
+            marker = home / "reopen.txt"
+            subprocess.run([exe, "--ui-smoke-test"], cwd=home, check=True, timeout=60,
+                           env=dict(env, DDTOOL_UI_SMOKE_RESULT=str(marker)))
+            assert marker.read_text().strip() == "OK"
         print(f"Passed: {asset.name} -> {version}")
 
 
