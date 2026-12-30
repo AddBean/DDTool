@@ -342,6 +342,10 @@ class UsbSelectionTests(unittest.TestCase):
         self.dll = self.usb.dll = Mock()
         self.phone, self.mux = Mock(), Mock()
         for device in (self.phone, self.mux):
+            device.contents.descriptor.idVendor = 0x05AC
+            device.contents.descriptor.idProduct = 0x12A8
+            device.contents.descriptor.bNumConfigurations = 0
+            device.contents.config = None
             device.contents.descriptor.iSerialNumber = 1
             device.contents.descriptor.iProduct = 2
         self.strings = {
@@ -383,11 +387,40 @@ class UsbSelectionTests(unittest.TestCase):
                 self.usb.apple_devices.return_value = devices
                 with self.assertLogs(self.module.logger, level="INFO") as logs:
                     self.assertIsNone(self.module._open_qt_pipe(self.usb))
-                self.assertIn("去重=1", logs.output[0])
-                self.assertIn("***2345", logs.output[0])
+                self.assertIn("去重=1", str(logs.output))
+                self.assertIn("***2345", str(logs.output))
                 self.assertNotIn("ABC12345", str(logs.output).upper())
-                self.dll.usb_control_msg.assert_called_once_with(self.phone, 0x40, 0x52, 0, 2, None, 0, 1000)
+                self.dll.usb_control_msg.assert_called_with(self.phone, 0x40, 0x52, 0, 2, None, 0, 1000)
                 self.assertEqual(self.dll.usb_close.call_count, 3)
+
+    def test_descriptor_log_includes_alt_and_endpoints(self):
+        setting = self.qt[1]
+        setting.bInterfaceClass = 255
+        setting.bInterfaceSubClass = 42
+        setting.bInterfaceProtocol = 0
+        iface = Mock(num_altsetting=1, altsetting=[setting])
+        self.phone.contents.config = [Mock(bConfigurationValue=5, bNumInterfaces=1, interface=[iface])]
+        self.phone.contents.descriptor.bNumConfigurations = 1
+        with self.assertLogs(self.module.logger, level="INFO") as logs:
+            self.module._log_descriptors(self.phone)
+        for field in ("config=5", "iface=3 alt=0 class=FF/2A", "addr=0x81", "addr=0x02"):
+            self.assertIn(field, str(logs.output))
+
+    def test_mode_timeout_preserves_result_and_driver_error(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.dll.usb_strerror.return_value = b"invalid argument"
+        stop = Mock()
+        stop.is_set.return_value = False
+        for result, reason in [(0, "未发现 QuickTime 接口.*0x52 返回 0"), (-22, "rc=-22 invalid argument")]:
+            self.dll.usb_control_msg.side_effect = [0, result]
+            with self.subTest(result=result), patch.object(self.module, "LibUsb0", return_value=self.usb), \
+                    patch.object(self.module.time, "monotonic", side_effect=[0, 21]), \
+                    self.assertLogs(self.module.logger, level="INFO") as logs:
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.module._wait_for_pipe(Path("."), stop)
+                self.assertIn("PID=12A8", str(logs.output))
+                self.assertIn("index=0x02", str(logs.output))
+                self.dll.usb_close.assert_called_with(self.phone)
 
     def test_refresh_prefers_active_qt_interface(self):
         self.usb.apple_devices.side_effect = [[self.mux, self.phone], [self.phone, self.mux]]
