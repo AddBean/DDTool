@@ -261,7 +261,13 @@ def run(path: Path, key: str, serial="") -> str:
     if key == "apk":
         return install_apk(path, serial)
     if key in GRADLE:
-        args = [r".\gradlew.bat"] if os.name == "nt" else ["/bin/sh", "./gradlew"]
+        # Windows resolves the executable before applying cwd. Let cmd resolve
+        # the fixed wrapper name inside the project, keeping its path out of /c.
+        if os.name == "nt":
+            cmd = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+            args = [str(cmd), "/d", "/c", r".\gradlew.bat"]
+        else:
+            args = ["/bin/sh", "./gradlew"]
         output = command(args + [key, "--console=plain"], cwd=path, timeout=1800)
         return output[-3000:] if key == "signingReport" else LABELS[key] + "完成"
     if key == "verify":
