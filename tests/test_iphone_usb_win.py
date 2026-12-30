@@ -366,12 +366,14 @@ class UsbSelectionTests(unittest.TestCase):
         self.dll.usb_claim_interface.return_value = 0
         self.usb.apple_devices = Mock(return_value=[self.mux, self.phone])
         self.usb.qt_config = Mock(return_value=None)
+        self._report_active_configuration(4)
         self.qt = (5, Mock(bInterfaceNumber=3, bAlternateSetting=0, bNumEndpoints=2, endpoint=[
             Mock(bmAttributes=2, bEndpointAddress=0x81, wMaxPacketSize=512),
-            Mock(bmAttributes=2, bEndpointAddress=2),
+            Mock(bmAttributes=2, bEndpointAddress=2, wMaxPacketSize=512),
         ]))
 
     def test_single_device_opens_without_probe(self):
+        self._report_active_configuration(5)
         self.usb.apple_devices.return_value = [self.phone]
         self.usb.qt_config.return_value = self.qt
         pipe = self.module._open_qt_pipe(self.usb)
@@ -412,7 +414,7 @@ class UsbSelectionTests(unittest.TestCase):
         stop = Mock()
         stop.is_set.return_value = False
         for result, reason in [(0, "未发现 QuickTime 接口.*0x52 返回 0"), (-22, "rc=-22 invalid argument")]:
-            self.dll.usb_control_msg.side_effect = [0, result]
+            self.dll.usb_control_msg.side_effect = [1, result]
             with self.subTest(result=result), patch.object(self.module, "LibUsb0", return_value=self.usb), \
                     patch.object(self.module.time, "monotonic", side_effect=[0, 21]), \
                     self.assertLogs(self.module.logger, level="INFO") as logs:
@@ -468,7 +470,8 @@ class UsbSelectionTests(unittest.TestCase):
         chunks = iter([ping[:2], -116, ping[2:] + ping])
 
         def read(handle, ep, buf, size, timeout):
-            self.assertEqual((ep, size, timeout), (0x86, 512, 500))
+            self.assertEqual((ep, size), (0x86, 512))
+            self.assertTrue(0 < timeout <= 500)
             chunk = next(chunks)
             if isinstance(chunk, int):
                 return chunk
@@ -486,6 +489,45 @@ class UsbSelectionTests(unittest.TestCase):
         self.assertIn("rc=-116 读取超时", str(logs.output))
         self.assertIn(ping.hex(), str(logs.output))
         self.assertIn("bytes=2", str(logs.output))
+
+    def test_active_five_reads_live_interface_without_reenabling(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        config = bytes.fromhex("09 02 20 00 01 05 00 80 32 09 04 02 01 02 ff 2a ff 00 "
+                               "07 05 86 02 00 02 00 07 05 05 02 00 02 00")
+        device = bytes([18, 1]) + bytes(15) + bytes([4])
+
+        def control(handle, req_type, request, value, index, buf, length, timeout):
+            self.assertEqual(req_type, 0x80)
+            raw = b"\x05" if request == 8 else {0x100: device, 0x204: config}[value]
+            buf[:] = raw[:length]
+            return length
+
+        self.dll.usb_control_msg.side_effect = control
+        self.dll.usb_set_altinterface.return_value = 0
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.assertEqual((pipe.iface, pipe.in_ep, pipe.out_ep, pipe.packet_size), (2, 0x86, 5, 512))
+        self.dll.usb_set_altinterface.assert_called_once_with(self.phone, 1)
+        self.dll.usb_set_configuration.assert_not_called()
+        pipe.close()
+
+    def test_active_five_missing_interface_never_sends_enable(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self._report_active_configuration(5)
+        for _ in range(5):
+            self.assertIsNone(self.module._open_qt_pipe(self.usb))
+        self.assertEqual(self.usb.descriptor_probes, 3)
+        self.assertTrue(all(c.args[1] == 0x80 for c in self.dll.usb_control_msg.call_args_list))
+        self.dll.usb_claim_interface.assert_not_called()
+        self.assertEqual(self.dll.usb_close.call_count, 5)
+
+    def test_live_descriptor_rejects_invalid_or_one_way_interfaces(self):
+        raw = bytes.fromhex("09 02 20 00 01 05 00 80 32 09 04 02 00 02 ff 2a ff 00 "
+                            "07 05 86 02 00 02 00 07 05 05 02 00 02 00")
+        for offset, value in [(5, 4), (9, 0), (15, 0), (27, 0x85), (28, 3)]:
+            data = bytearray(raw)
+            data[offset] = value
+            self.assertIsNone(self.module._parse_active_qt(data, 5))
+        self.assertIsNone(self.module._parse_active_qt(raw[:-1], 5))
 
     def test_inactive_qt_reenables_once_and_bounds_configuration_calls(self):
         self.usb.apple_devices.return_value = [self.phone]
@@ -524,6 +566,76 @@ class UsbSelectionTests(unittest.TestCase):
         self.assertEqual(self.dll.usb_close.call_count, 5)
         self.dll.usb_claim_interface.assert_not_called()
         self.dll.usb_set_configuration.assert_not_called()
+
+    def test_cached_incomplete_alt_zero_does_not_hide_valid_alternate(self):
+        missing = Mock(bAlternateSetting=0, bNumEndpoints=0, endpoint=None,
+                       bInterfaceClass=255, bInterfaceSubClass=42)
+        valid = self.qt[1]
+        valid.bAlternateSetting = 1
+        valid.bInterfaceClass = 255
+        valid.bInterfaceSubClass = 42
+        iface = Mock(num_altsetting=2, altsetting=[missing, valid])
+        self.phone.contents.config = [Mock(bConfigurationValue=5, bNumInterfaces=1, interface=[iface])]
+        self.phone.contents.descriptor.bNumConfigurations = 1
+        lookup = self.module.LibUsb0.qt_config
+        self.assertEqual(lookup(self.usb, self.phone), (5, valid))
+        valid.endpoint[0].bEndpointAddress = 0x80
+        self.assertIsNone(lookup(self.usb, self.phone))
+
+    def test_switch_success_without_active_change_never_claims(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self.assertIsNone(self.module._open_qt_pipe(self.usb))
+        self.dll.usb_claim_interface.assert_not_called()
+        self.dll.usb_close.assert_called_once_with(self.phone)
+
+    def test_transient_open_and_configuration_failures_do_not_enable_mode(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.dll.usb_open.side_effect = [None, self.phone]
+        self.dll.usb_control_msg.side_effect = [-5]
+        for _ in range(2):
+            self.assertIsNone(self.module._open_qt_pipe(self.usb))
+        self.assertEqual(self.usb.mode_requests, 0)
+        self.dll.usb_close.assert_called_once_with(self.phone)
+
+    def test_alt_failure_releases_interface_before_close(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(5)
+        self.qt[1].bAlternateSetting = 1
+        self.dll.usb_set_altinterface.return_value = -22
+        with self.assertRaisesRegex(RuntimeError, "备用接口"):
+            self.module._open_qt_pipe(self.usb)
+        self.dll.usb_release_interface.assert_called_once_with(self.phone, 3)
+        self.dll.usb_close.assert_called_once_with(self.phone)
+
+    def test_capture_loss_after_first_frame_reconnects_and_closes_once(self):
+        pipe = self.module.UsbPipe(self.usb, self.phone, 3, 0x81, 2)
+        pipe.config_value = 5
+        pipe.read_packet = Mock(side_effect=[b"gnip", None, None, None, None])
+        stop = Mock()
+        stop.is_set.return_value = False
+        decoder = Mock()
+        decoder.decode.return_value = ["image"]
+        with patch.object(self.module, "QtSession") as session:
+            session.return_value.handle.return_value = ([], [b"video"])
+            self.assertFalse(self.module._stream(pipe, stop, Mock(), Mock(), decoder, 0))
+        pipe.close()
+        self.dll.usb_release_interface.assert_called_once_with(self.phone, 3)
+        self.dll.usb_close.assert_called_once_with(self.phone)
+
+    def test_short_fragment_loop_yields_to_cancellation(self):
+        pipe = self.module.UsbPipe(self.usb, self.phone, 3, 0x81, 2)
+        pipe._read = Mock(return_value=b"\x10")
+        with patch.object(self.module.time, "monotonic", side_effect=[0, 0.1, 0.2, 0.6]):
+            self.assertIsNone(pipe.read_packet(500))
+        self.assertEqual(pipe.buffer, b"\x10\x10")
+
+    def test_cancel_during_descriptor_probe_stops_control_transfers(self):
+        stop = Mock()
+        stop.is_set.side_effect = [False] + [True] * 16
+        self.assertIsNone(self.module._read_active_qt(self.usb, self.phone, 5, stop))
+        self.dll.usb_control_msg.assert_called_once()
 
     def test_already_active_qt_config_claims_without_switching(self):
         self.usb.apple_devices.return_value = [self.phone]
