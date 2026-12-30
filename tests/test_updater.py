@@ -53,6 +53,14 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse((self.runtime / "stale.dll").exists())
         self.assertFalse(list(self.target.glob(".ddtool-previous-*")))
 
+    def test_progress_covers_install_verification_and_restart(self):
+        staged = updater.stage_zip(self.package, self.root)
+        messages = []
+        (self.root / "started").touch()
+        with patch.object(updater, "launch"):
+            updater.install(self.package, self.exe, self.root, "v2.0.0", staged, messages.append)
+        self.assertEqual(messages, ["正在安装更新，请稍候…", "正在校验安装文件…", "正在启动新版本…"])
+
     def test_missing_or_corrupt_widgets_prevents_launch(self):
         staged = updater.stage_zip(self.package, self.root)
         dll = staged / "_internal/PySide6/Qt6Widgets.dll"

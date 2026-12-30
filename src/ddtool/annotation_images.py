@@ -5,9 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QIODevice, QUrl
 from PySide6.QtGui import QImage
 
-
-def group_key(row):
-    return row.get("group") or row["key"]
+from .annotation_model import group_key
 
 
 def original_path(folder, row):

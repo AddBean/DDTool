@@ -21,6 +21,21 @@ class IslandTests(unittest.TestCase):
         screen.safeAreaInsets.return_value.top = 0
         self.assertEqual(screen_metrics(screen), (-756, 96, 24))
 
+    def test_dock_and_menu_bar_edges_on_secondary_display(self):
+        from PySide6.QtCore import QPoint, QRect
+        from ddtool.island import on_screen_edge
+
+        screen = Mock()
+        screen.geometry.return_value = QRect(-1920, -250, 1920, 1080)
+        screen.availableGeometry.return_value = QRect(-1850, -217, 1780, 960)
+        for side, point in [
+            ("top", QPoint(-960, -217)), ("bottom", QPoint(-960, 742)),
+            ("left", QPoint(-1850, 262)), ("right", QPoint(-71, 262)),
+        ]:
+            with self.subTest(side=side):
+                self.assertTrue(on_screen_edge(screen, point, side))
+                self.assertFalse(on_screen_edge(screen, QPoint(-960, 262), side))
+
     def test_guard_uses_existing_session_and_allows_display_sleep(self):
         from ddtool.island import Island
         panel = Mock()
@@ -106,6 +121,47 @@ class IslandLayoutTests(unittest.TestCase):
             pending.extend(item.childItems())
         self.fail(f"Missing menu control: {name}")
 
+    def test_mac_edge_polling_after_notch_and_reentry(self):
+        import tempfile
+        from pathlib import Path
+        from PySide6.QtCore import QEvent, QPoint
+        from ddtool.island import Island
+        from ddtool.workbench import Workbench
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for module in ("config", "quick_actions", "workbench"):
+            self.enterContext(patch(f"ddtool.{module}.get_config_dir", return_value=directory))
+        bridge = Workbench()
+        menu = Island(SimpleNamespace(app=self.app, bridge=bridge, _rebuild_menu=Mock()))
+        try:
+            screen = self.app.primaryScreen()
+            with patch("ddtool.island.QCursor") as cursor:
+                for area in (screen.geometry(), screen.availableGeometry()):
+                    x, y = area.center().toTuple()
+                    for edge, point in [
+                        ("top", QPoint(x, area.top())), ("bottom", QPoint(x, area.bottom())),
+                        ("left", QPoint(area.left(), y)), ("right", QPoint(area.right(), y)),
+                    ]:
+                        with self.subTest(edge=edge, area=area):
+                            bridge.setIslandEdge("notch")
+                            bridge.setIslandEdge(edge)
+                            self.assertTrue(menu.poll.isActive())
+                            for _ in range(2):
+                                cursor.pos.return_value = point
+                                menu.edge()
+                                self.assertFalse(menu.panel.isVisible())
+                                menu.edge()
+                                self.assertTrue(menu.panel.isVisible())
+                                cursor.pos.return_value = menu.panel.geometry().center()
+                                menu.edge()
+                                menu.panel.dismiss()
+        finally:
+            menu.close()
+            self.app.sendPostedEvents(menu.engine, QEvent.DeferredDelete)
+            menu.deleteLater()
+            self.app.sendPostedEvents(menu, QEvent.DeferredDelete)
+            bridge.close()
+
     def test_mac_top_menu_centers_under_notch_without_border(self):
         import tempfile
         from pathlib import Path
@@ -134,6 +190,9 @@ class IslandLayoutTests(unittest.TestCase):
                 self.assertTrue(window.property("opened"))
                 self.assertEqual(window.y(), area.top())
                 self.assertAlmostEqual(window.x() + window.width() / 2, area.center().x(), delta=1)
+                from PySide6.QtCore import QPointF
+                tab = self._walk(window, "island-tab-0")
+                self.assertGreaterEqual(round(tab.mapToScene(QPointF()).y()), window.safeAreaMargins().top())
                 shell = self._walk(window, "islandShell")
                 from PySide6.QtQml import QQmlProperty
                 self.assertEqual(QQmlProperty(shell, "border.width").read(), 0)

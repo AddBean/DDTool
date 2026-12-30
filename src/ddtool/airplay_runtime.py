@@ -3,7 +3,6 @@ import hashlib
 import json
 import shutil
 import os
-from pathlib import Path
 import sys
 
 from ddtool.mirror_components import install

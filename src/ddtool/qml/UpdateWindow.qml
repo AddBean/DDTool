@@ -66,14 +66,14 @@ Window {
             }
         }
         Basic.ProgressBar {
-            visible: dialog.downloading
+            visible: dialog.downloading || info.phase === "prepare" || info.phase === "install"
             Layout.fillWidth: true
-            indeterminate: !info.total
+            indeterminate: !dialog.downloading || !info.total
             value: info.total ? info.received / info.total : 0
             palette.highlight: Theme.accent
         }
         Text {
-            visible: info.phase !== "success"
+            visible: info.phase !== "success" && !dialog.failed
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -83,13 +83,28 @@ Window {
                     + dialog.mb(info.received) + (info.total ? " / " + dialog.mb(info.total) : "")
                     + "    " + dialog.mb(info.speed) + "/s" : info.message
         }
+        Basic.ScrollView {
+            visible: dialog.failed
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(180, failure.implicitHeight)
+            clip: true
+            contentWidth: availableWidth
+            Text {
+                id: failure
+                width: dialog.width - 62
+                text: dialog.failed ? info.message : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.muted
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             visible: !info.busy || dialog.downloading
             WorkButton {
-                visible: dialog.failed
-                text: info.downloaded ? "手动安装" : "打开发布页"
-                onClicked: info.downloaded ? workbench.revealUpdate() : workbench.openReleasePage()
+                visible: dialog.failed && info.downloaded
+                text: "手动安装"
+                onClicked: workbench.revealUpdate()
             }
             Item { Layout.fillWidth: true }
             WorkButton {

@@ -591,6 +591,18 @@ class WorkbenchTests(unittest.TestCase):
             self.assertEqual(check.call_count, 2)
             self.assertEqual(prompts, [True, True])
 
+    def test_cancel_cleanup_failure_notifies_dialog(self):
+        self.bridge._update_phase = "download"
+        self.bridge._update_busy = True
+        self.bridge.cancelUpdate()
+        states = []
+        self.bridge.updateChanged.connect(lambda: states.append(self.bridge.updateState))
+        with patch.object(Path, "unlink", side_effect=PermissionError("文件被占用")):
+            self.bridge._receive_update("download", self.directory / "update.zip", "")
+        self.assertFalse(states[-1]["busy"])
+        self.assertEqual(states[-1]["phase"], "error")
+        self.assertIn("文件被占用", states[-1]["message"])
+
     def test_update_prompt_and_cancel(self):
         from ddtool.updates import Release
 

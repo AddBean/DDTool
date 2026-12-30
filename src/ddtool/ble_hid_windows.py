@@ -124,10 +124,8 @@ class WinHid(HidTarget):
         from winrt.windows.devices.bluetooth import BluetoothAdapter, BluetoothError
         from winrt.windows.devices.bluetooth.genericattributeprofile import (
             GattCharacteristicProperties,
-            GattLocalCharacteristicParameters,
             GattLocalDescriptorParameters,
             GattProtectionLevel,
-            GattServiceProvider,
             GattServiceProviderAdvertisingParameters,
         )
 

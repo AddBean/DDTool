@@ -5,7 +5,7 @@ from difflib import get_close_matches
 
 from jsonschema import Draft202012Validator
 
-from .mcp_tools import schema
+from .mcp_schema import schema
 
 
 MODULES = {

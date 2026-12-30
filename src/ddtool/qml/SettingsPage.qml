@@ -206,7 +206,6 @@ Item {
                     Text { Layout.fillWidth: true; text: workbench.updateState.message; textFormat: Text.PlainText; wrapMode: Text.Wrap; color: Theme.muted }
                     RowLayout {
                         WorkButton { text: "检查更新"; enabled: !workbench.updateState.busy; onClicked: workbench.checkUpdates() }
-                        WorkButton { text: "打开发布页"; onClicked: workbench.openReleasePage() }
                         WorkButton { text: "查看更新"; visible: workbench.updateState.available; enabled: !workbench.updateState.busy; onClicked: workbench.updatePrompt() }
                         WorkButton { text: "打开安装器"; visible: workbench.updateState.downloaded; onClicked: workbench.revealUpdate() }
                     }

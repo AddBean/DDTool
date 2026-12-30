@@ -83,5 +83,5 @@ class UpdateTests(unittest.TestCase):
         api_error = HTTPError(RELEASE_API, 403, "Forbidden", {}, None)
         with patch("ddtool.updates._open", return_value=page), \
                 patch("ddtool.updates._metadata", side_effect=api_error), \
-                self.assertRaisesRegex(ValueError, "手动下载"):
+                self.assertRaisesRegex(ValueError, "检查网络后重试"):
             find_release("1.9.0", asset_names("win32", "AMD64"))

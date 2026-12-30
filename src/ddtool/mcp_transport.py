@@ -15,7 +15,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
-from .mcp_tools import ImageContext
+from .mcp_schema import ImageContext
 
 
 class ToolServer(Server):

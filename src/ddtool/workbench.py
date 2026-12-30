@@ -19,7 +19,8 @@ from PySide6.QtCore import Property, QByteArray, QObject, QSettings, QStandardPa
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
-from ddtool.action_hierarchy import ActionHierarchy, builtin_group
+from ddtool import action_views
+from ddtool.action_hierarchy import ActionHierarchy
 from ddtool import tray_options, triggers
 from ddtool.event_monitor import EventMonitor
 from ddtool.config import (
@@ -159,27 +160,7 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def actionItems(self) -> list[dict]:
-        direct = {
-            preset.id: preset.command for preset in actions.DEFAULT_QUICK_ACTIONS
-            if preset.id in {
-                "preset-phone-screenshot", "preset-keep-awake", "preset-finder-macos",
-                "preset-downloads-macos", "preset-applications-macos", "preset-network-settings-macos",
-                "preset-activity-monitor", "preset-taskmgr",
-            }
-        }
-        return [
-            {
-                "direct": direct.get(action.id) == action.command,
-                "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
-                "menuPath": action.menu_path, "location": actions.action_full_path(action), "command": action.command,
-                "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
-                "hotkey": action.hotkey, "runOnStartup": action.run_on_startup, "schedule": action.schedule,
-                "events": list(action.events), "eventLabel": " · ".join(triggers.LABELS[e] for e in action.events),
-                "scheduleLabel": cron.describe(action.schedule) if action.schedule else "",
-                "preset": action.id.startswith("preset-"), "builtin": action.command.startswith("ddtool:"),
-            }
-            for action in self._actions
-        ]
+        return action_views.action_items(self._actions)
 
     def _hierarchy(self) -> ActionHierarchy:
         groups = self._settings.value("tree/groups", []) or []
@@ -190,27 +171,7 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def actionTree(self) -> list[dict]:
-        rows = [{"treeKey": "u:", "parentKey": "", "depth": 0, "key": "", "groupRow": True,
-                 "name": "自定义操作", "preset": False, "group": ""}]
-        items = {item["key"]: item for item in self.actionItems}
-        for key, parent, depth in self._hierarchy().walk():
-            item = items.get(key[2:]) if key.startswith("a:") else None
-            rows.append({**(item or {}), "treeKey": key, "parentKey": parent or "u:", "depth": depth + 1,
-                         "groupRow": item is None, **({"name": key.rsplit("/", 1)[-1] if "/" in key else key[2:],
-                         "key": "", "preset": False, "group": key[2:]} if item is None else {})})
-        rows.append({"treeKey": "b:", "parentKey": "", "depth": 0, "key": "", "groupRow": True,
-                     "name": "内置工具", "preset": True, "group": ""})
-        categories = {}
-        for item in items.values():
-            if item["preset"]:
-                categories.setdefault(builtin_group(item["key"]), []).append(item)
-        for name, entries in categories.items():
-            parent = f"b:{name}"
-            rows.append({"treeKey": parent, "parentKey": "b:", "depth": 1, "key": "", "groupRow": True,
-                         "name": name, "preset": True, "group": name})
-            rows.extend({**item, "treeKey": f"a:{item['key']}", "parentKey": parent, "depth": 2,
-                         "groupRow": False, "group": name} for item in entries)
-        return rows
+        return action_views.action_tree(self.actionItems, self._hierarchy())
 
     def _save_hierarchy(self, hierarchy: ActionHierarchy) -> None:
         keys = [key for key, _, _ in hierarchy.walk()]
@@ -280,10 +241,7 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def shellTargets(self) -> list[dict]:
-        return ([{"key": key, "label": label, "detail": detail} for key, (label, detail) in TARGETS.items()]
-                + [{"key": f"action:{action.id}", "label": action.name,
-                    "detail": builtin_group(action.id) if action.id.startswith("preset-") else action.menu_path or "自定义操作"}
-                   for action in self._actions])
+        return action_views.shell_targets(self._actions, TARGETS)
 
     @Slot(str, result=str)
     def toggleShellPin(self, key: str) -> str:
@@ -540,7 +498,7 @@ class Workbench(QObject):
         self._release = self._download = None
         self._progress = (0, 0, 0.0)
         if self.appVersion == "0.0.0":
-            self._update_message = "开发和 CI 测试版不参与正式版更新，请从 GitHub Releases 安装正式版。"
+            self._update_message = "开发和 CI 测试版不参与正式版更新。"
             self.updateChanged.emit()
             return
         self._start_update("check", updates.check_release)
@@ -572,10 +530,6 @@ class Workbench(QObject):
     def revealUpdate(self) -> None:
         self._open_installer()
 
-    @Slot()
-    def openReleasePage(self) -> None:
-        QDesktopServices.openUrl(QUrl(updates.RELEASE_PAGE))
-
     def _open_installer(self) -> bool:
         path = self._download
         if path is None or not Path(path).is_file():
@@ -592,7 +546,7 @@ class Workbench(QObject):
         self._update_busy = True
         self._update_phase = operation
         self._update_message = {"check": "正在查询 GitHub…", "download": "正在下载并校验安装包…",
-                                "prepare": "正在准备安装，完成后将自动重启…"}[operation]
+                                "prepare": "下载完成，正在准备安装。豆荚工具将暂时退出，安装后自动重启。"}[operation]
         self.updateChanged.emit()
 
         def run() -> None:
@@ -607,10 +561,14 @@ class Workbench(QObject):
     def _receive_update(self, operation: str, result, error: str) -> None:
         self._update_busy = False
         if operation == "download" and self._cancel_update.is_set():
-            if result:
-                result.unlink(missing_ok=True)
             self._update_phase = "offer"
             self._update_message = "下载已取消。"
+            if result:
+                try:
+                    result.unlink(missing_ok=True)
+                except OSError as exc:
+                    self._update_phase = "error"
+                    self._update_message = f"下载已取消，但无法删除安装包：{exc}"
         elif error:
             self._update_phase = "error"
             self._update_message = f"更新操作失败：{error}"

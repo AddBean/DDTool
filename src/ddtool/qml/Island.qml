@@ -39,7 +39,9 @@ Window {
     readonly property int horizontalWidth: 600
     property int triggerShift: 0
     readonly property int triggerOffset: 16 + rail.naturalStart + rail.pivot * rail.naturalStep
-    readonly property int headerY: edge === "top" ? rail.height : 0
+    property int safeTop: 0
+    readonly property int topInset: edge === "top" ? safeTop : 0
+    readonly property int headerY: edge === "top" ? topInset + rail.height : 0
     property real slide: 0
     NumberAnimation {
         id: reveal
@@ -79,7 +81,7 @@ Window {
     property bool expanded: false
     readonly property bool showingCommands: opened && page === 3
     readonly property int shadow: opened ? 16 : 0
-    readonly property int normalHeight: vertical ? 446 : touch ? 298 : bar + 246
+    readonly property int normalHeight: vertical ? 446 : touch ? 298 : bar + 246 + topInset
     readonly property int commandSpace: showingCommands && !horizontal ? 40 + searchHeight : 0
     readonly property int extra: showingCommands && expanded && !searching
         ? Math.max(0, Math.min(Screen.desktopAvailableHeight - normalHeight - commandSpace - 48,
@@ -797,7 +799,7 @@ Window {
             width: root.vertical ? root.railWidth : parent.width
             height: root.vertical ? parent.height : 48
             x: root.edge === "right" ? parent.width - width : 0
-            y: root.vertical || root.edge === "top" ? 0 : parent.height - height
+            y: root.vertical || root.edge === "top" ? root.topInset : parent.height - height
             readonly property int selected: Math.max(0, root.tabs.indexOf(root.page))
             // On small displays the window may hit a corner. Compress the rail
             // just enough to keep the requested tab under the trigger point.
