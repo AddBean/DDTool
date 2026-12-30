@@ -92,6 +92,8 @@ class Island(QObject):
         context.setContextProperty("island", self)
         context.setContextProperty("workbench", desktop.bridge)
         context.setContextProperty("mirrorView", desktop.bridge.mirror_view)
+        # A previous engine can leave unused QML type caches that hide Python slots.
+        self.engine.clearComponentCache()
         self.engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Island.qml")))
         self.panel = self.engine.rootObjects()[0]
         self.panel.setProperty("windows", self.windows)

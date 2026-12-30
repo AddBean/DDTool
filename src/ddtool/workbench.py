@@ -61,6 +61,8 @@ class Workbench(QObject):
     shellContextChanged = Signal()
     shellRunRequested = Signal(str, str)
     updateChanged = Signal()
+    updatePrompt = Signal()
+    _updateProgress = Signal(int, int, float)
     _updateResult = Signal(str, object, str)
     navigate = Signal(str)
     _reported = Signal(str, str)
@@ -114,6 +116,10 @@ class Workbench(QObject):
         self._update_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddtool-update")
         self._cancel_update = Event()
         self._updateResult.connect(self._receive_update, Qt.ConnectionType.QueuedConnection)
+        self._updateProgress.connect(self._receive_progress, Qt.ConnectionType.QueuedConnection)
+        self._update_phase = "idle"
+        self._progress = (0, 0, 0.0)
+        self._checked = False
         self._release = None
         self._download = None
         self._update_busy = False
@@ -444,8 +450,29 @@ class Workbench(QObject):
 
     @Property("QVariantMap", notify=updateChanged)
     def updateState(self) -> dict:
+        release = self._release
+        received, total, speed = self._progress
         return {"busy": self._update_busy, "message": self._update_message,
-                "available": self._release is not None, "downloaded": self._download is not None}
+                "available": release is not None, "downloaded": self._download is not None,
+                "phase": self._update_phase, "tag": release.tag if release else "",
+                "notes": release.notes if release else "", "received": received, "speed": speed,
+                "total": total or (release.size if release else 0) or 0}
+
+    @Slot(int, int, float)
+    def _receive_progress(self, received, total, speed):
+        if self._update_phase == "download":
+            self._progress = received, total, speed
+            self.updateChanged.emit()
+
+    def update_started(self):
+        directory = get_config_dir() / "updates"
+        updates.clean_jobs(directory)
+        if updates.acknowledge_start(directory, self.appVersion):
+            self._checked = True
+            self._update_phase = "success"
+            self._update_message = f"已成功更新至 v{self.appVersion.lstrip('v')}"
+            self.updateChanged.emit()
+            self.updatePrompt.emit()
 
     @Slot(bool)
     def setAutoUpdates(self, value: bool) -> None:
@@ -453,11 +480,16 @@ class Workbench(QObject):
         self.preferencesChanged.emit()
 
     def auto_check_updates(self) -> None:
-        if self.autoUpdates and getattr(sys, "frozen", False) and self.appVersion != "0.0.0":
+        if not self._checked and self.autoUpdates and getattr(sys, "frozen", False) and self.appVersion != "0.0.0":
             self.checkUpdates()
 
     @Slot()
     def checkUpdates(self) -> None:
+        if self._update_busy:
+            return
+        self._checked = True
+        self._release = self._download = None
+        self._progress = (0, 0, 0.0)
         if self.appVersion == "0.0.0":
             self._update_message = "开发和 CI 测试版不参与正式版更新，请从 GitHub Releases 安装正式版。"
             self.updateChanged.emit()
@@ -467,9 +499,25 @@ class Workbench(QObject):
     @Slot()
     def downloadUpdate(self) -> None:
         release = self._release
-        if release:
-            destination = get_config_dir() / "updates"
-            self._start_update("download", lambda: updates.download_release(release, destination, self._cancel_update.is_set))
+        if not release or self._update_busy:
+            return
+        self._cancel_update.clear()
+        self._progress = (0, 0, 0.0)
+
+        def download():
+            updates.check_location(Path(sys.executable).resolve())
+            return updates.download_release(release, get_config_dir() / "updates",
+                                            self._cancel_update.is_set, self._updateProgress.emit)
+
+        self._start_update("download", download)
+
+    @Slot()
+    def cancelUpdate(self):
+        if self._update_phase == "download":
+            self._cancel_update.set()
+            self._update_phase = "cancel"
+            self._update_message = "正在取消下载…"
+            self.updateChanged.emit()
 
     @Slot()
     def revealUpdate(self) -> None:
@@ -493,7 +541,9 @@ class Workbench(QObject):
         if self._update_busy:
             return
         self._update_busy = True
-        self._update_message = "正在查询 GitHub…" if operation == "check" else "正在下载并校验安装包…"
+        self._update_phase = operation
+        self._update_message = {"check": "正在查询 GitHub…", "download": "正在下载并校验安装包…",
+                                "prepare": "正在准备安装，完成后将自动重启…"}[operation]
         self.updateChanged.emit()
 
         def run() -> None:
@@ -507,22 +557,37 @@ class Workbench(QObject):
     @Slot(str, object, str)
     def _receive_update(self, operation: str, result, error: str) -> None:
         self._update_busy = False
-        if error:
+        if operation == "download" and self._cancel_update.is_set():
+            if result:
+                result.unlink(missing_ok=True)
+            self._update_phase = "offer"
+            self._update_message = "下载已取消。"
+        elif error:
+            self._update_phase = "error"
             self._update_message = f"更新操作失败：{error}"
         elif operation == "check":
             self._release = result
-            self._download = None
-            self._update_message = f"可更新至 {result.tag} · {result.name}" if result else "已是正式版最新版本"
-            if result:
-                self._record("info", f"发现 {result.tag}，可在设置中下载。")
-        else:
+            self._update_phase = "offer" if result else "idle"
+            self._update_message = f"可更新至 {result.tag}" if result else "已是正式版最新版本"
+        elif operation == "download":
             self._download = result
-            if self._open_installer():
-                self._update_message = "已下载并通过校验，已打开安装器。按提示完成安装后重启应用。"
-                self._record("info", "安装包已打开，请完成安装后重启豆荚工具。")
+            self._start_update("prepare", lambda: updates.prepare_install(result, self._release))
+            return
+        else:
+            try:
+                self._settings.sync()
+                (result / "install").touch()
+            except OSError as exc:
+                self._update_phase = "error"
+                self._update_message = f"无法启动安装：{exc}"
             else:
-                self._update_message = "已下载并通过校验，但未能自动打开安装器，可点「打开安装器」重试。"
+                self._update_phase = "install"
+                self._update_busy = True
+                self._update_message = "正在退出并安装更新…"
+                QTimer.singleShot(100, QGuiApplication.exit)
         self.updateChanged.emit()
+        if operation == "check" and result:
+            self.updatePrompt.emit()
 
     @Property(str, notify=powerChanged)
     def powerStatus(self) -> str:

@@ -33,7 +33,7 @@ for attempt in 1 2 3 4 5; do
     -volname "$volume_name" \
     -srcfolder "dist/豆荚工具.app" \
     -ov \
-    -format UDZO \
+    -format UDBZ \
     "$candidate"
   then
     mv -f "$candidate" "$dmg_path"

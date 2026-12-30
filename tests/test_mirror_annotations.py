@@ -49,6 +49,7 @@ class MirrorAnnotationInput(unittest.TestCase):
         ).items():
             self.engine.rootContext().setContextProperty(k, v)
         qml = Path(__file__).resolve().parents[1] / "src/ddtool/qml/Test.qml"
+        self.engine.clearComponentCache()
         self.engine.loadData(
             b"import QtQuick\nWindow { visible: true; width: 800; height: 640; MirrorPage { anchors.fill: parent } }",
             QUrl.fromLocalFile(str(qml)),

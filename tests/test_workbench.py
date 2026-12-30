@@ -21,6 +21,8 @@ class WorkbenchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        # Each test creates fresh context objects for the same QML files.
+        cls.enterClassContext(patch.dict(os.environ, QML_DISABLE_DISK_CACHE="1"))
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:
@@ -213,6 +215,7 @@ class WorkbenchTests(unittest.TestCase):
             self.skipTest("Uses the offscreen display geometry")
         menu = Island(SimpleNamespace(app=self.app, bridge=self.bridge, _rebuild_menu=Mock()))
         window = menu.panel
+        self.assertEqual(window.property("defaultPage"), 3)
         screen = self.app.primaryScreen()
         area = screen.geometry()
         center = area.center()
@@ -541,16 +544,61 @@ class WorkbenchTests(unittest.TestCase):
         self.assertFalse(self.bridge.latestError)
         self.assertIn("剪贴板", self.bridge.latest)
 
-    def test_download_update_opens_installer_after_checksum(self) -> None:
-        package = self.directory / "DDTool-macOS-arm64.pkg"
+    def test_download_hands_off_to_worker_and_keeps_manual_fallback(self) -> None:
+        package = self.directory / "DDTool-macOS-arm64.dmg"
         package.write_bytes(b"installer")
         with patch("ddtool.workbench.QDesktopServices.openUrl", return_value=True) as open_url:
-            self.bridge._receive_update("download", package, "")
+            with patch.object(self.bridge._update_executor, "submit") as start:
+                self.bridge._receive_update("download", package, "")
+                start.assert_called_once()
+                self.assertEqual(self.bridge.updateState["phase"], "prepare")
+            open_url.assert_not_called()
+            self.bridge._receive_update("prepare", None, "磁盘空间不足")
             self.bridge.revealUpdate()
-        self.assertEqual(open_url.call_count, 2)
-        self.assertEqual(open_url.call_args.args[0], QUrl.fromLocalFile(str(package)))
+        open_url.assert_called_once_with(QUrl.fromLocalFile(str(package)))
         self.assertTrue(self.bridge.updateState["downloaded"])
-        self.assertIn("已打开安装器", self.bridge.updateState["message"])
+        self.assertIn("磁盘空间不足", self.bridge.updateState["message"])
+
+    def test_auto_check_only_once_but_manual_check_reopens_prompt(self):
+        from ddtool.updates import Release
+
+        prompts = []
+        self.bridge.updatePrompt.connect(lambda: prompts.append(True))
+        release = Release("v2.0.0", "DDTool-Windows-x64.zip", 20, "f" * 64)
+        with patch("ddtool.workbench.sys.frozen", True, create=True), \
+                patch("ddtool.updates.current_version", return_value="1.0.0"), \
+                patch("ddtool.updates.check_release", return_value=release) as check:
+            self.bridge.setAutoUpdates(False)
+            self.bridge.auto_check_updates()
+            check.assert_not_called()
+            self.bridge.setAutoUpdates(True)
+            for action in (self.bridge.auto_check_updates, self.bridge.auto_check_updates, self.bridge.checkUpdates):
+                action()
+                limit = time.monotonic() + 2
+                while self.bridge.updateState["busy"] and time.monotonic() < limit:
+                    self.app.processEvents()
+                    time.sleep(.005)
+            self.assertEqual(check.call_count, 2)
+            self.assertEqual(prompts, [True, True])
+
+    def test_update_prompt_and_cancel(self):
+        from ddtool.updates import Release
+
+        prompts = []
+        self.bridge.updatePrompt.connect(lambda: prompts.append(True))
+        release = Release("v4.5.6", "DDTool-macOS-arm64.dmg", 100, "a" * 64, "修复问题")
+        self.bridge._receive_update("check", release, "")
+        self.assertEqual(prompts, [True])
+        self.assertEqual(self.bridge.updateState["notes"], release.notes)
+        self.bridge._update_phase = "download"
+        self.bridge._receive_progress(20, 100, 123)
+        self.assertEqual(self.bridge.updateState["received"], 20)
+        self.bridge.cancelUpdate()
+        self.bridge._receive_update("download", None, "cancelled")
+        self.assertEqual(self.bridge.updateState["phase"], "offer")
+        self.assertFalse(self.bridge.updateState["busy"])
+        self.bridge._receive_update("check", None, "")
+        self.assertEqual(prompts, [True])
 
     def test_system_shortcut_routes_only_to_configured_destinations(self) -> None:
         destinations = []

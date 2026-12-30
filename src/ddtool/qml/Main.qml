@@ -5,6 +5,7 @@ import QtQuick.Window
 
 Basic.ApplicationWindow {
     id: window
+    UpdateWindow {}
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
     readonly property bool windowsFrame: Qt.platform.os === "windows"

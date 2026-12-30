@@ -78,6 +78,8 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     engine.rootContext().setContextProperty("mirrorView", bridge.mirror_view)
     engine.rootContext().setContextProperty("mobile", bridge.mirror_view.manager)
     engine.rootContext().setContextProperty("gestures", bridge.mirror_view.gestures)
+    # A previous engine can leave unused QML type caches that hide Python slots.
+    engine.clearComponentCache()
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent / "qml" / "Main.qml")))
     roots = engine.rootObjects()
     if not roots or not isinstance(roots[0], QQuickWindow):
@@ -330,6 +332,7 @@ def main() -> int:
     desktop.bridge.mcp.start()
     app.aboutToQuit.connect(desktop.bridge.mcp.shutdown)
     app.aboutToQuit.connect(desktop.bridge.run_exit_actions)
+    QTimer.singleShot(0, desktop.bridge.update_started)
     QTimer.singleShot(2500, desktop.bridge.auto_check_updates)
     QTimer.singleShot(3000, desktop.bridge.run_startup_actions)
     try:
@@ -714,6 +717,16 @@ def ui_smoke_test() -> int:
             app.processEvents()
             QTest.qWait(300)
             window.grabWindow().save(snapshot)
+        from ddtool.updates import Release
+
+        window.hide()
+        bridge._receive_update("check", Release("v1.2.3", "test", 1024, "", "更新说明"), "")
+        app.processEvents()
+        update_window = window.findChild(QQuickWindow, "updateWindow")
+        if not update_window or not update_window.isVisible() or window.isVisible():
+            warnings.append("Update prompt is unavailable in tray mode.")
+        if update_window:
+            update_window.hide()
         _dispose_window(engine, window)
         bridge.close()
         marker = os.environ.get("DDTOOL_UI_SMOKE_RESULT")

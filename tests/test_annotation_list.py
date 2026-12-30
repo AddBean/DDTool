@@ -43,6 +43,7 @@ class AnnotationListTest(unittest.TestCase):
         self.engine.warnings.connect(lambda errors: self.warnings.extend(e.toString() for e in errors))
         self.engine.rootContext().setContextProperty("notes", self.store)
         qml = Path(__file__).resolve().parents[1] / "src/ddtool/qml/Test.qml"
+        self.engine.clearComponentCache()
         self.engine.loadData(b"""import QtQuick
             Window {
                 visible: true; width: 900; height: 700

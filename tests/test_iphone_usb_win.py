@@ -272,7 +272,7 @@ class UsbSelectionTests(unittest.TestCase):
         self.dll.usb_claim_interface.return_value = 0
         self.usb.apple_devices = Mock(return_value=[self.mux, self.phone])
         self.usb.qt_config = Mock(return_value=None)
-        self.qt = (5, Mock(bInterfaceNumber=3, bNumEndpoints=2, endpoint=[
+        self.qt = (5, Mock(bInterfaceNumber=3, bAlternateSetting=0, bNumEndpoints=2, endpoint=[
             Mock(bmAttributes=2, bEndpointAddress=0x81),
             Mock(bmAttributes=2, bEndpointAddress=2),
         ]))
@@ -328,3 +328,75 @@ class UsbSelectionTests(unittest.TestCase):
             self.module._open_qt_pipe(self.usb)
         self.dll.usb_close.assert_called_once_with(self.phone)
         self.dll.usb_control_msg.assert_not_called()
+
+    def _report_active_configuration(self, value):
+        def control(handle, req_type, request, wvalue, index, buf, length, timeout):
+            if (req_type, request, length) == (0x80, 0x08, 1) and buf is not None:
+                buf[0] = value
+                return 1
+            return 0
+
+        self.dll.usb_control_msg.side_effect = control
+
+    def test_already_active_qt_config_claims_without_switching(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(5)
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.dll.usb_set_configuration.assert_not_called()
+        self.dll.usb_claim_interface.assert_called_once_with(self.phone, 3)
+        self.assertEqual((pipe.in_ep, pipe.out_ep), (0x81, 2))
+        pipe.close()
+
+    def test_uninitialized_pipe_table_sets_configuration_then_claims(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(5)
+        self.dll.usb_claim_interface.side_effect = [-22, 0]
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.dll.usb_set_configuration.assert_called_once_with(self.phone, 5)
+        self.assertEqual(self.dll.usb_claim_interface.call_count, 2)
+        pipe.close()
+
+    def test_rejected_configuration_switch_still_claims_active_interface(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(5)
+        self.dll.usb_set_configuration.return_value = -22
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.dll.usb_claim_interface.assert_called_with(self.phone, 3)
+        self.assertEqual((pipe.in_ep, pipe.out_ep), (0x81, 2))
+        pipe.close()
+
+    def test_failed_switch_does_not_claim_inactive_qt_interface(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        self._report_active_configuration(1)
+        self.dll.usb_set_configuration.return_value = -22
+        self.assertIsNone(self.module._open_qt_pipe(self.usb))
+        self.dll.usb_claim_interface.assert_not_called()
+        self.dll.usb_close.assert_called_with(self.phone)
+
+    def test_control_set_configuration_recovers_rejected_switch(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        active = {"value": 1}
+
+        def control(handle, req_type, request, wvalue, index, buf, length, timeout):
+            if (req_type, request, length) == (0x80, 0x08, 1) and buf is not None:
+                buf[0] = active["value"]
+                return 1
+            if (req_type, request, wvalue) == (0x00, 0x09, 5):
+                active["value"] = 5
+                return 0
+            return 0
+
+        def set_configuration(handle, value):
+            return 0 if active["value"] == 5 else -22
+
+        self.dll.usb_control_msg.side_effect = control
+        self.dll.usb_set_configuration.side_effect = set_configuration
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.dll.usb_claim_interface.assert_called_with(self.phone, 3)
+        self.assertEqual((pipe.in_ep, pipe.out_ep), (0x81, 2))
+        pipe.close()

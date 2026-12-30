@@ -361,10 +361,12 @@ class LibUsb0:
         self.dll.usb_set_configuration.restype = ctypes.c_int
         self.dll.usb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.dll.usb_claim_interface.restype = ctypes.c_int
+        self.dll.usb_set_altinterface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.dll.usb_set_altinterface.restype = ctypes.c_int
         self.dll.usb_release_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.dll.usb_release_interface.restype = ctypes.c_int
         self.dll.usb_control_msg.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                             ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+                                             ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         self.dll.usb_control_msg.restype = ctypes.c_int
         self.dll.usb_bulk_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         self.dll.usb_bulk_read.restype = ctypes.c_int
@@ -426,7 +428,9 @@ class LibUsb0:
                 iface = config.interface[iface_index]
                 for alt in range(iface.num_altsetting):
                     setting = iface.altsetting[alt]
-                    if setting.bInterfaceClass == USB_CLASS_VENDOR and setting.bInterfaceSubClass == QT_SUBCLASS:
+                    if (setting.bInterfaceClass == USB_CLASS_VENDOR
+                            and setting.bInterfaceSubClass == QT_SUBCLASS
+                            and setting.bAlternateSetting == 0):
                         return config.bConfigurationValue, setting
         return None
 
@@ -511,6 +515,44 @@ def _select_qt_device(usb, devices):
     return device, qt
 
 
+def _active_configuration(usb, handle):
+    buf = ctypes.create_string_buffer(1)
+    if usb.dll.usb_control_msg(handle, 0x80, 0x08, 0, 0, buf, 1, 1000) == 1:
+        return buf.raw[0]
+    return None
+
+
+def _ensure_qt_configuration(usb, handle, config_value):
+    active = _active_configuration(usb, handle)
+    if active == config_value:
+        return True
+    result = usb.dll.usb_set_configuration(handle, config_value)
+    if result >= 0:
+        return True
+    # SET_CONFIGURATION can return -22 while the phone is already in the QT
+    # configuration. Claiming before that switch lands opens the wrong interface
+    # and the device never starts the QuickTime ping.
+    if _active_configuration(usb, handle) == config_value:
+        return True
+    usb.dll.usb_control_msg(handle, 0x00, 0x09, config_value, 0, None, 0, 1000)
+    if usb.dll.usb_set_configuration(handle, config_value) >= 0:
+        return True
+    return _active_configuration(usb, handle) == config_value
+
+
+def _claim_qt_interface(usb, handle, config_value, setting):
+    if usb.dll.usb_claim_interface(handle, setting.bInterfaceNumber) >= 0:
+        return
+    result = usb.dll.usb_set_configuration(handle, config_value)
+    if result < 0 and _active_configuration(usb, handle) != config_value:
+        raise RuntimeError(f"无法切换 iPhone USB 屏幕配置（{result}），请重新插拔数据线后重试")
+    if usb.dll.usb_claim_interface(handle, setting.bInterfaceNumber) < 0:
+        raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
+    alternate = setting.bAlternateSetting
+    if isinstance(alternate, int) and alternate and usb.dll.usb_set_altinterface(handle, alternate) < 0:
+        raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
+
+
 def _open_qt_pipe(usb):
     devices = usb.apple_devices()
     if not devices:
@@ -526,13 +568,16 @@ def _open_qt_pipe(usb):
             usb.dll.usb_close(handle)
         return None
     config_value, setting = qt
-    result = usb.dll.usb_set_configuration(handle, config_value)
-    if result < 0:
+    try:
+        if not _ensure_qt_configuration(usb, handle, config_value):
+            usb.dll.usb_close(handle)
+            return None
+        _claim_qt_interface(usb, handle, config_value, setting)
+        if _active_configuration(usb, handle) not in (None, config_value):
+            raise RuntimeError("无法切换 iPhone USB 屏幕配置，请重新插拔数据线后重试")
+    except Exception:
         usb.dll.usb_close(handle)
-        raise RuntimeError(f"无法切换 iPhone USB 屏幕配置（{result}），请重新插拔数据线后重试")
-    if usb.dll.usb_claim_interface(handle, setting.bInterfaceNumber) < 0:
-        usb.dll.usb_close(handle)
-        raise RuntimeError("无法占用 USB 屏幕接口，请重新插拔数据线后重试")
+        raise
     in_ep = out_ep = None
     for index in range(setting.bNumEndpoints):
         endpoint = setting.endpoint[index]

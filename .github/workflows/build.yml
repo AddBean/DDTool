@@ -120,6 +120,10 @@ jobs:
           }
           python scripts/check-package-launch.py (Join-Path $target 'DDTool.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Installed application failed to launch' }
+          python scripts/check-update.py dist/DDTool dist/DDTool-Windows-x64.zip "$env:DDTOOL_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'Portable upgrade failed' }
+          python scripts/check-update.py "$target" "$installer" "$env:DDTOOL_VERSION" --installed
+          if ($LASTEXITCODE -ne 0) { throw 'Installed upgrade failed' }
           $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           if ($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'DDTool.exe'))) { throw 'Uninstall failed' }
       - name: Smoke-test the macOS package
@@ -133,6 +137,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp 'dist/豆荚工具.dmg' 'dist/DDTool-macOS-arm64.dmg'
+          python scripts/check-update.py 'dist/豆荚工具.app' dist/DDTool-macOS-arm64.dmg "$DDTOOL_VERSION"
           pkgutil --payload-files 'dist/DDTool-macOS-arm64.pkg' > "$RUNNER_TEMP/ddtool-payload.txt"
           grep -q 'Contents/MacOS/DDTool' "$RUNNER_TEMP/ddtool-payload.txt"
       - uses: actions/upload-artifact@v6
@@ -152,6 +157,19 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      - name: Prepare update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md || : > notes.md
+          python - <<'PYTHON'
+          import json, pathlib
+          assets = pathlib.Path("release-assets")
+          info = {"notes": pathlib.Path("notes.md").read_text()[:4000],
+                  "sizes": {p.name: p.stat().st_size for p in assets.iterdir() if p.is_file()}}
+          (assets / "update.json").write_text(json.dumps(info, ensure_ascii=False))
+          PYTHON
       - name: Create SHA-256 checksums
         run: |
           find release-assets -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
@@ -162,4 +180,4 @@ jobs:
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" release-assets/* SHA256SUMS.txt --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
+          gh release create "$GITHUB_REF_NAME" release-assets/* SHA256SUMS.txt --verify-tag --notes-file notes.md --title "$GITHUB_REF_NAME" "${flags[@]}"

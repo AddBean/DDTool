@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+import sys
+import subprocess
 from pathlib import Path
 
 version_file = Path('build/ddtool-version.txt')
@@ -8,10 +10,16 @@ version_file.parent.mkdir(exist_ok=True)
 version_file.write_text(os.environ.get('DDTOOL_VERSION', '0.0.0'), encoding='utf-8')
 
 airplay = os.environ.get("DDTOOL_AIRPLAY_DIR")
+subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
+                "--add-data", str(Path("scripts/prepare-upgrade.ps1").resolve()) + ";.",
+                "--name", "DDToolUpdater", "--specpath", "build/helper",
+                "--workpath", "build/helper/work", "--distpath", "build/helper/dist",
+                str(Path("src/ddtool/updater.py").resolve())], check=True)
+
 a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
-    binaries=[],
+    binaries=[('build/helper/dist/DDToolUpdater.exe', '.')],
     datas=([(airplay, "airplay")] if airplay else []) + [('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
            ('assets/app.ico', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
     hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl',

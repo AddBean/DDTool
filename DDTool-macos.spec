@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
-import re
+import sys
 import subprocess
+import re
 
 subprocess.run(["bash", "scripts/build-iphone.sh", "build/iphone-usb"], check=True)
 from pathlib import Path
@@ -18,10 +19,15 @@ version_file.write_text(app_version, encoding='utf-8')
 airplay = os.environ.get("DDTOOL_AIRPLAY_DIR")
 airplay_data = [(airplay, "airplay")] if airplay else []
 
+subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
+                "--name", "DDToolUpdater", "--specpath", "build/helper",
+                "--workpath", "build/helper/work", "--distpath", "build/helper/dist",
+                str(Path("src/ddtool/updater.py").resolve())], check=True)
+
 a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
-    binaries=[('build/iphone-usb', '.')],
+    binaries=[('build/helper/dist/DDToolUpdater', '.'), ('build/iphone-usb', '.')],
     datas=airplay_data + [('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
