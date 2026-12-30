@@ -1,4 +1,5 @@
 """Read length-prefixed USB screen frames from the bundled macOS capture process."""
+import re
 import select
 import subprocess
 import sys
@@ -10,12 +11,95 @@ from PySide6.QtGui import QImage
 
 from ddtool.resources import app_base_dir
 
+_MAC_MOBILE = re.compile(r"iphone|ipad|apple mobile device", re.I)
+_IOREG_NAME = re.compile(r"^\s*\+-o\s+(.+?)\s+<class ")
+_IOREG_PROP = re.compile(r'^\s*"([^"]+)"\s+=\s+(.*)$')
+
 
 def decode_frame(data):
     image = QImage.fromData(data, "JPEG")
     if image.isNull():
         raise RuntimeError("USB 画面解码失败")
     return image
+
+
+def _mask_serial(serial):
+    serial = (serial or "").strip()
+    if len(serial) > 4:
+        return "***" + serial[-4:]
+    return serial or "USB"
+
+
+def _iphone_row(key, model, serial):
+    model = model or "iPhone"
+    return dict(key=key, model=model, label=f"{model} · {_mask_serial(serial)}")
+
+
+def parse_mac_usb(text):
+    rows = []
+    current = None
+
+    def finish():
+        if not current:
+            return
+        name = current.get("USB Product Name") or current.get("kUSBProductString") or current.get("name") or ""
+        if not _MAC_MOBILE.search(name):
+            return
+        serial = current.get("USB Serial Number") or current.get("kUSBSerialNumberString") or current.get("name")
+        model = "iPad" if "ipad" in name.casefold() else "iPhone"
+        rows.append(_iphone_row(serial, model, serial))
+
+    for line in text.splitlines():
+        named = _IOREG_NAME.match(line)
+        if named:
+            finish()
+            current = {"name": named.group(1).split("@", 1)[0]}
+            continue
+        if current is None:
+            continue
+        prop = _IOREG_PROP.match(line)
+        if not prop:
+            continue
+        value = prop.group(2).strip().strip('"')
+        current[prop.group(1)] = value
+    finish()
+    unique = []
+    seen = set()
+    for row in rows:
+        if row["key"] in seen:
+            continue
+        seen.add(row["key"])
+        unique.append(row)
+    return unique
+
+
+def windows_iphone_rows(devices):
+    rows = []
+    for instance_id in devices:
+        serial = str(instance_id).rsplit("\\", 1)[-1]
+        rows.append(_iphone_row(instance_id, "iPhone", serial))
+    return rows
+
+
+def iphone_status(rows):
+    if not rows:
+        return "未检测到 iPhone。请用数据线连接、解锁并信任这台电脑。", False
+    if len(rows) > 1:
+        return "请只连接一台 iPhone 或 iPad。", False
+    return f"{rows[0]['model']} · 已连接", True
+
+
+def list_iphones():
+    if sys.platform == "win32":
+        from ddtool.iphone_usb_win import list_apple_devices
+        return windows_iphone_rows(list_apple_devices())
+    if sys.platform != "darwin":
+        return []
+    try:
+        result = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-w0"], capture_output=True, timeout=4, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_mac_usb(result.stdout.decode(errors="replace"))
 
 
 class IPhoneUSB:

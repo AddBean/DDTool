@@ -239,8 +239,11 @@ class WorkbenchTests(unittest.TestCase):
                         pending.extend(item.childItems())
                     else:
                         self.fail("Default tab missing")
-                    local = item.mapFromScene(window.mapFromGlobal(point))
-                    self.assertTrue(item.contains(local), (edge, default, local))
+                    if edge in ("top", "bottom"):
+                        self.assertAlmostEqual(window.x() + window.width() / 2, area.center().x(), delta=1)
+                    else:
+                        local = item.mapFromScene(window.mapFromGlobal(point))
+                        self.assertTrue(item.contains(local), (edge, default, local))
                     window.dismiss()
                     window.hide()
         finally:
@@ -300,6 +303,10 @@ class WorkbenchTests(unittest.TestCase):
                 click_control("island-smart")
                 click_control("islandSearch")
                 self.assertEqual(window.height(), initial_height)
+                search = window.findChild(QObject, "islandSearchField")
+                self.assertIsNotNone(search)
+                self.assertGreaterEqual(search.property("height"), 36)
+                self.assertGreaterEqual(search.property("radius"), 16)
                 QTest.keyClick(window, Qt.Key_I)
                 QTest.keyClick(window, Qt.Key_P)
                 QTest.qWait(40)
@@ -341,6 +348,9 @@ class WorkbenchTests(unittest.TestCase):
                     self.assertTrue(panel.panel.isVisible())
                     self.assertEqual(panel.panel.width() < panel.panel.height(), edge != "bottom")
                     self.assertTrue(panel.panel.geometry().contains(point))
+                    if edge in ("top", "bottom"):
+                        self.assertAlmostEqual(
+                            panel.panel.x() + panel.panel.width() / 2, screen.center().x(), delta=1)
                     if edge == "left":
                         QTest.qWait(180)
                         click_control("island-tab-3")

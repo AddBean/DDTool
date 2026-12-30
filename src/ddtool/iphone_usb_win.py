@@ -645,6 +645,33 @@ def run_windows(session, status, receive):
             return
 
 
+LOST_PHONE = "点投屏后手机掉线，Apple Devices 现在看不到这台手机。请重新插拔数据线、解锁并确认信任这台电脑。"
+
+
+def _phone_listed(pipe):
+    finder = getattr(getattr(pipe, "usb", None), "apple_devices", None)
+    if not callable(finder):
+        return True
+    try:
+        devices = finder()
+    except Exception:
+        return False
+    if isinstance(devices, (list, tuple)):
+        return bool(devices)
+    return True
+
+
+def _capture_lost(pipe):
+    if not _phone_listed(pipe):
+        return True
+    if not isinstance(pipe, UsbPipe):
+        return False
+    try:
+        return _active_configuration(pipe.usb, pipe.handle) is None
+    except Exception:
+        return True
+
+
 def _wait_for_pipe(runtime, stop):
     usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
     deadline = time.monotonic() + 20
@@ -681,9 +708,19 @@ def _stream(pipe, stop, status, receive, decoder_h264, attempt):
                     for image in decoder_h264.decode(annexb):
                         receive(image)
                         deadline = None
+            elif not handshake and _capture_lost(pipe):
+                # Enabling the screen config resets the phone. The old handle
+                # then sits silent until the ping timeout unless we reopen.
+                if not attempt:
+                    return False
+                if not list_apple_devices():
+                    raise RuntimeError(LOST_PHONE)
+                raise RuntimeError("USB 连接已断开，请重新插拔数据线、解锁并确认信任这台电脑")
             if deadline is not None and time.monotonic() >= deadline:
                 if not attempt:
                     return False
+                if not list_apple_devices():
+                    raise RuntimeError(LOST_PHONE)
                 reason = "iPhone 已响应但未收到画面" if handshake else "USB 接口已打开但 iPhone 未响应"
                 raise RuntimeError(reason + "，请重新插拔数据线、解锁并信任电脑，或改用 AirPlay")
         for packet in protocol.shutdown():

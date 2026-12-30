@@ -80,6 +80,7 @@ class Workbench(QObject):
     dashboardChanged = Signal()
     phoneChanged = Signal()
     _phoneResult = Signal(str, str)
+    _iphoneResult = Signal(str, bool, object)
     _devices = Signal(object)
 
 
@@ -99,7 +100,12 @@ class Workbench(QObject):
         self._serial = ""
         self._connected = False
         self._checking = False
+        self._iphone = "正在检测 iPhone…"
+        self._iphone_connected = False
+        self._iphone_devices = []
+        self._checking_iphone = False
         self._phoneResult.connect(self._phone_result, Qt.QueuedConnection)
+        self._iphoneResult.connect(self._iphone_result, Qt.QueuedConnection)
         self._config = load_config()
         self._settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.Format.IniFormat)
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
@@ -1121,6 +1127,18 @@ class Workbench(QObject):
     def connected(self):
         return self._connected
 
+    @Property(str, notify=phoneChanged)
+    def iphoneStatus(self):
+        return self._iphone
+
+    @Property(bool, notify=phoneChanged)
+    def iphoneConnected(self):
+        return self._iphone_connected
+
+    @Property("QVariantList", notify=phoneChanged)
+    def iphoneDevices(self):
+        return self._iphone_devices
+
     @Property(bool, notify=phoneChanged)
     def mirroring(self):
         return self.mirror_view.active or (self.mirror.process is not None and self.mirror.process.poll() is None)
@@ -1133,6 +1151,12 @@ class Workbench(QObject):
     def _phone_result(self, message, serial):
         self._checking = False
         self._phone, self._serial, self._connected = message, serial, bool(serial)
+        self.phoneChanged.emit()
+
+    @Slot(str, bool, object)
+    def _iphone_result(self, message, connected, rows):
+        self._checking_iphone = False
+        self._iphone, self._iphone_connected, self._iphone_devices = message, bool(connected), list(rows or [])
         self.phoneChanged.emit()
 
     @Slot()
@@ -1164,6 +1188,22 @@ class Workbench(QObject):
             except (OSError, subprocess.SubprocessError) as exc:
                 self._devices.emit([])
                 self._phoneResult.emit(f"检测失败：{exc}", "")
+        self._executor.submit(probe)
+
+    @Slot()
+    def checkIPhone(self):
+        if self._checking_iphone:
+            return
+        self._checking_iphone = True
+
+        def probe():
+            from ddtool.iphone_usb import iphone_status, list_iphones
+            try:
+                rows = list_iphones()
+                message, connected = iphone_status(rows)
+                self._iphoneResult.emit(message, connected, rows)
+            except Exception as exc:
+                self._iphoneResult.emit(f"检测失败：{exc}", False, [])
         self._executor.submit(probe)
 
     @Slot(QUrl)

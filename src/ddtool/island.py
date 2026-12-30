@@ -28,8 +28,8 @@ def panel_origin(area, width, height, edge, anchor=None):
             y = max(area.top(), min(anchor, area.bottom() + 1 - height))
         x = area.left() if edge == "left" else area.right() + 1 - width
     else:
-        if anchor is not None:
-            x = max(area.left(), min(anchor, area.right() + 1 - width))
+        # Top and bottom menus stay centered on the display. Anchoring to the
+        # trigger would slide the whole panel sideways under the cursor.
         y = area.top() if edge == "top" else area.bottom() + 1 - height
     return x, y
 
@@ -165,14 +165,15 @@ class Island(QObject):
 
     def show_edge(self, screen, point):
         self.outside_ticks = 0
-        # Keep the initial tab aligned even when search or expansion resizes the panel.
+        # Left and right rails keep the default tab under the trigger after resize.
         axis = point.y() if self.side in ("left", "right") else point.x()
         self.anchor = axis - self.panel.property("triggerOffset")
         self.panel.setScreen(screen)
         self.panel.setProperty("opened", True)
         self.position()
         origin = self.panel.y() if self.side in ("left", "right") else self.panel.x()
-        self.panel.setProperty("triggerShift", self.anchor - origin)
+        shift = self.anchor - origin if self.side in ("left", "right") else 0
+        self.panel.setProperty("triggerShift", shift)
         self.panel.show()
         self.panel.raise_()
 
@@ -236,8 +237,12 @@ class Island(QObject):
         if self.poll.isActive():
             screen = self.panel.screen()
             if screen:
-                self.panel.setPosition(*panel_origin(screen.availableGeometry(), self.panel.width(),
-                                                     self.panel.height(), self.side, self.anchor))
+                # On Mac the top edge sits in the menu-bar/notch band so the
+                # open panel can meet the hardware cutout.
+                area = screen.geometry() if sys.platform == "darwin" and self.side == "top" else screen.availableGeometry()
+                anchor = self.anchor if self.side in ("left", "right") else None
+                self.panel.setPosition(*panel_origin(area, self.panel.width(),
+                                                     self.panel.height(), self.side, anchor))
             return
         if not hasattr(self, "screen"):
             return

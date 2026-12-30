@@ -78,3 +78,75 @@ class HotEdgeTests(unittest.TestCase):
             self.assertTrue(in_hot_edge(screen, point, edge))
             self.assertFalse(in_hot_edge(screen, screen.topLeft(), edge))
             self.assertEqual(panel_origin(area, 300, 400, edge), origin)
+
+    def test_top_and_bottom_stay_centered_even_with_trigger_anchor(self):
+        from ddtool.island import panel_origin
+        from PySide6.QtCore import QRect
+        area = QRect(0, 33, 1512, 858)
+        width, height = 632, 314
+        centered = area.left() + (area.width() - width) // 2
+        self.assertEqual(panel_origin(area, width, height, "top", anchor=40)[0], centered)
+        self.assertEqual(panel_origin(area, width, height, "bottom", anchor=1400)[0], centered)
+        self.assertEqual(panel_origin(area, width, height, "top")[0], centered)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class IslandLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _walk(self, window, name):
+        pending = [window.contentItem()]
+        while pending:
+            item = pending.pop()
+            if item.objectName() == name:
+                return item
+            pending.extend(item.childItems())
+        self.fail(f"Missing menu control: {name}")
+
+    def test_mac_top_menu_centers_under_notch_without_border(self):
+        import tempfile
+        from pathlib import Path
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtTest import QTest
+        from ddtool.island import Island
+        from ddtool.workbench import Workbench
+
+        directory = Path(tempfile.mkdtemp())
+        with patch("ddtool.config.get_config_dir", return_value=directory), \
+                patch("ddtool.quick_actions.get_config_dir", return_value=directory), \
+                patch("ddtool.workbench.get_config_dir", return_value=directory):
+            bridge = Workbench()
+            desktop = SimpleNamespace(app=self.app, bridge=bridge, _rebuild_menu=Mock(),
+                                      _run_tool=Mock(), show=Mock(), _icon=Mock())
+            menu = Island(desktop)
+            try:
+                bridge.setIslandEdge("top")
+                QTest.qWait(80)
+                screen = self.app.primaryScreen()
+                area = screen.geometry()
+                menu.show_edge(screen, QPoint(area.center().x(), area.top()))
+                menu.poll.stop()
+                QTest.qWait(280)
+                window = menu.panel
+                self.assertTrue(window.property("opened"))
+                self.assertEqual(window.y(), area.top())
+                self.assertAlmostEqual(window.x() + window.width() / 2, area.center().x(), delta=1)
+                shell = self._walk(window, "islandShell")
+                from PySide6.QtQml import QQmlProperty
+                self.assertEqual(QQmlProperty(shell, "border.width").read(), 0)
+                window.setProperty("page", 3)
+                window.setProperty("searching", True)
+                QTest.qWait(80)
+                field = self._walk(window, "islandSearchField")
+                self.assertGreaterEqual(field.property("height"), 36)
+                self.assertGreaterEqual(field.property("radius"), 16)
+                window.dismiss()
+            finally:
+                menu.close()
+                bridge.close()
+                self.app.sendPostedEvents(menu.engine, QEvent.DeferredDelete)
+                menu.deleteLater()
+                self.app.sendPostedEvents(menu, QEvent.DeferredDelete)

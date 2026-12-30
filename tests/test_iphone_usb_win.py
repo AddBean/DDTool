@@ -243,6 +243,96 @@ class UsbStreamTests(unittest.TestCase):
         receive.assert_called_once_with("image")
         pipe.close.assert_called_once()
 
+    def test_ping_wait_reconnects_when_phone_drops(self):
+        from ddtool import iphone_usb_win as usb
+        pipe, stop = Mock(), Mock()
+        reads = {"count": 0}
+
+        def read(_timeout=500):
+            reads["count"] += 1
+            if reads["count"] > 3:
+                stop.is_set.return_value = True
+            return None
+
+        stop.is_set.return_value = False
+        pipe.read_packet.side_effect = read
+        pipe.usb.apple_devices.return_value = []
+        with patch.object(usb.time, "monotonic", return_value=0):
+            self.assertFalse(usb._stream(pipe, stop, Mock(), Mock(), Mock(), 0))
+        self.assertLessEqual(reads["count"], 2)
+        pipe.close.assert_called_once()
+
+    def test_dropped_phone_reconnects_instead_of_waiting_for_ping(self):
+        from ddtool import iphone_usb_win as usb
+        session = Mock()
+        session.stop.is_set.return_value = session.stop.wait.return_value = False
+        dropped, recovered = Mock(), Mock()
+        dropped.read_packet.return_value = None
+        dropped.usb.apple_devices.return_value = []
+        recovered_reads = {"count": 0}
+
+        def recovered_read(_timeout=500):
+            recovered_reads["count"] += 1
+            if recovered_reads["count"] == 1:
+                return b"frame"
+            session.stop.is_set.return_value = True
+            return None
+
+        recovered.read_packet.side_effect = recovered_read
+        dropped_reads = {"count": 0}
+
+        def dropped_read(_timeout=500):
+            dropped_reads["count"] += 1
+            if dropped_reads["count"] > 4:
+                session.stop.is_set.return_value = True
+            return None
+
+        dropped.read_packet.side_effect = dropped_read
+        decode = Mock()
+        decode.decode.return_value = ["image"]
+        with patch.object(usb, "list_apple_devices", return_value=["phone"]), \
+             patch.object(usb, "ensure_libusb", return_value=Path(".")), \
+             patch.object(usb, "decoder", return_value=decode), \
+             patch.object(usb, "ensure_filter"), \
+             patch.object(usb, "H264Decoder", return_value=decode), \
+             patch.object(usb, "_wait_for_pipe", side_effect=[dropped, recovered]) as connect, \
+             patch.object(usb, "QtSession") as protocol, \
+             patch.object(usb.time, "monotonic", return_value=0):
+            protocol.return_value.handle.return_value = ([], [b"h264"])
+            usb.run_windows(session, Mock(), Mock())
+        self.assertEqual(connect.call_count, 2)
+        self.assertLessEqual(dropped_reads["count"], 2)
+        dropped.close.assert_called()
+        recovered.close.assert_called()
+
+    def test_timeout_asks_replug_when_pairing_service_lost_phone(self):
+        from ddtool import iphone_usb_win as usb
+        session, pipe = Mock(), Mock()
+        session.stop.is_set.return_value = session.stop.wait.return_value = False
+        reads = {"count": 0}
+
+        def read(_timeout=500):
+            reads["count"] += 1
+            if reads["count"] > 8:
+                session.stop.is_set.return_value = True
+            return None
+
+        pipe.read_packet.side_effect = read
+        pipe.usb.apple_devices.return_value = ["phone"]
+        seen = {"count": 0}
+
+        def listed():
+            seen["count"] += 1
+            return ["phone"] if seen["count"] == 1 else []
+
+        with patch.object(usb, "list_apple_devices", side_effect=listed), \
+             patch.object(usb, "ensure_libusb", return_value=Path(".")), \
+             patch.object(usb, "decoder"), patch.object(usb, "ensure_filter"), \
+             patch.object(usb, "_wait_for_pipe", return_value=pipe), \
+             patch.object(usb.time, "monotonic", side_effect=[0, 1, 14, 16, 29, 30, 31]):
+            with self.assertRaisesRegex(RuntimeError, "Apple Devices"):
+                usb.run_windows(session, Mock(), Mock())
+
 
 class UsbSelectionTests(unittest.TestCase):
     def setUp(self):

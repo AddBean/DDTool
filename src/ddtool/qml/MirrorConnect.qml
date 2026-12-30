@@ -9,13 +9,14 @@ Basic.ScrollView {
     property bool wireless: false
     readonly property bool chosen: mirrorView.selected >= 0
     property bool apple: false
+    onAppleChanged: root.apple ? workbench.checkIPhone() : workbench.checkPhone()
     readonly property bool available: !workbench.busy && !workbench.mirroring && !mirrorView.recording
     clip: true
     contentWidth: availableWidth
     Timer {
         interval: 5000; repeat: true; triggeredOnStart: true
-        running: root.visible && root.Window.window && root.Window.window.visible && !root.apple
-        onTriggered: workbench.checkPhone()
+        running: root.visible && root.Window.window && root.Window.window.visible
+        onTriggered: root.apple ? workbench.checkIPhone() : workbench.checkPhone()
     }
     Prompt {
         id: remove
@@ -51,10 +52,9 @@ Basic.ScrollView {
             }
         }
         RowLayout {
-            visible: !root.apple
             spacing: 6
             Repeater {
-                model: ["USB 连接", "无线连接"]
+                model: root.apple ? [] : ["USB 连接", "无线连接"]
                 WorkButton {
                     required property int index
                     required property string modelData
@@ -66,9 +66,8 @@ Basic.ScrollView {
             }
             Item { Layout.fillWidth: true }
             WorkButton {
-                visible: !root.apple
                 iconName: "refresh"; text: "刷新设备"; quiet: true
-                onClicked: workbench.checkPhone()
+                onClicked: root.apple ? workbench.checkIPhone() : workbench.checkPhone()
             }
         }
         Choice {
@@ -78,6 +77,13 @@ Basic.ScrollView {
             currentIndex: mirrorView.selected
             displayText: currentIndex < 0 ? "请选择要镜像的手机" : currentText
             onActivated: i => mirrorView.selectDevice(i)
+        }
+        Choice {
+            visible: root.apple && workbench.iphoneDevices.length > 1
+            Layout.fillWidth: true
+            model: workbench.iphoneDevices
+            currentIndex: 0
+            displayText: "请只连接一台 iPhone 或 iPad"
         }
         Rectangle {
             Layout.fillWidth: true
@@ -121,18 +127,26 @@ Basic.ScrollView {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - 246; spacing: 10
                 RowLayout {
-                    Rectangle { width: 8; height: 8; radius: 4; color: !root.apple && root.chosen ? Theme.accent : Theme.muted }
+                    Rectangle {
+                        width: 8; height: 8; radius: 4
+                        color: (root.apple ? workbench.iphoneConnected : root.chosen) ? Theme.accent : Theme.muted
+                    }
                     Text {
+                        objectName: "iphoneConnectStatus"
                         color: Theme.accent; font.pixelSize: 12; font.weight: Font.DemiBold
-                        text: root.wired ? "USB  ·  测试版" : root.apple ? "AirPlay  ·  测试版" : root.chosen ? "Android  ·  " + workbench.phoneTransport + "已连接" : "Android  ·  等待连接"
+                        text: root.wired ? (workbench.iphoneConnected ? "USB  ·  已连接" : "USB  ·  等待连接")
+                              : root.apple ? "AirPlay  ·  测试版"
+                              : root.chosen ? "Android  ·  " + workbench.phoneTransport + "已连接" : "Android  ·  等待连接"
                     }
                 }
                 Heading {
                     font.pixelSize: 22; maximumLineCount: 2; elide: Text.ElideRight
-                    text: root.apple ? "iPhone 屏幕镜像" : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.wireless ? "无线连接手机" : "通过 USB 连接手机"
+                    text: root.apple ? (workbench.iphoneDevices.length === 1 ? workbench.iphoneDevices[0].model : "iPhone 屏幕镜像")
+                          : root.chosen ? mirrorView.devices[mirrorView.selected]?.model || "Android" : root.wireless ? "无线连接手机" : "通过 USB 连接手机"
                 }
                 Note {
-                    text: root.wired ? "数据线传输画面，蓝牙操控。请保持手机解锁。" : root.apple ? "AirPlay 支持观看、标注和点击反控。" + mirrorView.airplayDescription :
+                    objectName: "iphoneConnectDetail"
+                    text: root.wired ? workbench.iphoneStatus : root.apple ? "AirPlay 支持观看、标注和点击反控。" + mirrorView.airplayDescription :
                           root.chosen ? "支持鼠标操作、键盘输入和文件传输。" :
                           root.wireless ? "在同一网络下，使用手机的无线调试功能。" : mirrorView.devices.length > 1 ? "请在上方选择目标手机。" : workbench.phoneStatus
                 }

@@ -58,7 +58,7 @@ Window {
     property bool searching: false
     readonly property var sortKeys: ["smart", "recent", "name", "manual"]
     readonly property var sortNames: ["推荐", "最近", "名称", "手动"]
-    readonly property int searchHeight: searching ? 42 : 0
+    readonly property int searchHeight: searching ? 46 : 0
     readonly property var glyphs: ({
         "phone-screenshot":"camera", "keep-awake":"shield", "postpone-lock":"clock",
         "lock-now":"lock", "finder":"folder", "downloads":"download", "applications":"library",
@@ -325,6 +325,7 @@ Window {
     }
     Rectangle {
         id: shell
+        objectName: "islandShell"
         opacity: retract.running ? 1 - root.slide / 18 : 1
         transform: Translate {
             x: root.edge === "left" ? -root.slide : root.edge === "right" ? root.slide : 0
@@ -335,10 +336,10 @@ Window {
         width: root.vertical ? 366 : root.width - 2 * root.shadow
         height: root.height - (root.vertical || root.touch ? 2 : 1) * root.shadow
         color: root.touch || root.edgeMenu ? root.base : "black"
-        // Keep the closed notch seamless and give the open black panel a subtle silhouette.
-        border.width: 1
-        border.color: root.black ? (root.opened ? "#30ffffff" : "transparent")
-                                 : (root.edgeMenu || root.touch ? root.line : "transparent")
+        // Edge and notch panels sit flush with the display, so a hairline would
+        // separate them from the Mac cutout and the screen edge.
+        border.width: root.touch ? 1 : 0
+        border.color: root.touch ? root.line : "transparent"
         radius: root.opened ? 30 : root.touch ? 24 : 12
         topLeftRadius: root.touch || root.edge === "bottom" || root.edge === "right" ? radius : 0
         topRightRadius: root.touch || root.edge === "bottom" || root.edge === "left" ? radius : 0
@@ -479,19 +480,51 @@ Window {
             }
         }
         Rectangle {
+            id: searchField
+            objectName: "islandSearchField"
             visible: root.searching
-            x: body.x + 4
-            y: header.y + root.bar
-            width: body.width - 8; height: 34; radius: 10
-            color: root.hover
-            Icon { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "search"; tint: root.muted; size: 16 }
+            x: body.x
+            y: header.y + root.bar + 3
+            width: body.width; height: 38; radius: 19
+            color: query.activeFocus ? (root.light ? "#ffffff" : root.pine ? "#1b4639" : "#1c1c1e") : root.hover
+            border.width: 1
+            border.color: query.activeFocus ? root.accent : root.line
+            Behavior on color { ColorAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: 120 } }
+            Icon {
+                x: 14; anchors.verticalCenter: parent.verticalCenter
+                name: "search"; size: 16
+                tint: query.activeFocus ? root.accent : root.muted
+            }
             TextInput {
                 id: query
                 objectName: "islandQuery"
-                x: 36; width: parent.width - 46; anchors.verticalCenter: parent.verticalCenter
-                clip: true; color: root.ink; font.pixelSize: 14
+                x: 40
+                width: parent.width - (query.text ? 76 : 54)
+                height: parent.height
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                color: root.ink
+                font.pixelSize: 14
+                selectByMouse: true
+                selectionColor: root.wash
+                selectedTextColor: root.ink
                 Keys.onEscapePressed: root.searching = false
-                Text { visible: !query.text && !query.preeditText; text: "搜索快捷指令…"; color: root.muted; font: query.font }
+                Text {
+                    visible: !query.text && !query.preeditText
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "搜索快捷指令…"
+                    color: root.muted
+                    font: query.font
+                }
+            }
+            Tile {
+                visible: !!query.text
+                anchors.right: parent.right; anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                width: 30; height: 30
+                compact: true; headerButton: true; glyph: "x"
+                onClicked: query.clear()
             }
         }
         Item {
