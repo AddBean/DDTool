@@ -242,3 +242,89 @@ class UsbStreamTests(unittest.TestCase):
             self.assertTrue(usb._stream(pipe, stop, Mock(), receive, decode, 0))
         receive.assert_called_once_with("image")
         pipe.close.assert_called_once()
+
+
+class UsbSelectionTests(unittest.TestCase):
+    def setUp(self):
+        from ddtool import iphone_usb_win as usb
+        self.module = usb
+        self.usb = usb.LibUsb0.__new__(usb.LibUsb0)
+        self.dll = self.usb.dll = Mock()
+        self.phone, self.mux = Mock(), Mock()
+        for device in (self.phone, self.mux):
+            device.contents.descriptor.iSerialNumber = 1
+            device.contents.descriptor.iProduct = 2
+        self.strings = {
+            self.phone: [b" abc12345 ", b"iPhone"],
+            self.mux: [b"ABC12345", b"Apple USB Multiplexor"],
+        }
+
+        def read(handle, index, buf, size):
+            data = self.strings[handle][index - 1]
+            if data is None:
+                return -1
+            buf.value = data
+            return len(data)
+
+        self.dll.usb_get_string_simple.side_effect = read
+        self.dll.usb_open.side_effect = lambda device: device
+        self.dll.usb_set_configuration.return_value = 0
+        self.dll.usb_claim_interface.return_value = 0
+        self.usb.apple_devices = Mock(return_value=[self.mux, self.phone])
+        self.usb.qt_config = Mock(return_value=None)
+        self.qt = (5, Mock(bInterfaceNumber=3, bNumEndpoints=2, endpoint=[
+            Mock(bmAttributes=2, bEndpointAddress=0x81),
+            Mock(bmAttributes=2, bEndpointAddress=2),
+        ]))
+
+    def test_single_device_opens_without_probe(self):
+        self.usb.apple_devices.return_value = [self.phone]
+        self.usb.qt_config.return_value = self.qt
+        pipe = self.module._open_qt_pipe(self.usb)
+        self.assertIs(pipe.handle, self.phone)
+        self.dll.usb_get_string_simple.assert_not_called()
+        pipe.close()
+        self.dll.usb_close.assert_called_once_with(self.phone)
+
+    def test_enable_parent_in_either_order(self):
+        for devices in ([self.phone, self.mux], [self.mux, self.phone]):
+            with self.subTest(first=devices[0]):
+                self.dll.reset_mock()
+                self.usb.apple_devices.return_value = devices
+                with self.assertLogs(self.module.logger, level="INFO") as logs:
+                    self.assertIsNone(self.module._open_qt_pipe(self.usb))
+                self.assertIn("去重=1", logs.output[0])
+                self.assertIn("***2345", logs.output[0])
+                self.assertNotIn("ABC12345", str(logs.output).upper())
+                self.dll.usb_control_msg.assert_called_once_with(self.phone, 0x40, 0x52, 0, 2, None, 0, 1000)
+                self.assertEqual(self.dll.usb_close.call_count, 3)
+
+    def test_refresh_prefers_active_qt_interface(self):
+        self.usb.apple_devices.side_effect = [[self.mux, self.phone], [self.phone, self.mux]]
+        self.usb.qt_config.side_effect = [None, None, None, self.qt]
+        stop = Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        with patch.object(self.module, "LibUsb0", return_value=self.usb):
+            pipe = self.module._wait_for_pipe(Path("."), stop)
+        self.dll.usb_claim_interface.assert_called_once_with(self.mux, 3)
+        self.assertEqual((pipe.in_ep, pipe.out_ep), (0x81, 2))
+        pipe.close()
+        self.assertEqual(self.dll.usb_close.call_count, 6)
+
+    def test_distinct_or_unknown_serial_never_merges(self):
+        self.strings[self.mux][1] = b"iPhone"
+        for serial in (b"ABC99999", None, b"", b"  ", b"ABC?2345"):
+            with self.subTest(serial=serial):
+                self.dll.reset_mock()
+                self.strings[self.mux][0] = serial
+                with self.assertRaisesRegex(RuntimeError, "只连接一台"):
+                    self.module._open_qt_pipe(self.usb)
+                self.assertEqual(self.dll.usb_close.call_count, 2)
+                self.dll.usb_control_msg.assert_not_called()
+
+    def test_failed_probe_keeps_unknown_device_separate(self):
+        self.dll.usb_open.side_effect = [None, self.phone]
+        with self.assertRaisesRegex(RuntimeError, "只连接一台"):
+            self.module._open_qt_pipe(self.usb)
+        self.dll.usb_close.assert_called_once_with(self.phone)
+        self.dll.usb_control_msg.assert_not_called()

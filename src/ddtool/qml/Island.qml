@@ -34,7 +34,26 @@ Window {
     readonly property color line: light ? "#1706283e" : "#13ffffff"
     readonly property var tabs: windows ? [0,3,4,5] : [0,3,1,2,5]
     readonly property bool horizontal: !touch && !vertical
-    readonly property int bar: touch ? 48 : opened && horizontal ? Math.max(52, cutHeight) : cutHeight
+    readonly property int railWidth: 68
+    readonly property int defaultPage: workbench.islandDefault === "commands" ? 3 : 0
+    readonly property int horizontalWidth: 600
+    property int triggerShift: 0
+    readonly property int triggerOffset: 16 + rail.naturalStart + rail.pivot * rail.naturalStep
+    readonly property int headerY: edge === "top" ? rail.height : 0
+    property real slide: 0
+    NumberAnimation {
+        id: reveal
+        target: root; property: "slide"; from: 18; to: 0
+        duration: 220; easing.type: Easing.OutCubic
+    }
+    onOpenedChanged: {
+        if (opened && mode === "local") {
+            if (edgeMenu) reveal.restart()
+            page = defaultPage
+            commands.positionViewAtBeginning()
+        }
+    }
+    readonly property int bar: vertical ? 60 : touch ? 48 : opened && horizontal ? Math.max(52, cutHeight) : cutHeight
     property bool sorting: false
     property bool searching: false
     readonly property var sortKeys: ["smart", "recent", "name", "manual"]
@@ -60,17 +79,34 @@ Window {
     property bool expanded: false
     readonly property bool showingCommands: opened && page === 3
     readonly property int shadow: opened ? 16 : 0
-    readonly property int normalHeight: vertical ? 422 : touch ? 298 : bar + 246
+    readonly property int normalHeight: vertical ? 446 : touch ? 298 : bar + 246
     readonly property int commandSpace: showingCommands && !horizontal ? 40 + searchHeight : 0
     readonly property int extra: showingCommands && expanded && !searching
         ? Math.max(0, Math.min(Screen.desktopAvailableHeight - normalHeight - commandSpace - 48,
                               Math.ceil(commands.contentHeight - commands.baseHeight), 354)) : 0
-    width: (vertical ? 362 : touch ? (opened ? 352 : 54) : (opened ? 600 : narrow)) + (vertical ? 1 : 2) * shadow
+    width: (vertical ? 366 : touch ? (opened ? 352 : 54) : (opened ? horizontalWidth : narrow)) + (vertical ? 1 : 2) * shadow
     height: opened ? normalHeight + commandSpace + extra + (vertical || touch ? 2 : 1) * shadow
                    : touch ? 64 : bar
     onPageChanged: { expanded = false; sorting = false; searching = false }
 
+    NumberAnimation {
+        id: retract
+        target: root; property: "slide"; to: 18; duration: 120; easing.type: Easing.InCubic
+        onFinished: root.dismiss()
+    }
+    function autoHide() {
+        if (!retract.running) retract.start()
+    }
+    function cancelHide() {
+        if (retract.running) {
+            retract.stop()
+            slide = 0
+        }
+    }
     function dismiss() {
+        retract.stop()
+        reveal.stop()
+        slide = 0
         feedback.visible = false
         expanded = false
         opened = false
@@ -148,7 +184,7 @@ Window {
         property bool headerButton: false
         property bool lit: false
         property bool compact: false
-        readonly property bool wide: root.horizontal && !compact
+        readonly property bool wide: !root.touch && !compact
         signal clicked()
         radius: compact ? 11 : 18
         color: hit.containsMouse ? (headerButton && !root.edgeMenu && !root.touch ? "#303033" : root.hover) : compact ? "transparent" : root.card
@@ -158,33 +194,57 @@ Window {
         Behavior on scale { NumberAnimation { duration: 90 } }
         Row {
             visible: tile.wide
-            x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 15
-            Icon {
+            x: root.vertical ? 3 : 16; anchors.verticalCenter: parent.verticalCenter; spacing: 13
+            Item {
                 anchors.verticalCenter: parent.verticalCenter
-                name: tile.glyph; size: 24; tint: tile.lit ? root.accent : root.ink
+                width: tile.glyph === "smartphone" ? 40 : 26
+                height: 54
+                Icon {
+                    anchors.centerIn: parent
+                    name: tile.glyph === "smartphone" ? "island-phone" : tile.glyph
+                    size: tile.glyph === "smartphone" ? 52 : 23
+                    tint: tile.lit ? root.accent : root.ink
+                }
+                Rectangle {
+                    visible: tile.glyph === "smartphone" && tile.lit
+                    x: 28; y: 39; width: 13; height: 13; radius: 7
+                    border.width: 2; border.color: root.base; color: "#b8e9cc"
+                }
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter; spacing: 5
                 Text {
-                    width: tile.width - 94; text: tile.title; textFormat: Text.PlainText
+                    width: tile.width - (root.vertical ? 100 : 114); text: tile.title; textFormat: Text.PlainText
                     font.pixelSize: 14; font.weight: Font.Medium; color: root.ink; elide: Text.ElideRight
                 }
                 Text {
-                    width: tile.width - 94; text: tile.detail; textFormat: Text.PlainText
+                    width: tile.width - (root.vertical ? 100 : 114); text: tile.detail; textFormat: Text.PlainText
                     font.pixelSize: 12; color: root.muted; elide: Text.ElideRight
                 }
             }
         }
         Icon {
-            visible: tile.wide
+            visible: tile.wide && tile.glyph !== "shield"
             anchors.right: parent.right; anchors.rightMargin: 15; anchors.verticalCenter: parent.verticalCenter
-            name: tile.lit ? "check" : "chevron-right"; size: 15
+            name: "chevron-right"; size: 15
             tint: tile.lit ? root.accent : root.muted; opacity: hit.containsMouse || tile.lit ? 1 : 0.55
+        }
+        Rectangle {
+            visible: tile.wide && tile.glyph === "shield"
+            anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+            width: 30; height: 18; radius: 9
+            color: tile.lit ? root.accent : root.light ? "#cccccc" : "#303033"
+            Behavior on color { ColorAnimation { duration: 160 } }
+            Rectangle {
+                x: tile.lit ? 15 : 3; y: 3; width: 12; height: 12; radius: 6
+                color: tile.lit ? root.base : "#ababaf"
+                Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            }
         }
         Column {
             visible: !tile.wide
             anchors.centerIn: parent
-            spacing: tile.compact ? (root.horizontal ? 8 : 3) : 5
+            spacing: tile.compact ? 9 : 5
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: tile.compact ? 21 : 42
@@ -194,7 +254,9 @@ Window {
                 Icon {
                     anchors.centerIn: parent
                     name: tile.glyph
-                    size: tile.headerButton ? 16 : tile.compact ? 19 : 22
+                    size: tile.headerButton ? 16 : 22
+                    anchors.verticalCenterOffset: hit.containsMouse && !tile.headerButton ? -2 : 0
+                    Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: 140 } }
                     tint: tile.headerButton && !root.touch && !root.edgeMenu ? (tile.lit ? "white" : "#bcbcbc") : tile.lit ? root.accent : root.ink
                 }
             }
@@ -205,7 +267,7 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 text: tile.title
                 textFormat: Text.PlainText
-                color: root.ink
+                color: root.black && tile.compact && !hit.containsMouse ? "#bbbbc1" : root.ink
                 elide: Text.ElideRight
                 font.pixelSize: tile.compact ? (root.horizontal ? 12 : 11) : root.touch ? 17 : 14
                 font.weight: Font.Medium
@@ -233,7 +295,7 @@ Window {
     component Guard: Tile {
         glyph: "shield"
         lit: workbench.powerActive
-        title: root.confirmStop ? "确认停止？" : lit ? "守护中" : "开启守护"
+        title: root.confirmStop ? "确认停止？" : lit ? "守护中" : root.touch ? "开启守护" : "电源守护"
         detail: lit ? island.remaining : "8 小时 · 允许息屏"
         onClicked: root.guard()
     }
@@ -263,13 +325,21 @@ Window {
     }
     Rectangle {
         id: shell
+        opacity: retract.running ? 1 - root.slide / 18 : 1
+        transform: Translate {
+            x: root.edge === "left" ? -root.slide : root.edge === "right" ? root.slide : 0
+            y: root.edge === "top" ? -root.slide : root.edge === "bottom" ? root.slide : 0
+        }
         x: root.edge === "left" ? 0 : root.shadow
         y: root.vertical || root.touch || root.edge === "bottom" ? root.shadow : 0
-        width: root.vertical ? 362 : root.width - 2 * root.shadow
+        width: root.vertical ? 366 : root.width - 2 * root.shadow
         height: root.height - (root.vertical || root.touch ? 2 : 1) * root.shadow
         color: root.touch || root.edgeMenu ? root.base : "black"
-        border.color: !root.black && (root.edgeMenu || root.touch) ? root.line : "transparent"
-        radius: root.opened ? 28 : root.touch ? 24 : 12
+        // Keep the closed notch seamless and give the open black panel a subtle silhouette.
+        border.width: 1
+        border.color: root.black ? (root.opened ? "#30ffffff" : "transparent")
+                                 : (root.edgeMenu || root.touch ? root.line : "transparent")
+        radius: root.opened ? 30 : root.touch ? 24 : 12
         topLeftRadius: root.touch || root.edge === "bottom" || root.edge === "right" ? radius : 0
         topRightRadius: root.touch || root.edge === "bottom" || root.edge === "left" ? radius : 0
         bottomLeftRadius: root.edge === "bottom" || root.edge === "left" ? 0 : radius
@@ -303,7 +373,10 @@ Window {
             }
         }
         Item {
-            width: parent.width
+            id: header
+            x: root.edge === "left" ? root.railWidth : 0
+            y: root.headerY
+            width: parent.width - (root.vertical ? root.railWidth : 0)
             height: root.touch && !root.opened ? 64 : root.bar
             MouseArea {
                 anchors.fill: parent
@@ -320,7 +393,7 @@ Window {
                 id: heading
                 x: root.page === 2 && root.choosingWindow ? 50 : 24; anchors.verticalCenter: parent.verticalCenter
                 visible: root.opened
-                color: root.touch || root.edgeMenu ? root.ink : "white"; font.pixelSize: 15
+                color: root.touch || root.edgeMenu ? root.ink : "white"; font.pixelSize: 17
                 font.weight: Font.Medium
                 text: root.page === 2 ? (root.choosingWindow ? "选择窗口" : "切换应用")
                                       : ["常用工具", "远程控制", "", "快捷指令"][root.page]
@@ -332,14 +405,14 @@ Window {
                 onClicked: root.listApps()
             }
             Text {
-                visible: root.showingCommands || (root.opened && root.page === 2)
+                visible: (root.showingCommands && !root.vertical) || (root.opened && root.page === 2)
                 anchors.left: heading.right; anchors.leftMargin: 9
                 anchors.verticalCenter: heading.verticalCenter
                 text: root.page === 2 ? root.entries.length : commands.count
                 font.pixelSize: 11; color: root.edgeMenu || root.touch ? root.muted : "#999999"
             }
             Text {
-                anchors.right: parent.right; anchors.rightMargin: root.showingCommands ? parent.width - 164 : root.opened ? 52 : 10
+                anchors.right: parent.right; anchors.rightMargin: root.showingCommands ? parent.width - (root.vertical ? 110 : 164) : root.opened ? (root.edgeMenu ? 76 : 52) : 10
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !root.touch && (mirrorView.recording || (!root.opened && root.activeTask))
                 color: mirrorView.recording ? "#ff675d" : root.accent
@@ -358,7 +431,7 @@ Window {
                 id: sortButton
                 objectName: "islandSort"
                 visible: root.showingCommands
-                anchors.right: parent.right; anchors.rightMargin: root.touch ? 100 : 86
+                anchors.right: parent.right; anchors.rightMargin: root.touch ? 100 : root.edgeMenu ? 104 : 86
                 anchors.verticalCenter: parent.verticalCenter
                 width: 80; height: Math.min(32, parent.height); radius: 9
                 color: sortHit.containsMouse || root.sorting ? (root.edgeMenu || root.touch ? root.hover : "#191919") : "transparent"
@@ -379,15 +452,23 @@ Window {
             Tile {
                 visible: root.showingCommands && !root.touch
                 objectName: "islandSearch"
-                anchors.right: parent.right; anchors.rightMargin: 48
+                anchors.right: parent.right; anchors.rightMargin: root.edgeMenu ? 72 : 48
                 width: 34; height: Math.min(parent.height, 34); anchors.verticalCenter: parent.verticalCenter
                 compact: true; headerButton: true; glyph: root.searching ? "x" : "search"
                 onClicked: root.searching = !root.searching
             }
             Tile {
-                visible: root.opened
+                visible: root.opened && root.edgeMenu
                 anchors.right: parent.right; anchors.rightMargin: 8
-                width: 40; height: Math.min(parent.height, root.touch ? 44 : 34); anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: 30; height: 30; compact: true; headerButton: true
+                glyph: "x"
+                onClicked: root.dismiss()
+            }
+            Tile {
+                visible: root.opened
+                anchors.right: parent.right; anchors.rightMargin: root.edgeMenu ? 38 : 8
+                width: root.edgeMenu ? 32 : 40; height: Math.min(parent.height, root.touch ? 44 : 34); anchors.verticalCenter: parent.verticalCenter
                 compact: true; lit: root.pinned
                 headerButton: true
                 glyph: root.touch ? "x" : root.pinned ? "pin-off" : "pin"
@@ -399,8 +480,8 @@ Window {
         }
         Rectangle {
             visible: root.searching
-            x: root.vertical && root.edge === "right" ? 106 : 16
-            y: root.bar
+            x: body.x + 4
+            y: header.y + root.bar
             width: body.width - 8; height: 34; radius: 10
             color: root.hover
             Icon { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "search"; tint: root.muted; size: 16 }
@@ -416,9 +497,9 @@ Window {
         Item {
             id: body
             objectName: "topMenuBody"
-            x: root.vertical && root.edge === "right" ? 106 : 12
-            y: root.bar + 4 + root.searchHeight
-            width: root.vertical ? 244 : root.touch ? 328 : 576
+            x: header.x + (root.vertical ? 22 : 12)
+            y: header.y + root.bar + 4 + root.searchHeight
+            width: root.vertical ? 254 : root.touch ? 328 : 576
             height: root.horizontal && !root.showingCommands ? 188 : commands.baseHeight + root.extra
             opacity: root.opened && shell.width >= width ? 1 : 0
             enabled: opacity > 0.9
@@ -426,7 +507,7 @@ Window {
             Item {
                 anchors.fill: parent
                 readonly property int featureWidth: root.vertical ? body.width : 284
-                readonly property int featureHeight: root.vertical ? 118 : 82
+                readonly property int featureHeight: root.vertical ? 84 : 82
                 visible: root.page < 2 && !root.touch
                 Rectangle {
                     visible: root.horizontal
@@ -438,13 +519,13 @@ Window {
                     glyph: "smartphone"
                     lit: mirrorView.active || workbench.connected
                     title: mirrorView.active ? mirrorView.device : workbench.connected ? workbench.phoneStatus : "手机设备"
-                    detail: mirrorView.active ? mirrorView.resolution : "打开移动开发"
+                    detail: mirrorView.active ? mirrorView.resolution : workbench.connected ? "已连接 · " + workbench.phoneTransport : "打开移动开发"
                     onClicked: root.tool("mirror")
                 }
                 Guard { visible: root.page === 1; width: parent.featureWidth; height: parent.featureHeight }
                 Rectangle {
                     y: root.vertical ? 126 : 104
-                    width: body.width; height: root.vertical ? 118 : 82; radius: 18; color: root.card; border.color: root.black ? "transparent" : root.line
+                    width: body.width; height: root.vertical ? 152 : 82; radius: 18; color: root.card; border.color: root.black ? "transparent" : root.line
                     Grid {
                         anchors.centerIn: parent
                         columns: root.vertical ? 3 : 6
@@ -460,7 +541,7 @@ Window {
                             ]
                             Tile {
                                 required property var modelData
-                                width: root.vertical ? 78 : 94; height: root.vertical ? 54 : 78; compact: true
+                                width: root.vertical ? 84 : 94; height: root.vertical ? 76 : 78; compact: true
                                 glyph: modelData[0]; title: modelData[1]
                                 onClicked: {
                                     let key = modelData[2]
@@ -471,8 +552,14 @@ Window {
                         }
                     }
                 }
-                Guard { x: root.vertical ? 0 : 292; y: root.vertical ? 252 : 0; visible: root.page === 0; width: parent.featureWidth; height: parent.featureHeight }
-                Zoom { x: root.vertical ? 0 : 292; y: root.vertical ? 252 : 0; visible: root.page === 1; width: parent.featureWidth; height: parent.featureHeight }
+                Text {
+                    visible: root.vertical
+                    y: 98; x: 3; text: "快捷操作"; color: root.muted; font.pixelSize: 11; font.letterSpacing: 1
+                }
+                Rectangle { visible: root.vertical; x: 66; y: 105; width: parent.width - 66; height: 1; color: root.line }
+                Rectangle { visible: root.vertical; y: 290; width: parent.width; height: 1; color: root.line }
+                Guard { x: root.vertical ? 0 : 292; y: root.vertical ? 292 : 0; visible: root.page === 0; width: parent.featureWidth; height: parent.featureHeight }
+                Zoom { x: root.vertical ? 0 : 292; y: root.vertical ? 292 : 0; visible: root.page === 1; width: parent.featureWidth; height: parent.featureHeight }
             }
             Grid {
                 visible: root.touch && root.page < 2
@@ -672,49 +759,109 @@ Window {
             }
         }
         Item {
+            id: rail
             visible: !root.touch && root.opened
-            x: root.vertical ? (root.edge === "left" ? parent.width - width - 8 : 8) : 12
-            y: root.vertical ? (parent.height - height) / 2 : parent.height - height - 8
-            width: root.vertical ? 88 : parent.width - 24
-            height: root.vertical ? root.tabs.length * 42 + 8 : 40
+            width: root.vertical ? root.railWidth : parent.width
+            height: root.vertical ? parent.height : 48
+            x: root.edge === "right" ? parent.width - width : 0
+            y: root.vertical || root.edge === "top" ? 0 : parent.height - height
+            readonly property int selected: Math.max(0, root.tabs.indexOf(root.page))
+            // On small displays the window may hit a corner. Compress the rail
+            // just enough to keep the requested tab under the trigger point.
+            readonly property int count: root.tabs.length - (root.vertical ? 1 : 0)
+            readonly property real pivot: root.tabs.indexOf(root.defaultPage) + 0.5
+            readonly property int naturalStep: root.vertical ? 62 : Math.floor((root.horizontalWidth - 24) / count)
+            readonly property int naturalStart: root.vertical ? (root.normalHeight - count * naturalStep) / 2 : 12
+            readonly property real target: naturalStart + naturalStep * pivot + root.triggerShift
+            readonly property int limit: root.vertical ? root.normalHeight - 68 : width - 12
+            readonly property int step: Math.max(root.vertical ? 46 : 60,
+                Math.min(naturalStep, Math.floor((limit - target) / (count - pivot))))
+            readonly property int start: Math.max(root.vertical ? 56 : 12,
+                Math.min(limit - count * step, Math.round(target - pivot * step)))
             Rectangle {
-                x: root.vertical && root.edge === "right" ? parent.width : 0
-                width: root.vertical ? 1 : parent.width
-                height: root.vertical ? parent.height : 1
+                x: root.edge === "right" ? 0 : root.vertical ? parent.width - 1 : 16
+                y: root.vertical ? 18 : root.edge === "top" ? parent.height - 1 : 0
+                width: root.vertical ? 1 : parent.width - 32
+                height: root.vertical ? parent.height - 36 : 1
                 color: root.line
             }
-            Grid {
-                columns: root.vertical ? 1 : root.tabs.length
-                anchors.centerIn: parent
-                Repeater {
-                    model: root.tabs
+            Icon {
+                visible: root.vertical || (root.edgeMenu && rail.start >= 68)
+                x: root.vertical ? (rail.width - width) / 2 : 23
+                y: root.vertical ? 23 : 11; name: "island-dd"; size: 26; tint: root.ink
+            }
+            Repeater {
+                model: root.tabs
+                Item {
+                    id: tab
+                    required property int index
+                    required property int modelData
+                    objectName: "island-tab-" + modelData
+                    readonly property bool current: root.page === modelData
+                    readonly property string label: ["常用","远程","窗口","快捷","搜索","设置"][modelData]
+                    Accessible.name: label
+                    width: root.vertical ? rail.width : rail.step
+                    height: root.vertical ? rail.step : rail.height
+                    x: root.vertical ? 0 : rail.start + index * rail.step
+                    y: !root.vertical ? 0 : modelData === 5 ? rail.height - height - 6 : rail.start + index * rail.step
                     Rectangle {
-                        required property int modelData
-                        objectName: "island-tab-" + modelData
-                        readonly property bool current: root.page === modelData
-                        width: root.vertical ? 80 : Math.floor((shell.width - 40) / root.tabs.length); height: root.vertical ? 42 : 34; radius: 11
-                        color: current ? root.wash : nav.containsMouse ? root.hover : "transparent"
-                        Behavior on color { ColorAnimation { duration: 125 } }
-                        Row {
-                            anchors.centerIn: parent; spacing: 5
-                            Icon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: ["home","panel-left","rows","terminal","search","settings"][modelData]
-                                size: 15; tint: current ? root.accent : root.muted
-                            }
-                            Text { text: ["常用","远程","窗口","指令","搜索","设置"][modelData]; color: current ? root.accent : root.muted; font.pixelSize: 12 }
+                        anchors.fill: parent
+                        anchors.margins: root.vertical ? 8 : 5
+                        radius: 13
+                        color: nav.containsMouse && !tab.current ? root.hover : "transparent"
+                        Behavior on color { ColorAnimation { duration: 140 } }
+                    }
+                    Grid {
+                        anchors.centerIn: parent
+                        columns: root.vertical ? 1 : 2
+                        horizontalItemAlignment: Grid.AlignHCenter
+                        verticalItemAlignment: Grid.AlignVCenter
+                        spacing: 6
+                        scale: nav.pressed ? 0.94 : 1
+                        Behavior on scale { NumberAnimation { duration: 100 } }
+                        Icon {
+                            name: ["home","panel-left","rows","bolt","search","settings"][tab.modelData]
+                            size: root.vertical ? 20 : 16
+                            tint: tab.current ? root.accent : nav.containsMouse ? root.ink : root.muted
+                            Behavior on tint { ColorAnimation { duration: 140 } }
                         }
-                        MouseArea {
-                            id: nav
-                            anchors.fill: parent; hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (modelData === 2) root.listApps()
-                                else if (modelData === 4) root.tool("search")
-                                else if (modelData === 5) root.tool("settings")
-                                else root.page = modelData
-                            }
+                        Text {
+                            visible: !root.vertical || tab.modelData !== 5
+                            text: tab.label
+                            color: tab.current ? root.accent : nav.containsMouse ? root.ink : root.muted
+                            font.pixelSize: root.vertical ? 11 : 12
                         }
+                    }
+                    MouseArea {
+                        id: nav
+                        anchors.fill: parent; hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (modelData === 2) root.listApps()
+                            else if (modelData === 4) root.tool("search")
+                            else if (modelData === 5) root.tool("settings")
+                            else root.page = modelData
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: root.vertical ? 3 : 24
+                height: root.vertical ? 22 : 3
+                radius: 2; color: root.accent
+                property real centerPosition: rail.start + (rail.selected + 0.5) * rail.step
+                Behavior on centerPosition {
+                    enabled: root.opened && !reveal.running
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
+                x: root.vertical ? (root.edge === "left" ? 0 : rail.width - width) : centerPosition - width / 2
+                y: root.vertical ? centerPosition - height / 2 : root.edge === "top" ? 0 : rail.height - height
+                Repeater {
+                    model: 4
+                    Rectangle {
+                        required property int index
+                        anchors.fill: parent; anchors.margins: -2 * (index + 1)
+                        radius: 10; color: root.accent; opacity: 0.035
                     }
                 }
             }
@@ -732,7 +879,7 @@ Window {
         }
         Rectangle {
             visible: root.sorting
-            x: sortButton.x - 28; y: root.bar - 2
+            x: header.x + sortButton.x - 28; y: header.y + root.bar - 2
             width: 116; height: 144; radius: 14; color: root.black ? "#141414" : root.card; border.color: root.line
             Column {
                 anchors.centerIn: parent

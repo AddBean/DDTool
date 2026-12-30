@@ -198,6 +198,54 @@ class WorkbenchTests(unittest.TestCase):
         other.setIslandSort("manual")
         self.assertEqual([r["key"] for r in other.islandActions[:3]], [third, first, second])
 
+    def test_island_default_persists_and_aligns_to_trigger(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtTest import QTest
+        from ddtool.island import Island
+
+        self.bridge.setIslandDefault("commands")
+        other = Workbench()
+        self.addCleanup(other.close)
+        self.assertEqual(other.islandDefault, "commands")
+        if self.app.platformName() == "cocoa":
+            self.skipTest("Uses the offscreen display geometry")
+        menu = Island(SimpleNamespace(app=self.app, bridge=self.bridge, _rebuild_menu=Mock()))
+        window = menu.panel
+        screen = self.app.primaryScreen()
+        area = screen.geometry()
+        center = area.center()
+        try:
+            for edge, point in [("top", QPoint(center.x(), area.top())),
+                                ("bottom", QPoint(center.x(), area.bottom())),
+                                ("left", QPoint(area.left(), center.y())),
+                                ("right", QPoint(area.right(), center.y()))]:
+                self.bridge.setIslandEdge(edge)
+                for default, page in [("commands", 3), ("home", 0)]:
+                    self.bridge.setIslandDefault(default)
+                    menu.show_edge(screen, point)
+                    menu.poll.stop()
+                    QTest.qWait(250)
+                    self.assertEqual(window.property("page"), page, (edge, default, window.property("defaultPage"), window.property("opened")))
+                    pending = [window.contentItem()]
+                    while pending:
+                        item = pending.pop()
+                        if item.objectName() == f"island-tab-{page}":
+                            break
+                        pending.extend(item.childItems())
+                    else:
+                        self.fail("Default tab missing")
+                    local = item.mapFromScene(window.mapFromGlobal(point))
+                    self.assertTrue(item.contains(local), (edge, default, local))
+                    window.dismiss()
+                    window.hide()
+        finally:
+            menu.close()
+            self.app.sendPostedEvents(menu.engine, QEvent.DeferredDelete)
+            menu.deleteLater()
+            self.app.sendPostedEvents(menu, QEvent.DeferredDelete)
+
     def test_hidden_top_edge_and_command_launch(self):
         from ddtool.island import Island
         from types import SimpleNamespace
@@ -259,14 +307,15 @@ class WorkbenchTests(unittest.TestCase):
                 QTest.qWait(50)
                 self.assertFalse(window.property("searching"))
                 first, second = [row["key"] for row in self.bridge.islandActions[:2]]
-                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(42, 68))
-                QTest.mouseMove(window, QPoint(420, 68), 30)
-                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(420, 68))
+                row_y = int(body.property("y")) + 20
+                QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(42, row_y))
+                QTest.mouseMove(window, QPoint(420, row_y), 30)
+                QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(420, row_y))
                 QTest.qWait(40)
                 self.assertEqual(self.bridge.islandActions[0]["key"], second)
-                QTest.mouseMove(window, QPoint(580, 78))
+                QTest.mouseMove(window, QPoint(580, row_y))
                 QTest.qWait(60)
-                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(580, 78))
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(580, row_y))
                 QTest.qWait(40)
                 self.assertEqual(self.bridge.islandActions[0]["key"], first)
                 self.assertTrue(self.bridge.islandActions[0]["pinned"])
@@ -275,7 +324,7 @@ class WorkbenchTests(unittest.TestCase):
                 QTest.qWait(60)
                 self.assertGreater(window.height(), height)
                 desktop._run_tool.assert_not_called()
-                QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(82, 71))
+                QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(82, row_y))
                 desktop._run_tool.assert_called_once_with("action:" + self.bridge.favorites[0])
                 self.assertFalse(panel.panel.isVisible())
                 screen = self.app.primaryScreen().geometry()
@@ -291,7 +340,7 @@ class WorkbenchTests(unittest.TestCase):
                     self.assertTrue(panel.panel.geometry().contains(point))
                     if edge == "left":
                         QTest.qWait(180)
-                        QTest.mouseClick(panel.panel, Qt.LeftButton, Qt.NoModifier, QPoint(318, 190))
+                        click_control("island-tab-3")
                         self.assertEqual(panel.panel.property("page"), 3)
                 self.bridge.configureIsland("off", "ink")
                 self.assertFalse(panel.poll.isActive())

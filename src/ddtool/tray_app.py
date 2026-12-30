@@ -31,7 +31,7 @@ qmlRegisterType(MirrorSurface, "DDTool.Mirror", 1, 0, "MirrorSurface")
 
 
 def _style_workbench_frame(window: QQuickWindow) -> None:
-    """Keep native resizing and window controls over the QML header."""
+    """Keep macOS traffic lights and round the custom Windows frame."""
     if sys.platform == "darwin" and QApplication.platformName() == "cocoa":
         import AppKit
         import objc
@@ -41,6 +41,11 @@ def _style_workbench_frame(window: QQuickWindow) -> None:
         if native is not None:
             native.setTitleVisibility_(AppKit.NSWindowTitleHidden)
             native.setTitlebarAppearsTransparent_(True)
+            color = window.color()
+            appearance = AppKit.NSAppearanceNameDarkAqua if color.lightnessF() < 0.5 else AppKit.NSAppearanceNameAqua
+            native.setAppearance_(AppKit.NSAppearance.appearanceNamed_(appearance))
+            native.setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(
+                color.redF(), color.greenF(), color.blueF(), 1.0))
         return
     if sys.platform != "win32" or QApplication.platformName() != "windows":
         return
@@ -49,10 +54,10 @@ def _style_workbench_frame(window: QQuickWindow) -> None:
     try:
         set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
         hwnd = ctypes.c_void_p(int(window.winId()))
-        # DWMWA_NCRENDERING_POLICY = DWMNCRP_ENABLED, and on Windows 11
-        # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND.
-        for attribute in (2, 33):
-            value = ctypes.c_int(2)
+        # Windows 11: round the corners and suppress the second, system-colored
+        # border. Older versions ignore these attributes.
+        for attribute, setting in ((20, int(window.color().lightnessF() < 0.5)), (33, 2), (34, 0xFFFFFFFE)):
+            value = ctypes.c_uint32(setting)
             set_attribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
     except (AttributeError, OSError):
         pass  # Native decorations remain available without DWM.
@@ -77,6 +82,7 @@ def build_window(bridge: Workbench, warnings: list[str] | None = None) -> tuple[
     roots = engine.rootObjects()
     if not roots or not isinstance(roots[0], QQuickWindow):
         raise RuntimeError("Could not load the DDTool workbench.")
+    roots[0].colorChanged.connect(lambda: _style_workbench_frame(roots[0]))
     _style_workbench_frame(roots[0])
     return engine, roots[0]
 
@@ -386,22 +392,32 @@ def ui_smoke_test() -> int:
         window.show()
         QTest.qWait(180)
         toggle = window.findChild(QObject, "toggleRail")
-        if not window.flags() & Qt.ExpandedClientAreaHint and sys.platform in ("darwin", "win32"):
-            warnings.append("The native window controls do not share the workspace header.")
         if sys.platform in ("darwin", "win32"):
+            header = window.findChild(QObject, "workspaceHeader")
             back = window.findChild(QObject, "headerBack")
             search = window.findChild(QObject, "headerSearch")
-            caption = max(32, window.safeAreaMargins().top())
+            center_y = header.mapToScene(header.boundingRect().center()).y()
             for control in (back, search):
                 center = control.mapToScene(control.boundingRect().center())
-                if abs(center.y() - caption / 2) > 1:
+                if abs(center.y() - center_y) > 1:
                     warnings.append(f"Misaligned title bar control: {control.objectName()}")
-            if sys.platform == "darwin" and back.mapToScene(QPointF()).x() < 80:
-                warnings.append("Back button too close to macOS window controls.")
-            if sys.platform == "win32":
+            if sys.platform == "darwin":
+                if not window.flags() & Qt.ExpandedClientAreaHint or back.mapToScene(QPointF()).x() < 80:
+                    warnings.append("Missing clearance for macOS window controls.")
+            else:
+                if not window.flags() & Qt.FramelessWindowHint or header.height() < 44:
+                    warnings.append("Expected a custom Windows title bar.")
+                row = window.findChild(QObject, "captionButtons")
+                buttons = [item for item in row.childItems() if item.objectName().startswith("caption-")]
+                if [item.objectName() for item in buttons] != ["caption-minimize", "caption-maximize", "caption-close"]:
+                    warnings.append("Missing Windows caption buttons.")
                 right = search.mapToScene(search.boundingRect().topRight()).x()
-                if window.width() - right < 4.5 * caption + 12 or window.flags() & Qt.WindowTitleHint:
-                    warnings.append("Workspace header overlaps the Windows caption area.")
+                for button in buttons:
+                    if button.mapToScene(QPointF()).x() <= right:
+                        warnings.append("Windows caption controls overlap.")
+                    right = button.mapToScene(button.boundingRect().topRight()).x()
+                if right > window.width():
+                    warnings.append("Close button extends beyond the window.")
         for mini in (False, True, False):
             toggle.click()
             QTest.qWait(180)

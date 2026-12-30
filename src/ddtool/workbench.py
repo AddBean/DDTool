@@ -620,6 +620,16 @@ class Workbench(QObject):
         self.configureIsland("local", self.islandStyle)
 
     @Property(str, notify=islandChanged)
+    def islandDefault(self):
+        return "commands" if self._settings.value("island/default") == "commands" else "home"
+
+    @Slot(str)
+    def setIslandDefault(self, page):
+        if page in ("home", "commands") and page != self.islandDefault:
+            self._settings.setValue("island/default", page)
+            self.islandChanged.emit()
+
+    @Property(str, notify=islandChanged)
     def islandStyle(self):
         return self._settings.value("island/style", "ink")
 

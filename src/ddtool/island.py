@@ -20,12 +20,16 @@ def in_hot_edge(rect, point, edge="top"):
     return abs(point.y() - y) < 4 and abs(point.x() - rect.center().x()) <= 100
 
 
-def panel_origin(area, width, height, edge):
+def panel_origin(area, width, height, edge, anchor=None):
     x = area.left() + (area.width() - width) // 2
     y = area.top() + (area.height() - height) // 2
     if edge in ("left", "right"):
+        if anchor is not None:
+            y = max(area.top(), min(anchor, area.bottom() + 1 - height))
         x = area.left() if edge == "left" else area.right() + 1 - width
     else:
+        if anchor is not None:
+            x = max(area.left(), min(anchor, area.right() + 1 - width))
         y = area.top() if edge == "top" else area.bottom() + 1 - height
     return x, y
 
@@ -141,9 +145,10 @@ class Island(QObject):
                 elif not self.panel.property("pinned") and not self.panel.property("searching"):
                     self.outside_ticks += 1
                     if self.outside_ticks >= 5:
-                        self.panel.dismiss()
+                        self.panel.autoHide()
             else:
                 self.outside_ticks = 0
+                self.panel.cancelHide()
             return
         screen = self.desktop.app.screenAt(point)
         if not screen or not in_hot_edge(screen.geometry(), point, self.side) or self.desktop.app.mouseButtons() != Qt.NoButton:
@@ -152,15 +157,20 @@ class Island(QObject):
         elif self.edge_armed:
             if self.hover_screen == screen:
                 self.edge_armed = False
-                self.show_edge(screen)
+                self.show_edge(screen, point)
             else:
                 self.hover_screen = screen
 
-    def show_edge(self, screen):
+    def show_edge(self, screen, point):
         self.outside_ticks = 0
+        # Keep the initial tab aligned even when search or expansion resizes the panel.
+        axis = point.y() if self.side in ("left", "right") else point.x()
+        self.anchor = axis - self.panel.property("triggerOffset")
         self.panel.setScreen(screen)
         self.panel.setProperty("opened", True)
         self.position()
+        origin = self.panel.y() if self.side in ("left", "right") else self.panel.x()
+        self.panel.setProperty("triggerShift", self.anchor - origin)
         self.panel.show()
         self.panel.raise_()
 
@@ -197,6 +207,7 @@ class Island(QObject):
         self.panel.setProperty("mode", self.mode)
         if use_edge:
             self.panel.setProperty("page", 0)
+            self.anchor = None
             self.edge_armed = True
             self.hover_screen = None
             self.panel.hide()
@@ -224,7 +235,7 @@ class Island(QObject):
             screen = self.panel.screen()
             if screen:
                 self.panel.setPosition(*panel_origin(screen.availableGeometry(), self.panel.width(),
-                                                     self.panel.height(), self.side))
+                                                     self.panel.height(), self.side, self.anchor))
             return
         if not hasattr(self, "screen"):
             return

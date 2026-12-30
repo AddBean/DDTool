@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import hashlib
+import logging
 from pathlib import Path
 import shutil
 import sys
@@ -30,6 +31,7 @@ QT_SUBCLASS = 0x2A
 USB_CLASS_VENDOR = 0xFF
 PATH_MAX = 512
 SEE_MASK_NOCLOSEPROCESS = 0x00000040
+logger = logging.getLogger(__name__)
 
 
 def runtime_dir():
@@ -351,6 +353,10 @@ class LibUsb0:
         self.dll.usb_open.restype = ctypes.c_void_p
         self.dll.usb_close.argtypes = [ctypes.c_void_p]
         self.dll.usb_close.restype = ctypes.c_int
+        self.dll.usb_get_string_simple.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_char), ctypes.c_int,
+        ]
+        self.dll.usb_get_string_simple.restype = ctypes.c_int
         self.dll.usb_set_configuration.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.dll.usb_set_configuration.restype = ctypes.c_int
         self.dll.usb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -385,6 +391,29 @@ class LibUsb0:
                 device = device.contents.next
             bus = bus.contents.next
         return found
+
+    def identity(self, device):
+        def read_string(index):
+            if not index:
+                return ""
+            buf = ctypes.create_string_buffer(256)
+            size = self.dll.usb_get_string_simple(handle, index, buf, len(buf))
+            if not 0 < size < len(buf):
+                return ""
+            return buf.raw[:size].decode("ascii", errors="replace").strip()
+
+        handle = self.dll.usb_open(device)
+        if not handle:
+            return "", ""
+        try:
+            desc = device.contents.descriptor
+            serial = read_string(desc.iSerialNumber)
+            # Lossy conversions cannot safely identify a physical phone.
+            if not serial.isprintable() or not serial.isascii() or "?" in serial:
+                serial = ""
+            return serial.upper(), read_string(desc.iProduct)
+        finally:
+            self.dll.usb_close(handle)
 
     def qt_config(self, device):
         configs = device.contents.config
@@ -450,20 +479,51 @@ class UsbPipe:
         self.usb.dll.usb_close(self.handle)
 
 
+def _select_qt_device(usb, devices):
+    if len(devices) == 1:
+        device = devices[0]
+        qt = usb.qt_config(device)
+        logger.info("USB 枚举=1 去重=1 序列号=未读取 接口=%s", qt[1].bInterfaceNumber if qt else "待启用")
+        return device, qt
+
+    candidates = []
+    serials = set()
+    unknown = 0
+    for device in devices:
+        serial, product = usb.identity(device)
+        if serial:
+            serials.add(serial)
+        else:
+            unknown += 1
+        name = product.casefold()
+        role = 0 if "multiplexor" in name else 2 if name.startswith(("iphone", "ipad")) else 1
+        qt = usb.qt_config(device)
+        candidates.append(((qt is not None, role), device, qt, product))
+
+    # Each unidentified entry remains separate, even with matching VID/PID.
+    count = len(serials) + unknown
+    masked = ["***" + s[-4:] if len(s) > 4 else "***" for s in sorted(serials)]
+    logger.info("USB 枚举=%d 去重=%d 序列号=%s 未识别=%d", len(devices), count, masked, unknown)
+    if count != 1:
+        raise RuntimeError("请只连接一台 iPhone 或 iPad。")
+    _, device, qt, product = max(candidates, key=lambda item: item[0])
+    logger.info("USB 选择产品=%r 接口=%s", product, qt[1].bInterfaceNumber if qt else "待启用")
+    return device, qt
+
+
 def _open_qt_pipe(usb):
     devices = usb.apple_devices()
     if not devices:
         return None
-    if len(devices) != 1:
-        raise RuntimeError("请只连接一台 iPhone 或 iPad。")
-    device = devices[0]
+    device, qt = _select_qt_device(usb, devices)
     handle = usb.dll.usb_open(device)
     if not handle:
         raise RuntimeError("无法打开 iPhone，请确认已安装 Apple USB 驱动并允许访问。")
-    qt = usb.qt_config(device)
     if qt is None:
-        usb.dll.usb_control_msg(handle, 0x40, 0x52, 0x00, 0x02, None, 0, 1000)
-        usb.dll.usb_close(handle)
+        try:
+            usb.dll.usb_control_msg(handle, 0x40, 0x52, 0x00, 0x02, None, 0, 1000)
+        finally:
+            usb.dll.usb_close(handle)
         return None
     config_value, setting = qt
     result = usb.dll.usb_set_configuration(handle, config_value)

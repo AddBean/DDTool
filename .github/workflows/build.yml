@@ -84,8 +84,40 @@ jobs:
           & $compiler "/DAppVersion=$env:DDTOOL_VERSION" 'scripts\DDTool.iss'
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
           $target = Join-Path $env:RUNNER_TEMP 'DDTool installed 测试'
-          $setup = Start-Process -FilePath 'dist\DDTool-Windows-x64-Setup.exe' -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`"" -PassThru -Wait
+          $installer = 'dist\DDTool-Windows-x64-Setup.exe'
+          $argsSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
+          $setup = Start-Process $installer -ArgumentList $argsSetup -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Setup failed: $($setup.ExitCode)" }
+          $tools = '_internal\vendor\scrcpy-win64-v4.1'
+          $dll = Join-Path $target "$tools\AdbWinApi.dll"
+          # An unrelated lock must stop Setup before it overwrites the application.
+          (Get-Item "$target\DDTool.exe").LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-7)
+          $before = (Get-Item "$target\DDTool.exe").LastWriteTimeUtc
+          $lock = [IO.File]::Open($dll, 'Open', 'Read', 'None')
+          try {
+            $blocked = Start-Process $installer -ArgumentList $argsSetup -PassThru -Wait
+            if ($blocked.ExitCode -ne 7) { throw "Expected preparation failure, got $($blocked.ExitCode)" }
+            if ((Get-Item "$target\DDTool.exe").LastWriteTimeUtc -ne $before) { throw 'Partial upgrade' }
+          } finally {
+            $lock.Dispose()
+          }
+          # Both servers load AdbWinApi.dll, but only the installed one should exit.
+          $other = Start-Process "dist\DDTool\$tools\adb.exe" -ArgumentList '-P 15038 nodaemon server' -PassThru
+          $localAdb = $null
+          try {
+            $localAdb = Start-Process "$target\$tools\adb.exe" -ArgumentList '-P 15037 nodaemon server' -PassThru
+            Start-Sleep -Seconds 2
+            if ($localAdb.HasExited -or $other.HasExited) { throw 'ADB startup failed' }
+            if ($localAdb.Modules.FileName -notcontains $dll) { throw 'ADB did not load installed DLL' }
+            $upgrade = Start-Process $installer -ArgumentList $argsSetup -PassThru -Wait
+            if ($upgrade.ExitCode -ne 0 -or !$localAdb.HasExited -or $other.HasExited) {
+              throw "ADB upgrade isolation failed (setup exit $($upgrade.ExitCode))"
+            }
+          } finally {
+            foreach ($server in @($localAdb, $other)) {
+              if ($server -and !$server.HasExited) { $server.Kill(); $server.WaitForExit() }
+            }
+          }
           python scripts/check-package-launch.py (Join-Path $target 'DDTool.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Installed application failed to launch' }
           $uninstall = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait

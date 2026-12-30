@@ -8,17 +8,23 @@ Basic.ApplicationWindow {
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
     readonly property bool windowsFrame: Qt.platform.os === "windows"
-    // Keep the native caption buttons without painting a second icon and title.
-    flags: Qt.Window
-           | (windowsFrame || Qt.platform.os === "osx" ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)
-           | (windowsFrame ? Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint : 0)
+    readonly property bool maximized: visibility === Window.Maximized
+    readonly property bool resizeFrame: windowsFrame && visibility === Window.Windowed
+    // Qt's expanded Windows caption paints its own hover surface over the QML title bar.
+    flags: Qt.Window | (windowsFrame ? Qt.FramelessWindowHint
+                        : Qt.platform.os === "osx" ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : 0)
+    function toggleMaximized() {
+        if (maximized) showNormal()
+        else if (visibility !== Window.FullScreen) showMaximized()
+    }
     topPadding: 0
     minimumWidth: 800
     minimumHeight: 535
     width: Math.min(Math.max(minimumWidth, workbench.layoutValue("width")), Math.max(minimumWidth, Screen.desktopAvailableWidth))
     height: Math.min(Math.max(minimumHeight, workbench.layoutValue("height")), Math.max(minimumHeight, Screen.desktopAvailableHeight))
     color: Theme.canvas
-    background: Rectangle { color: Theme.canvas; border.color: Theme.dark ? "#49515e" : "#cdd5df" }
+    readonly property int frameInset: Theme.dark || (windowsFrame && !resizeFrame) ? 0 : 1
+    background: Rectangle { color: Theme.canvas; border.color: Theme.line; border.width: window.frameInset }
     property bool recording: false
     property bool canHide: false
     property string page: "actions"
@@ -79,6 +85,11 @@ Basic.ApplicationWindow {
             color: window.page === nav.modelData.key ? Theme.accentWash : nav.hovered ? Theme.hover : "transparent"
             border.color: nav.visualFocus ? Theme.accent : "transparent"
             Behavior on color { ColorAnimation { duration: 110 } }
+            Rectangle {
+                visible: window.page === nav.pageKey
+                x: 2; anchors.verticalCenter: parent.verticalCenter
+                width: 3; height: 16; radius: 1.5; color: Theme.accent
+            }
         }
         contentItem: Item {
             Icon {
@@ -233,7 +244,7 @@ Basic.ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 1
+        anchors.margins: window.frameInset
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
@@ -242,13 +253,11 @@ Basic.ApplicationWindow {
             readonly property bool macControls: workbench.mac && window.visibility !== Window.FullScreen
             readonly property bool winControls: window.windowsFrame && window.visibility !== Window.FullScreen
             readonly property int captionHeight: Math.max(32, window.SafeArea.margins.top)
-            Layout.preferredHeight: macControls || winControls ? captionHeight : 40
+            Layout.preferredHeight: macControls ? captionHeight : 46
+            Layout.minimumHeight: Layout.preferredHeight
             MouseArea {
                 anchors.fill: parent
-                onDoubleClicked: {
-                    if (window.visibility === Window.Maximized) window.showNormal()
-                    else if (window.visibility !== Window.FullScreen) window.showMaximized()
-                }
+                onDoubleClicked: window.toggleMaximized()
                 onPositionChanged: if (pressed) window.startSystemMove()
             }
             color: Theme.panel
@@ -256,9 +265,8 @@ Basic.ApplicationWindow {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: header.macControls ? 84 : 12
-                // Qt Windows reserves 1.5 caption heights for each of the three buttons.
-                anchors.rightMargin: header.winControls ? Math.ceil(header.captionHeight * 4.5) + 18 : 14
-                anchors.bottomMargin: 2
+                anchors.rightMargin: header.winControls ? captionButtons.width + 21 : 14
+                anchors.bottomMargin: header.macControls ? 2 : 0
                 spacing: 6
                 WorkButton {
                     objectName: "headerBack"
@@ -283,14 +291,14 @@ Basic.ApplicationWindow {
                     objectName: "headerSearch"
                     Layout.preferredWidth: Math.min(280, Math.max(148, window.width * 0.24))
                     Layout.minimumWidth: 132
-                    Layout.preferredHeight: 24
+                    Layout.preferredHeight: header.macControls ? 24 : 30
                     verticalPadding: 0
                     horizontalPadding: 9
                     hoverEnabled: true
                     Accessible.name: "打开命令面板"
                     onClicked: window.openPalette()
                     background: Rectangle {
-                        radius: 6
+                        radius: header.macControls ? 6 : 9
                         color: paletteButton.hovered ? Theme.accentWash : Theme.inset
                         border.color: paletteButton.visualFocus ? Theme.accent : Theme.line
                     }
@@ -299,6 +307,51 @@ Basic.ApplicationWindow {
                         Icon { name: "search"; tint: Theme.muted; size: 14 }
                         Text { Layout.fillWidth: true; text: window.width < 920 ? "搜索" : "搜索工具或页面"; color: Theme.muted; font.pixelSize: 12; elide: Text.ElideRight }
                         Text { visible: window.width >= 920; text: workbench.mac ? "⌘ K" : "Ctrl K"; color: Theme.muted; font.pixelSize: 11 }
+                    }
+                }
+            }
+            Row {
+                id: captionButtons
+                objectName: "captionButtons"
+                visible: header.winControls
+                anchors.right: parent.right
+                anchors.rightMargin: 7
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 3
+                Repeater {
+                    model: header.winControls ? ["minimize", "maximize", "close"] : []
+                    Basic.Button {
+                        id: caption
+                        required property string modelData
+                        readonly property bool closing: modelData === "close"
+                        objectName: "caption-" + modelData
+                        width: 38; height: 32; padding: 0
+                        hoverEnabled: true
+                        Accessible.name: closing ? "关闭" : modelData === "minimize" ? "最小化" : window.maximized ? "还原" : "最大化"
+                        Basic.ToolTip.text: Accessible.name
+                        Basic.ToolTip.delay: 500
+                        Basic.ToolTip.visible: hovered && !down
+                        background: Rectangle {
+                            radius: 8
+                            color: caption.down ? (caption.closing ? "#b52d37" : Theme.accentWash)
+                                 : caption.hovered ? (caption.closing ? "#d93642" : Theme.hover) : "transparent"
+                            border.color: caption.visualFocus ? Theme.accent : "transparent"
+                            Behavior on color { ColorAnimation { duration: 90 } }
+                        }
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: caption.closing ? "x" : caption.modelData === "minimize" ? "minus"
+                                      : window.maximized ? "window-restore" : "window-maximize"
+                                size: caption.closing ? 20 : 18
+                                tint: caption.closing && (caption.hovered || caption.down) ? "white" : Theme.ink
+                            }
+                        }
+                        onClicked: {
+                            if (closing) window.close()
+                            else if (modelData === "minimize") window.showMinimized()
+                            else window.toggleMaximized()
+                        }
                     }
                 }
             }
@@ -416,6 +469,28 @@ Basic.ApplicationWindow {
                 WorkButton { visible: workbench.canUndo; text: "撤销删除"; quiet: true; onClicked: workbench.undoDelete() }
                 WorkButton { text: "运行动态"; iconName: "arrow-up-right"; quiet: true; implicitHeight: 28; onClicked: window.page = "activity" }
             }
+        }
+    }
+
+    // Leave the interior to the controls and let the OS run the resize operation.
+    Repeater {
+        model: window.resizeFrame ? [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
+            Qt.TopEdge | Qt.LeftEdge, Qt.TopEdge | Qt.RightEdge,
+            Qt.BottomEdge | Qt.LeftEdge, Qt.BottomEdge | Qt.RightEdge] : []
+        MouseArea {
+            required property int modelData
+            readonly property bool side: !!(modelData & (Qt.LeftEdge | Qt.RightEdge))
+            readonly property bool end: !!(modelData & (Qt.TopEdge | Qt.BottomEdge))
+            readonly property bool diagonal: side && end
+            z: 5
+            width: diagonal ? 9 : side ? 5 : parent.width
+            height: diagonal ? 9 : end ? 5 : parent.height
+            x: modelData & Qt.RightEdge ? parent.width - width : 0
+            y: modelData & Qt.BottomEdge ? parent.height - height : 0
+            cursorShape: diagonal ? ((modelData === (Qt.TopEdge | Qt.LeftEdge) || modelData === (Qt.BottomEdge | Qt.RightEdge))
+                                     ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor)
+                                  : side ? Qt.SizeHorCursor : Qt.SizeVerCursor
+            onPressed: window.startSystemResize(modelData)
         }
     }
 
