@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 TARGETS = {
+    "tools": ("文件与项目工具", "根据选中的文件或项目显示可用操作"),
     "actions": ("快捷操作", "打开已有操作列表，不自动执行脚本"),
     "devices": ("手机工具", "打开镜像、转发与网络共享工具"),
     "power": ("电源与锁屏", "打开防睡眠与推迟锁屏设置"),
@@ -19,7 +20,7 @@ TARGETS = {
     "folder": ("打开当前文件夹", "在系统文件管理器中打开本次目录"),
 }
 DEFAULT_LABEL = "豆荚工具快捷入口"
-SCOPES = {"desktop", "background", "directory", "finder"}
+SCOPES = {"desktop", "background", "directory", "finder", "file"}
 MAX_MESSAGE = 128 * 1024
 
 
@@ -36,7 +37,7 @@ class ShortcutConfig:
     enabled: bool = False
     label: str = DEFAULT_LABEL
     mode: str = "chooser"
-    targets: tuple[str, ...] = ("actions", "devices", "power", "folder")
+    targets: tuple[str, ...] = ("tools", "actions", "devices", "power", "folder")
     direct_run: bool = False
 
     @classmethod
@@ -122,12 +123,16 @@ class Activation:
                           *([data[1]] if data[1] else [])])
 
     def existing_directory(self) -> Path | None:
+        path = self.selection()
+        return path if path and path.is_dir() else None
+
+    def selection(self) -> Path | None:
         if not self.directory or "\0" in self.directory:
             return None
         if sys.platform == "win32" and self.directory.startswith(("\\\\.\\", "\\\\?\\")):
             return None
         path = Path(self.directory)
-        if path.is_absolute() and path.is_dir():
+        if path.is_absolute() and ((self.scope != "file" and path.is_dir()) or (self.scope in {"file", "finder"} and path.is_file())):
             return path
         return None
 

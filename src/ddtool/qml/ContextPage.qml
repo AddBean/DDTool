@@ -41,8 +41,8 @@ Basic.ScrollView {
             Layout.fillWidth: true
             title: "系统右键"
             description: workbench.mac
-                ? "从 Finder 所选文件夹的快捷操作或服务菜单进入工作台。"
-                : "从桌面空白处、文件夹空白处或选中的文件夹进入工作台。"
+                ? "从 Finder 所选文件或文件夹的快捷操作或服务菜单进入工作台。"
+                : "从桌面空白处、文件夹空白处或选中的文件或文件夹进入工作台。"
         }
         Rectangle {
             Layout.fillWidth: true
@@ -61,7 +61,7 @@ Basic.ScrollView {
                 Text { text: "来自系统右键 · " + workbench.shellSource; color: Theme.accent; font.pixelSize: 12; textFormat: Text.PlainText }
                 Text {
                     Layout.fillWidth: true
-                    text: workbench.shellDirectory || "未收到可用文件夹；仍可打开工作台功能。"
+                    text: workbench.shellDirectory || "未收到可用路径；仍可打开工作台功能。"
                     color: Theme.ink; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere
                     font.family: Theme.mono; font.pixelSize: 13
                 }
@@ -69,12 +69,13 @@ Basic.ScrollView {
                     Layout.fillWidth: true
                     spacing: 6
                     Repeater {
-                        model: page.config.targets.map(key => workbench.shellTargets.find(item => item.key === key)).filter(Boolean)
+                        model: Array.from(workbench.shellTools).concat(page.config.targets.filter(key => key !== "tools").map(key => workbench.shellTargets.find(item => item.key === key)).filter(Boolean))
                         WorkButton {
                             required property var modelData
+                            objectName: "shell-" + modelData.key
                             text: modelData.label
                             enabled: modelData.key !== "folder" || workbench.shellDirectory !== ""
-                            onClicked: workbench.openShellTarget(modelData.key)
+                            onClicked: modelData.tool ? workbench.runShellTool(modelData.key) : workbench.openShellTarget(modelData.key)
                         }
                     }
                 }
@@ -111,7 +112,7 @@ Basic.ScrollView {
                     Layout.fillWidth: true
                     text: !workbench.shellSupported ? "当前系统不支持系统菜单注册。" : !workbench.shellCanInstall
                         ? "源码模式仅预览；请用打包版注册系统入口。"
-                        : workbench.mac ? "Finder 仅支持所选文件夹，不支持空白处；必要时到系统设置启用此快捷操作。"
+                        : workbench.mac ? "Finder 仅支持所选文件或文件夹，不支持空白处；必要时到系统设置启用此快捷操作。"
                         : "Windows 11 可能需要先选择“显示更多选项”。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
                 }

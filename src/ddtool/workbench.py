@@ -35,6 +35,7 @@ from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
 from ddtool.platform import IS_MACOS, subprocess_creation_flags
+from ddtool import file_tools
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
 from ddtool.system_lock import LockScreenDelayer, lock_workstation
 
@@ -111,6 +112,8 @@ class Workbench(QObject):
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
         self._shell = ShortcutConfig.load(self._shell_path)
         self._shell_directory: Path | None = None
+        self._selection = None
+        self._pending_tool = None
         self._shell_source = ""
         self._pending_shell_run = None
         self._actions: list[actions.QuickAction] = []
@@ -300,7 +303,7 @@ class Workbench(QObject):
 
     @Property(str, notify=shellContextChanged)
     def shellDirectory(self) -> str:
-        return str(self._shell_directory) if self._shell_directory is not None else ""
+        return str(self._selection or "")
 
     @Property(str, notify=shellContextChanged)
     def shellSource(self) -> str:
@@ -331,6 +334,7 @@ class Workbench(QObject):
             return str(exc)
         self._shell = config
         self.shellConfigChanged.emit()
+        self.shellContextChanged.emit()
         self._record("info", "系统右键入口已启用" if config.enabled else "系统右键入口已关闭")
         return ""
 
@@ -367,15 +371,16 @@ class Workbench(QObject):
         if not self._shell.enabled:
             self.navigate.emit("context")
             return
-        scopes = ("finder",) if IS_MACOS else ("desktop", "background", "directory")
+        scopes = ("finder",) if IS_MACOS else ("desktop", "background", "directory", "file")
         if activation.scope not in scopes:
             return
-        directory = activation.existing_directory()
+        directory = activation.selection()
         if activation.scope == "desktop" and not activation.directory:
             desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
             directory = Activation("desktop", desktop).existing_directory()
-        self._shell_directory = directory
-        self._shell_source = {"finder": "Finder 文件夹", "directory": "选中的文件夹",
+        self._selection = directory
+        self._shell_directory = directory.parent if directory and directory.is_file() else directory
+        self._shell_source = {"finder": "Finder", "file": "选中的文件", "directory": "选中的文件夹",
                               "background": "文件夹空白处", "desktop": "桌面"}[activation.scope]
         self.shellContextChanged.emit()
         if self._shell.mode == "pinned" and activation.entry:
@@ -395,7 +400,9 @@ class Workbench(QObject):
             self._open_shell_target(target)
 
     def _open_shell_target(self, target: str, *, direct_run: bool = False) -> None:
-        if target == "folder":
+        if target == "tools":
+            self.navigate.emit("context")
+        elif target == "folder":
             folder = self._shell_directory
             if folder is None or not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
                 self._record("error", "无法打开本次右键对应的文件夹。")
@@ -413,11 +420,47 @@ class Workbench(QObject):
                 self._run_action(action, folder)
                 return
             self.navigate.emit("context")
+            if self._pending_tool or self._pending_shell_run:
+                return
             self._pending_shell_run = action, folder
             self.shellRunRequested.emit(action.name, str(folder))
 
+    @Property("QVariantList", notify=shellContextChanged)
+    def shellTools(self):
+        if not self._shell.enabled or not self._selection or (
+            self._shell.mode != "tools" and "tools" not in self._shell.targets
+        ):
+            return []
+        return [{"key": key, "label": file_tools.LABELS[key], "tool": True}
+                for key in file_tools.available(self._selection)]
+
+    @Slot(str)
+    def runShellTool(self, key):
+        if key not in {item["key"] for item in self.shellTools}:
+            return
+        path = self._selection
+        if key in file_tools.GRADLE or key == "apk":
+            if self._pending_tool or self._pending_shell_run:
+                return
+            self._pending_tool = key, path
+            warning = "仅运行可信项目的 Gradle 脚本" if key != "apk" else "仅安装可信来源的 APK"
+            if key == "installDebug":
+                warning += "，Gradle 可能安装到所有连接设备"
+            self.shellRunRequested.emit(file_tools.LABELS[key] + " · " + warning, str(path))
+        else:
+            self._run_tool(key, path)
+
+    def _run_tool(self, key, path):
+        self.navigate.emit("activity")
+        self._submit(file_tools.LABELS[key], lambda: self._reported.emit("info", file_tools.run(path, key)))
+
     @Slot(bool)
     def confirmShellRun(self, accepted: bool) -> None:
+        if self._pending_tool:
+            (key, path), self._pending_tool = self._pending_tool, None
+            if accepted and path == self._selection and key in {item["key"] for item in self.shellTools}:
+                self._run_tool(key, path)
+            return
         pending, self._pending_shell_run = self._pending_shell_run, None
         if accepted and pending is not None:
             action, folder = pending
@@ -1215,15 +1258,8 @@ class Workbench(QObject):
             return
 
         def install():
-            from ddtool.phone_forward import _find_adb
-            adb = _find_adb()
-            if not adb:
-                raise RuntimeError("未找到 ADB")
-            result = subprocess.run([str(adb), "-s", serial, "install", str(path)], capture_output=True,
-                                    timeout=180, creationflags=subprocess_creation_flags())
-            if result.returncode or b"Success" not in result.stdout:
-                raise RuntimeError((result.stderr or result.stdout).decode(errors="replace") or "安装失败")
-            self._reported.emit("info", f"安装完成：{path.name}")
+            self._reported.emit("info", file_tools.install_apk(path, serial))
+
         self._submit("安装 APK", install)
 
     @Property(bool, notify=phoneChanged)

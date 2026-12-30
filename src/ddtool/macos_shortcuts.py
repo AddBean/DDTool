@@ -13,7 +13,7 @@ from ddtool.shell_shortcuts import ShortcutConfig
 
 WORKFLOW_NAME = "DDTool Folder Shortcuts.workflow"
 OWNER = "com.ddtool.app.folder-shortcuts"
-FILE_INPUT = "com.apple.Automator.fileSystemObject.folders"
+FILE_INPUT = "com.apple.Automator.fileSystemObject"
 
 
 def write_workflow(destination: Path, label: str, launcher: list[str]) -> None:
@@ -27,7 +27,7 @@ def write_workflow(destination: Path, label: str, launcher: list[str]) -> None:
             "NSMenuItem": {"default": label},
             "NSMessage": "runWorkflowAsService",
             "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
-            "NSSendFileTypes": ["public.folder"],
+            "NSSendFileTypes": ["public.item"],
         }],
     }
     workflow = {
@@ -41,7 +41,7 @@ def write_workflow(destination: Path, label: str, launcher: list[str]) -> None:
             "AMActionVersion": "2.0.3",
             "ActionParameters": {
                 "CheckedForUserDefaultShell": True,
-                "COMMAND_STRING": f'if [ "$#" -eq 1 ] && [ -d "$1" ]; then\n  exec {shlex.join(launcher)} "$1"\nfi',
+                "COMMAND_STRING": f'if [ "$#" -eq 1 ] && {{ [ -d "$1" ] || [ -f "$1" ]; }}; then\n  exec {shlex.join(launcher)} "$1"\nfi',
                 "inputMethod": 1,
                 "shell": "/bin/sh",
                 "source": "",

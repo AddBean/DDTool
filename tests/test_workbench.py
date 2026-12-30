@@ -610,6 +610,53 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge._receive_update("check", None, "")
         self.assertEqual(prompts, [True])
 
+    def test_context_page_shows_matching_file_tools(self):
+        from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtTest import QTest
+        from ddtool.tray_app import _dispose_window
+
+        apk = self.directory / "测试.APK"
+        apk.touch()
+        with patch("ddtool.workbench.apply_integration"):
+            self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("workbench", self.bridge)
+        qml = Path(__file__).resolve().parents[1] / "src/ddtool/qml/Test.qml"
+        engine.loadData(b"import QtQuick\nWindow { visible: true; width: 900; height: 700;"
+                        b" ContextPage { anchors.fill: parent } }", QUrl.fromLocalFile(str(qml)))
+        window = engine.rootObjects()[0]
+        self.addCleanup(_dispose_window, engine, window)
+        self.bridge.activate_shell(Activation("finder" if self.bridge.mac else "file", str(apk)))
+        QTest.qWait(50)
+
+        def names(item):
+            yield item.objectName()
+            for child in item.childItems():
+                yield from names(child)
+
+        buttons = set(names(window.contentItem()))
+        self.assertIn("shell-apk", buttons)
+        self.assertNotIn("shell-compress", buttons)
+
+    def test_file_tools_require_confirmation_and_current_selection(self):
+        path = self.directory / "测试 apk.APK"
+        path.touch()
+        with patch("ddtool.workbench.apply_integration"), patch.object(self.bridge, "_run_tool") as run:
+            self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
+            scope = "finder" if self.bridge.mac else "file"
+            self.bridge.activate_shell(Activation(scope, str(path)))
+            self.assertIn("apk", [item["key"] for item in self.bridge.shellTools])
+            self.bridge.runShellTool("apk")
+            self.bridge.confirmShellRun(False)
+            run.assert_not_called()
+            self.bridge.runShellTool("apk")
+            self.bridge.confirmShellRun(True)
+            run.assert_called_once_with("apk", path)
+            self.bridge.runShellTool("apk")
+            self.bridge.activate_shell(Activation(scope, str(path) + ".missing"))
+            self.bridge.confirmShellRun(True)
+            self.assertEqual(run.call_count, 1)
+
     def test_system_shortcut_routes_only_to_configured_destinations(self) -> None:
         destinations = []
         self.bridge.navigate.connect(destinations.append)

@@ -1,0 +1,257 @@
+"""Single-selection Finder and Explorer tools."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import zipfile
+
+from ddtool.platform import subprocess_creation_flags
+from ddtool.phone_forward import _find_adb
+
+GRADLE = {
+    "installDebug": "编译并安装 Debug",
+    "assembleDebug": "构建 Debug APK",
+    "testDebugUnitTest": "运行 Debug 单元测试",
+    "lintDebug": "检查 Android Lint",
+    "signingReport": "生成签名报告",
+}
+IMAGES = {
+    "compress": "压缩图片",
+    "png": "转 PNG",
+    "jpeg": "转 JPEG",
+    "webp": "转 WebP",
+    "resize": "缩至最长边 1920",
+    "clean": "移除图片元数据",
+    "rotate": "顺时针旋转 90°",
+    "flip": "水平翻转",
+    "gray": "转灰度",
+    "square": "居中裁方图",
+    "dimensions": "查看图片信息",
+}
+LABELS = {
+    **GRADLE,
+    **IMAGES,
+    "apk": "安装 APK",
+    "sha256": "生成 SHA-256 校验文件",
+    "zip": "压缩为 ZIP",
+    "verify": "检查 ZIP 完整性",
+    "pretty": "格式化 JSON",
+    "minify": "压缩 JSON",
+    "lines": "统计文本行数和字符数",
+    "manifest": "导出目录清单",
+}
+WRAPPER = "gradlew.bat" if os.name == "nt" else "gradlew"
+
+
+def available(path: Path) -> list[str]:
+    if path.is_dir():
+        return (list(GRADLE) if (path / WRAPPER).is_file() else []) + [
+            "manifest",
+            "zip",
+        ]
+    if not path.is_file():
+        return []
+    ext = path.suffix.lower()
+    keys = []
+    if ext == ".apk":
+        keys.append("apk")
+    if ext in {".zip", ".apk", ".jar", ".aab"}:
+        keys.append("verify")
+    if ext in {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".gif"}:
+        keys.extend(IMAGES)
+    if ext == ".json":
+        keys.extend(["pretty", "minify"])
+    if ext in {".txt", ".md", ".json", ".log", ".csv", ".xml", ".py", ".kt", ".java"}:
+        keys.append("lines")
+    return keys + ["sha256", "zip"]
+
+
+def command(args, cwd=None, timeout=180):
+    result = subprocess.run(
+        args,
+        cwd=cwd,
+        timeout=timeout,
+        capture_output=True,
+        creationflags=subprocess_creation_flags(),
+    )
+    output = (result.stdout + b"\n" + result.stderr).decode(errors="replace").strip()
+    if result.returncode:
+        raise RuntimeError(output[-2000:] or f"退出码 {result.returncode}")
+    return output
+
+
+def device(serial=""):
+    adb = _find_adb()
+    if not adb:
+        for root in (
+            os.getenv("ANDROID_HOME"),
+            os.getenv("ANDROID_SDK_ROOT"),
+            Path.home() / "Library/Android/sdk",
+            Path.home() / "AppData/Local/Android/Sdk",
+        ):
+            if root:
+                candidate = (
+                    Path(root)
+                    / "platform-tools"
+                    / ("adb.exe" if os.name == "nt" else "adb")
+                )
+                if candidate.is_file():
+                    adb = candidate
+                    break
+    if not adb:
+        raise RuntimeError("未找到 ADB，请安装 Android SDK Platform-Tools")
+    rows = [
+        line.split() for line in command([str(adb), "devices"], timeout=12).splitlines()
+    ]
+    online = [row[0] for row in rows if len(row) == 2 and row[1] == "device"]
+    if serial and serial not in online:
+        raise RuntimeError("所选设备已离线或未授权")
+    if not serial and len(online) != 1:
+        raise RuntimeError(
+            "请只连接一台在线设备" if online else "请连接手机并允许 USB 调试"
+        )
+    return [str(adb), "-s", serial or online[0]]
+
+
+def install_apk(path, serial=""):
+    args = device(serial) + ["install", "-r", "-t"]
+    try:
+        result = command(args + [str(path)])
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        if "stream" not in message or "install_failed" in message:
+            raise
+        result = command(args + ["--no-streaming", str(path)])
+    if "Success" not in result.splitlines():
+        raise RuntimeError(result or "安装失败")
+    return f"已安装 {path.name} 到 {args[2]}"
+
+
+def image_tool(path, key):
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as source:
+        if key == "dimensions":
+            return f"{source.format} · {source.width} × {source.height} · {source.mode} · {path.stat().st_size} 字节"
+        if getattr(source, "is_animated", False):
+            raise ValueError("不支持动图转换，避免丢帧")
+        image = ImageOps.exif_transpose(source).convert("RGBA")
+    if key == "resize":
+        image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+    elif key == "rotate":
+        image = image.transpose(Image.Transpose.ROTATE_270)
+    elif key == "flip":
+        image = ImageOps.mirror(image)
+    elif key == "gray":
+        image = image.convert("LA").convert("RGBA")
+    elif key == "square":
+        image = ImageOps.fit(image, (min(image.size),) * 2)
+    image.info.clear()
+    fmt = {"compress": "WEBP", "webp": "WEBP", "jpeg": "JPEG"}.get(key, "PNG")
+    if fmt == "JPEG":
+        background = Image.new("RGB", image.size, "white")
+        background.paste(image, mask=image.getchannel("A"))
+        image = background
+    return save(
+        path,
+        key,
+        fmt.lower(),
+        lambda f: image.save(
+            f, fmt, quality=78 if key == "compress" else 92, optimize=True
+        ),
+    )
+
+
+def save(path, key, suffix, write):
+    stem = path.name if path.is_dir() or key in {"zip", "sha256"} else path.stem
+    for index in range(10000):
+        out = path.with_name(
+            f"{stem}-{key}{'-' + str(index) if index else ''}.{suffix}"
+        )
+        try:
+            stream = out.open("xb")
+        except FileExistsError:
+            continue
+        try:
+            with stream:
+                write(stream)
+            if key == "compress" and out.stat().st_size >= path.stat().st_size:
+                out.unlink()
+                return "原图已经更小，未创建副本"
+        except Exception:
+            out.unlink(missing_ok=True)
+            raise
+        return f"已保存：{out}"
+    raise FileExistsError("同名副本过多")
+
+
+def run(path: Path, key: str, serial="") -> str:
+    if key not in available(path):
+        raise ValueError("所选项目不可用，请重新右键选择")
+    if key in IMAGES:
+        return image_tool(path, key)
+    if key == "apk":
+        return install_apk(path, serial)
+    if key in GRADLE:
+        args = [r".\gradlew.bat"] if os.name == "nt" else ["/bin/sh", "./gradlew"]
+        output = command(args + [key, "--console=plain"], cwd=path, timeout=1800)
+        return output[-3000:] if key == "signingReport" else LABELS[key] + "完成"
+    if key == "verify":
+        with zipfile.ZipFile(path) as archive:
+            bad = archive.testzip()
+            if bad:
+                raise ValueError("损坏条目：" + bad)
+            return f"CRC 检查通过，共 {len(archive.infolist())} 项"
+    if key == "sha256":
+        with path.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        return save(
+            path, key, "sha256", lambda f: f.write(f"{digest}  {path.name}\n".encode())
+        )
+    if key == "lines":
+        with path.open(encoding="utf-8-sig") as f:
+            lines = chars = 0
+            for line in f:
+                lines += 1
+                chars += len(line)
+        return f"{lines} 行 · {chars} 字符"
+    if key in {"pretty", "minify"}:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        result = json.dumps(
+            data,
+            ensure_ascii=False,
+            indent=2 if key == "pretty" else None,
+            separators=(",", ":") if key == "minify" else None,
+        )
+        return save(path, key, "json", lambda f: f.write(result.encode()))
+    if path.is_symlink() or path == path.parent:
+        raise ValueError("请选择普通文件或非根目录")
+
+    def entries():
+        yield path
+        if path.is_dir():
+
+            def fail(error):
+                raise error
+
+            for root, dirs, files in os.walk(path, onerror=fail):
+                dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+                for name in dirs + files:
+                    item = Path(root) / name
+                    if not item.is_symlink() and (item.is_file() or item.is_dir()):
+                        yield item
+
+    if key == "manifest":
+        listing = "\n".join(str(item.relative_to(path)) for item in entries())
+        return save(path, key, "txt", lambda f: f.write(listing.encode()))
+
+    def pack(f):
+        with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as archive:
+            for item in entries():
+                archive.write(item, item.relative_to(path.parent))
+
+    return save(path, key, "zip", pack)

@@ -158,7 +158,7 @@ Basic.ApplicationWindow {
 
     Prompt {
         id: shellRunPrompt
-        title: "在此文件夹运行操作？"
+        title: "确认运行操作？"
         confirmText: "运行"
         onAccepted: workbench.confirmShellRun(true)
         onRejected: workbench.confirmShellRun(false)
@@ -167,7 +167,7 @@ Basic.ApplicationWindow {
         target: workbench
         function onHotkeyRecordingChanged(active) { window.recording = active }
         function onShellRunRequested(name, directory) {
-            shellRunPrompt.message = name + "\n\n工作目录：" + directory
+            shellRunPrompt.message = name + "\n\n所选路径：" + directory
             shellRunPrompt.open()
         }
     }
