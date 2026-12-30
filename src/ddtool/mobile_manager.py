@@ -537,11 +537,7 @@ class MobileManager(QObject):
             self._set_note("此文件名不适用于本机，请使用另存为")
             return
         if mode == "preview":
-            ext = Path(name).suffix.lower()
-            if ext in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico"}:
-                mode = "image"
-            elif ext in mobile_files.EXTERNAL - {".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp"}:
-                mode = "external"
+            mode = mobile_files.open_mode(name)
         cache = self._cached.get(name)
         if mode in {"image", "external", "drag"} and cache and time.monotonic() - cache[0] < 60 and Path(cache[1]).exists():
             self._present(self._generation, mode, name, cache[1])
@@ -564,15 +560,24 @@ class MobileManager(QObject):
                     raise RuntimeError("未获取到有效文件")
                 if local.is_dir() and any(p.is_symlink() for p in local.rglob("*")):
                     raise RuntimeError("不支持拖出含符号链接的目录")
-                if mode in {"text", "hex", "preview"}:
-                    text = mobile_files.preview(local, mode)
+                kind = mobile_files.sniff(local) if mode == "preview" else mode
+                if kind in {".pdf", ".mp3", ".mp4", ".m4a", ".flac", ".ogg"}:
+                    # Only rename the temporary copy; never cache it as a drag source.
+                    renamed = local.rename(local.with_name(local.name + kind))
+                    self._prepared.emit(generation, "detected", name, str(renamed))
+                elif kind == "raster":
+                    rendered = mobile_files.raster(local)
+                    self._prepared.emit(generation, "raster", name, str(rendered))
+                elif kind in {"text", "hex", "preview"}:
+                    text = mobile_files.preview(local, kind)
                     shutil.rmtree(folder, ignore_errors=True)
                     self._prepared.emit(generation, "content", name, text)
                 else:
-                    self._prepared.emit(generation, mode, name, str(local))
-            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile, ET.ParseError) as exc:
+                    self._prepared.emit(generation, kind, name, str(local))
+            except Exception as exc:
+                # Third-party image, archive and document parsers raise different errors.
                 shutil.rmtree(folder, ignore_errors=True)
-                self._prepared.emit(generation, "error", name, str(exc))
+                self._prepared.emit(generation, "error" if drag else "unavailable", name, str(exc) or "格式不受支持")
 
         view.parent()._submit("准备文件", fetch, quiet=True)
 
@@ -591,10 +596,15 @@ class MobileManager(QObject):
             self.previewReady.emit(name, path, "")
             self._set_note("已读取 " + name)
             return
+        if mode == "unavailable":
+            self.previewReady.emit(name, "无法预览：" + path + "\n可另存到电脑，或右键选择文本、十六进制查看。", "")
+            self._set_note("无法预览 " + name)
+            return
         if mode == "error":
             self._set_note(path)
             return
-        self._cached[name] = (time.monotonic(), path)
+        if mode not in {"raster", "detected"}:
+            self._cached[name] = (time.monotonic(), path)
         url = QUrl.fromLocalFile(path)
         if mode == "drag":
             window = QGuiApplication.focusWindow()
@@ -610,9 +620,10 @@ class MobileManager(QObject):
             drag.deleteLater()
             self._set_note("已拖出 " + name if result == Qt.CopyAction else "已取消拖出")
             return
-        if mode == "image":
+        if mode in {"image", "raster"}:
             self.previewReady.emit(name, "", url.toString())
-        elif mode == "external" and not QDesktopServices.openUrl(url):
+        elif mode in {"external", "detected"} and not QDesktopServices.openUrl(url):
+            self.previewReady.emit(name, "电脑没有可用的默认应用，请另存后选择应用打开。", "")
             self._set_note("请先设置电脑上的默认应用")
             return
         self._set_note("已打开 " + name)

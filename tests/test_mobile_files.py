@@ -111,6 +111,83 @@ class MobileFilesTests(unittest.TestCase):
             m.reset()
             self.assertEqual(m.stagedCount, 0)
 
+    def test_detected_previews(self):
+        import gzip
+        import plistlib
+        import sqlite3
+        import tarfile
+        from email.message import EmailMessage
+        from contextlib import closing
+
+        contact = self.root / "朋友.vcf"
+        contact.write_text(
+            "BEGIN:VCARD\nFN:小明\nTEL;TYPE=CELL:123\nEND:VCARD", encoding="utf-8"
+        )
+        self.assertIn("电话：123", mobile_files.preview(contact))
+        event = self.root / "会议.ics"
+        event.write_text(
+            "BEGIN:VEVENT\nSUMMARY:周会\nDTSTART;TZID=Asia/Shanghai:20270101T100000",
+            encoding="utf-8",
+        )
+        self.assertIn("Asia/Shanghai", mobile_files.preview(event))
+        path = self.root / "缓存"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE notes(title TEXT)")
+        self.assertIn("notes(title TEXT)", mobile_files.preview(path))
+        path.write_bytes(plistlib.dumps({"name": "你好"}, fmt=plistlib.FMT_BINARY))
+        self.assertIn("你好", mobile_files.preview(path))
+        path.write_bytes(gzip.compress("日志".encode()))
+        self.assertEqual(mobile_files.preview(path), "日志")
+        message = EmailMessage()
+        message["Subject"] = "测试邮件"
+        message.set_content("正文")
+        email = self.root / "邮件.eml"
+        email.write_bytes(message.as_bytes())
+        self.assertIn("测试邮件", mobile_files.preview(email))
+        self.assertIn("正文", mobile_files.preview(email))
+        archive = self.root / "files.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.add(email, arcname="mail.eml")
+        self.assertIn("mail.eml", mobile_files.preview(archive))
+        self.assertFalse((self.root / "mail.eml").exists())
+        self.assertEqual(mobile_files.open_mode("图.SVG"), "image")
+        self.assertEqual(mobile_files.open_mode("书.azw3"), "external")
+        path.write_bytes(b"%PDF-1.4")
+        self.assertEqual(mobile_files.sniff(path), ".pdf")
+        path.write_text("BMW", encoding="utf-8")
+        self.assertEqual(mobile_files.sniff(path), "preview")
+        path.write_bytes("中文".encode("utf-32"))
+        self.assertEqual(mobile_files.preview(path), "中文")
+
+    def test_temp_preview_never_replaces_original(self):
+        source = self.root / "download"
+        Image.new("RGB", (23, 37)).save(source, format="TIFF")
+
+        def adb(serial, op, *args):
+            if op == "pull":
+                shutil.copyfile(source, args[-1])
+                return ""
+            return "download"
+
+        events = []
+        self.manager.previewReady.connect(lambda *args: events.append(args))
+        with patch("ddtool.mobile_manager.command", adb):
+            self.manager.load("files")
+            self.manager.prepare("download", False)
+            with Image.open(QUrl(events[-1][2]).toLocalFile()) as image:
+                self.assertEqual(image.size, (23, 37))
+                self.assertEqual(image.format, "PNG")
+            self.assertNotIn("download", self.manager._cached)
+            self.manager.prepare("download", True)
+            local = Path(self.manager._cached["download"][1])
+            self.assertEqual(local.read_bytes(), source.read_bytes())
+            source.write_bytes(b"%PDF-1.4")
+            with patch(
+                "ddtool.mobile_manager.QDesktopServices.openUrl", return_value=True
+            ) as launch:
+                self.manager.prepare("download", False)
+                self.assertTrue(launch.call_args.args[0].toLocalFile().endswith(".pdf"))
+
     def test_right_click(self):
         from ddtool.tray_app import _dispose_window
 
@@ -124,7 +201,9 @@ class MobileFilesTests(unittest.TestCase):
         engine.warnings.connect(
             lambda errors: warnings.extend(e.toString() for e in errors)
         )
-        with patch("ddtool.mobile_manager.command", return_value="A.png\nB.mp4"):
+        with patch(
+            "ddtool.mobile_manager.command", return_value="A.png\nB.mp4\nC.TIFF"
+        ):
             engine.loadData(
                 b'import QtQuick\nWindow { visible:true; width:840; height:640; DevicePanel { section:"files"; anchors.fill:parent } }',
                 QUrl.fromLocalFile(str(qml)),
@@ -153,3 +232,22 @@ class MobileFilesTests(unittest.TestCase):
             self.assertGreater(button.width(), 0)
             QTest.keyClick(window, Qt.Key_Escape)
             QTest.qWait(50)
+
+        item = find(window.contentItem(), "deviceFile:C.TIFF")
+        events = []
+        self.manager.previewReady.connect(lambda *args: events.append(args))
+
+        def pull(serial, op, remote, local):
+            self.assertEqual(op, "pull")
+            Image.new("RGB", (40, 60)).save(local)
+
+        with patch("ddtool.mobile_manager.command", pull):
+            QTest.mouseDClick(
+                window,
+                Qt.LeftButton,
+                Qt.NoModifier,
+                item.mapToScene(QPoint(30, 30)).toPoint(),
+            )
+            QTest.qWait(100)
+        self.assertTrue(events, warnings)
+        self.assertTrue(events[0][2].endswith(".png"), events)

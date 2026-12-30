@@ -223,6 +223,8 @@ ColumnLayout {
         contentItem: ColumnLayout {
             RowLayout {
                 Text { Layout.fillWidth: true; text: preview.title; textFormat: Text.PlainText; elide: Text.ElideMiddle; color: Theme.ink; font.pixelSize: 15 }
+                WorkButton { visible: panel.files && panel.current.label === preview.title && !!panel.current.external; text: "默认应用"; onClicked: { preview.close(); mobile.inspectFile(panel.current.label, "external") } }
+                WorkButton { visible: panel.files && panel.current.label === preview.title; text: "另存为"; onClicked: { preview.close(); panel.saveFile(panel.current) } }
                 WorkButton { iconName: "x"; quiet: true; Accessible.name: "关闭预览"; onClicked: preview.close() }
             }
             Image {
@@ -323,7 +325,7 @@ ColumnLayout {
             Basic.Menu {
                 id: types
                 Repeater {
-                    model: ["全部","文件夹","图片","视频","音频","文档","文本","安装包","压缩包","其他"]
+                    model: ["全部","文件夹","图片","视频","音频","文档","文本","安装包","压缩包","数据","其他"]
                     Basic.MenuItem { required property string modelData; text: modelData; onTriggered: panel.kind = modelData }
                 }
             }
