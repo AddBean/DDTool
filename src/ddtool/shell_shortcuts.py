@@ -137,7 +137,7 @@ class Activation:
         return None
 
 
-def apply_integration(config: ShortcutConfig, labels: dict[str, str] | None = None) -> None:
+def apply_integration(config: ShortcutConfig, labels: dict[str, str] | None = None) -> str | None:
     if sys.platform == "win32":
         from ddtool.windows_shortcuts import apply_registration
     elif sys.platform == "darwin":
@@ -150,7 +150,6 @@ def apply_integration(config: ShortcutConfig, labels: dict[str, str] | None = No
         if config.enabled:
             raise ValueError("请从安装或解压后的应用开启系统入口，源码模式不注册。")
         return
-    if sys.platform == "win32" and config.mode == "pinned":
-        apply_registration(config, Path(sys.executable), labels=labels or {})
-    else:
-        apply_registration(config, Path(sys.executable))
+    if sys.platform == "win32":
+        return apply_registration(config, Path(sys.executable), labels=labels)
+    apply_registration(config, Path(sys.executable))

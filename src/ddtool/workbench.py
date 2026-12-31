@@ -26,7 +26,8 @@ from ddtool.event_monitor import EventMonitor
 from ddtool.config import (
     AppConfig, build_export_payload, get_config_dir, load_config, parse_import_payload, save_config,
 )
-from ddtool.keep_awake import DURATION_PRESETS, END_ACTION_LABELS, EndAction, KeepAwakeController
+from ddtool.shutdown_plan import ShutdownPlan
+from ddtool.keep_awake import request_shutdown, DURATION_PRESETS, END_ACTION_LABELS, EndAction, KeepAwakeController
 from ddtool.notices import Reporter
 from ddtool.hotkeys import ShortcutRecorder, normalize_hotkey
 from ddtool.phone_forward import ForwardController
@@ -57,6 +58,8 @@ class Workbench(QObject):
     preferencesChanged = Signal()
     islandChanged = Signal()
     powerChanged = Signal()
+    shutdownChanged = Signal()
+    showShutdown = Signal()
     busyChanged = Signal()
     latestChanged = Signal()
     shellConfigChanged = Signal()
@@ -111,6 +114,7 @@ class Workbench(QObject):
         self._config = load_config()
         self._settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.Format.IniFormat)
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
+        self._shell_warning = ""
         self._shell = ShortcutConfig.load(self._shell_path)
         self._shell_directory: Path | None = None
         self._selection = None
@@ -146,6 +150,8 @@ class Workbench(QObject):
         self._reported.connect(self._record, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._finish, Qt.ConnectionType.QueuedConnection)
         self._screenshotReady.connect(self._apply_phone_screenshot, Qt.ConnectionType.QueuedConnection)
+        self._shutdown_timer = QTimer(self, interval=1000, timeout=self._tick_shutdown)
+        self._restore_shutdown()
         self._timer = QTimer(self, interval=1000, timeout=self._tick_power)
         self._power = self.keep_awake.status()
         self._auto_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ddtool-auto")
@@ -157,6 +163,17 @@ class Workbench(QObject):
         self.actionsChanged.connect(self.trayChanged.emit)
         self.actionsChanged.connect(self.dashboardChanged)
         self.refresh_actions()
+        if self.shellCanInstall and self._shell.enabled:
+            try:
+                if IS_MACOS:
+                    self._register_shell(self._shell)
+                else:
+                    # Repair stale verbs after an upgrade without deploying AppX on every launch.
+                    from ddtool.windows_shortcuts import register_classic
+                    register_classic(self._shell, Path(sys.executable), labels=self._shell_labels())
+            except (OSError, ValueError) as error:
+                self._shell_warning = f"恢复右键入口失败，请重新保存：{error}"
+                self._record("error", self._shell_warning)
 
     @Property("QVariantList", notify=actionsChanged)
     def actionItems(self) -> list[dict]:
@@ -261,7 +278,17 @@ class Workbench(QObject):
             values["mode"] = "chooser"
         if target in pinned:
             pinned.remove(target)
+            if not pinned and values["mode"] in {"pinned", "chooser"}:
+                values["enabled"] = False
         else:
+            if sys.platform == "win32":
+                if not values["enabled"]:
+                    if values["mode"] == "chooser" and self._shell.targets == ShortcutConfig().targets:
+                        pinned.clear()
+                    values.update(enabled=True, mode="pinned")
+                elif values["mode"] not in {"chooser", "pinned"}:
+                    return "当前右键入口已设置直达功能，请先在“系统右键”切换为快捷列表或固定项。"
+                values["direct_run"] = False
             pinned.append(target)
         return self.saveShellConfig(values)
 
@@ -302,11 +329,19 @@ class Workbench(QObject):
         self._record("info", "系统右键入口已启用" if config.enabled else "系统右键入口已关闭")
         return ""
 
+    @Property(str, notify=shellConfigChanged)
+    def shellWarning(self):
+        return self._shell_warning
+
+    def _shell_labels(self):
+        return {item["key"]: item["label"] for item in self.shellTargets}
+
     def _register_shell(self, config: ShortcutConfig) -> None:
-        if config.mode == "pinned":
-            apply_integration(config, {item["key"]: item["label"] for item in self.shellTargets})
-        else:
-            apply_integration(config)
+        warning = (apply_integration(config, self._shell_labels()) if config.mode == "pinned"
+                   else apply_integration(config))
+        self._shell_warning = warning or ""
+        if warning:
+            self._record("error", warning)
 
     def _sync_changed_shell_actions(self) -> None:
         if not self._shell.enabled:
@@ -1405,6 +1440,78 @@ class Workbench(QObject):
         self._attempt(self.lock_screen.cancel, "")
         self._attempt(lock_workstation, "已立即锁屏")
 
+    def _restore_shutdown(self):
+        self._shutdown = None
+        self._shutdown_note = ""
+        raw = self._settings.value("power/shutdown")
+        if raw:
+            try:
+                plan = ShutdownPlan(**json.loads(raw))
+                now = datetime.now()
+                self._set_shutdown(plan if plan.due > now.timestamp() else plan.following(now))
+            except (ValueError, TypeError, OverflowError, OSError, AttributeError):
+                self._settings.remove("power/shutdown")
+
+    def _set_shutdown(self, plan):
+        self._shutdown = plan
+        self._shutdown_note = ""
+        if plan:
+            self._settings.setValue("power/shutdown", json.dumps(vars(plan)))
+            self._shutdown_timer.start()
+        else:
+            self._settings.remove("power/shutdown")
+            self._shutdown_timer.stop()
+        self._settings.sync()
+        self.shutdownChanged.emit()
+
+    @Property(bool, notify=shutdownChanged)
+    def shutdownActive(self):
+        return self._shutdown is not None
+
+    @Property(str, notify=shutdownChanged)
+    def shutdownCountdown(self):
+        return self._shutdown.countdown(datetime.now()) if self._shutdown else ""
+
+    @Property(str, notify=shutdownChanged)
+    def shutdownStatus(self):
+        plan = self._shutdown
+        if not plan:
+            return self._shutdown_note or "未设置关机计划"
+        due = datetime.fromtimestamp(plan.due)
+        return f"{plan.label} · 下次 {due:%m-%d %H:%M:%S} · 剩余 {self.shutdownCountdown}"
+
+    @Slot(str, str, result=str)
+    def scheduleShutdown(self, mode, value):
+        try:
+            self._set_shutdown(ShutdownPlan.create(mode, value.strip(), datetime.now()))
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    @Slot()
+    def cancelShutdown(self):
+        self._set_shutdown(None)
+
+    def _tick_shutdown(self):
+        plan = self._shutdown
+        if not plan:
+            return
+        now = datetime.now()
+        late = now.timestamp() - plan.due
+        if late >= 0:
+            self._set_shutdown(plan.following(now))
+            # Never catch up after a long sleep or a clock jump.
+            if late < 10:
+                try:
+                    request_shutdown()
+                    self._shutdown_note = "已向系统请求关机"
+                except OSError as error:
+                    self._shutdown_note = f"关机请求失败：{error}"
+                    self._record("error", self._shutdown_note)
+            else:
+                self._shutdown_note = "已跳过错过的关机时间"
+        self.shutdownChanged.emit()
+
     @Slot(int, str, bool)
     def startPower(self, minutes: int, end: str, allow_display_off: bool) -> None:
         if not 1 <= minutes <= MAX_KEEP_AWAKE_MINUTES:
@@ -1511,6 +1618,7 @@ class Workbench(QObject):
         self.recorder.stop()
         self._timer.stop()
         self._schedule_timer.stop()
+        self._shutdown_timer.stop()
         self._cancel_update.set()
         self.monitor.close()
         self._auto_executor.shutdown(wait=True)

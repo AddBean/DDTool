@@ -274,10 +274,10 @@ def _perform_end_action(action: EndAction) -> None:
         lock_workstation()
         return
     if action == EndAction.SHUTDOWN:
-        _shutdown_system()
+        request_shutdown()
 
 
-def _shutdown_system() -> None:
+def request_shutdown() -> None:
     if IS_WINDOWS:
         subprocess.Popen(
             ["shutdown", "/s", "/t", "0"],

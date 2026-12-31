@@ -103,8 +103,8 @@ Basic.ScrollView {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: page.config.enabled ? "已启用" : "未启用"
-                        color: page.config.enabled ? Theme.accent : Theme.muted
+                        text: workbench.shellWarning ? "请检查注册状态" : page.config.enabled ? "已启用" : "未启用"
+                        color: workbench.shellWarning ? Theme.error : page.config.enabled ? Theme.accent : Theme.muted
                         font.pixelSize: 12
                     }
                 }
@@ -112,11 +112,20 @@ Basic.ScrollView {
                     Layout.fillWidth: true
                     text: !workbench.shellSupported ? "当前系统不支持系统菜单注册。" : !workbench.shellCanInstall
                         ? "源码模式仅预览；请用打包版注册系统入口。"
-                        : workbench.mac ? "Finder 仅支持所选文件或文件夹，不支持空白处；必要时到系统设置启用此快捷操作。"
+                        : workbench.mac ? "开启后点“保存并应用”，再右键单个文件或文件夹，查看“服务”或“快速操作”。空白处不显示。若仍缺失，请在系统设置 → 键盘 → 键盘快捷键 → 服务中勾选此入口。"
                         : workbench.modernMenuAvailable
-                        ? "保存后，Windows 11 一级菜单显示一个入口。固定项在经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
-                        : "当前版本仅支持经典菜单。Windows 11 请点“显示更多选项”；一级菜单需要带签名扩展的版本。"
+                        ? "此版本可尝试注册 Windows 11 一级菜单。固定项在经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
+                        : "本机可用经典菜单。Windows 11 请右键点“显示更多选项”。正式版一级菜单需要受信任的签名扩展。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: !!workbench.shellWarning
+                    text: workbench.shellWarning
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.error
+                    font.pixelSize: 13
                 }
                 Text { text: "系统菜单名称"; color: Theme.ink; font.pixelSize: 13 }
                 Field {
@@ -176,7 +185,9 @@ Basic.ScrollView {
                                                                   "mode": behavior.currentValue, "targets": page.selected,
                                                                   "direct_run": behavior.currentValue === "pinned" && directRun.checked})
                             page.failed = error !== ""
-                            page.feedback = error || (enabledToggle.checked ? "系统入口已更新。" : "设置已保存，系统入口未启用。")
+                            page.feedback = error || (workbench.shellWarning ? "" : !enabledToggle.checked ? "设置已保存，系统入口未启用。"
+                                : !workbench.mac && !workbench.modernMenuAvailable ? "经典菜单已更新。Windows 11 请点“显示更多选项”。"
+                                : "系统入口已更新。")
                             if (!error) page.reset()
                         }
                     }

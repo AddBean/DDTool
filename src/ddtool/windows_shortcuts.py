@@ -27,7 +27,7 @@ def plain_menu_label(label: str) -> str:
     return "＠" + label[1:] if label.startswith("@") else label
 
 
-def apply_registration(config: ShortcutConfig, executable: Path, *, only_matching: bool = False,
+def register_classic(config: ShortcutConfig, executable: Path, *, only_matching: bool = False,
                        labels: dict[str, str] | None = None) -> None:
     import winreg
 
@@ -91,8 +91,18 @@ def apply_registration(config: ShortcutConfig, executable: Path, *, only_matchin
             pass
         winreg.DeleteKey(root, key_path)
 
+
+def apply_registration(config: ShortcutConfig, executable: Path, *, only_matching: bool = False,
+                       labels: dict[str, str] | None = None) -> str:
     from ddtool import windows_menu
 
+    register_classic(config, executable, only_matching=only_matching, labels=labels)
     if windows_menu.supported() and getattr(sys, "frozen", False):
-        windows_menu.synchronize(executable, plain_menu_label(config.label) if config.enabled else "",
-                                 only_matching=only_matching)
+        try:
+            windows_menu.synchronize(executable, plain_menu_label(config.label) if config.enabled else "",
+                                     only_matching=only_matching)
+        except (OSError, ValueError) as exc:
+            if not config.enabled:
+                raise
+            return f"经典菜单已启用，请右键点“显示更多选项”。一级菜单不可用：{exc}"
+    return ""

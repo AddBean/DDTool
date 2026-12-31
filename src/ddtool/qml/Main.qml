@@ -437,7 +437,8 @@ Basic.ApplicationWindow {
                 Basic.ScrollView {
                     contentWidth: availableWidth
                     clip: true
-                    PowerPage { width: parent.width; onRequestLock: lockPrompt.open() }
+                    id: powerScroll
+                    PowerPage { scroll: powerScroll; width: parent.width; onRequestLock: lockPrompt.open() }
                 }
                 SchedulesPage { }
                 ActivityPage { }

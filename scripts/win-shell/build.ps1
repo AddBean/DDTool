@@ -22,7 +22,10 @@ $package = 'dist\DDTool\DDToolMenu.msix'
 & "$bin\makeappx.exe" pack /o /nv /d $stage /p $package
 if ($LASTEXITCODE) { throw 'Menu MSIX build failed' }
 $xml.Package.Identity.Publisher | Set-Content -Encoding UTF8 dist\DDTool\DDToolMenu.publisher
-if ($env:DDTOOL_MENU_CERT_SHA1) {
+if ($env:DDTOOL_SIGNED_MENU) {
+    Copy-Item -LiteralPath $env:DDTOOL_SIGNED_MENU -Destination $package -Force
+    Copy-Item "$PSScriptRoot\DDTool-Windows-x64-Menu.cer" dist\
+} elseif ($env:DDTOOL_MENU_CERT_SHA1) {
     & "$bin\signtool.exe" sign /sha1 $env:DDTOOL_MENU_CERT_SHA1 /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $package
     if ($LASTEXITCODE) { throw 'Menu MSIX signing failed' }
 } else {

@@ -36,13 +36,13 @@ class IslandTests(unittest.TestCase):
                 self.assertTrue(on_screen_edge(screen, point, side))
                 self.assertFalse(on_screen_edge(screen, QPoint(-960, 262), side))
 
-    def test_guard_uses_existing_session_and_allows_display_sleep(self):
+    def test_guard_uses_existing_session_and_keeps_display_awake(self):
         from ddtool.island import Island
         panel = Mock()
         bridge = panel.desktop.bridge
         bridge.powerActive = False
         Island.run(panel, "guard")
-        bridge.startPower.assert_called_once_with(480, "default", True)
+        bridge.startPower.assert_called_once_with(480, "default", False)
         bridge.powerActive = True
         Island.run(panel, "guard")
         bridge.stopPower.assert_called_once_with()

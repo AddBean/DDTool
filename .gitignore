@@ -9,3 +9,9 @@ __pycache__/
 .vscode/
 .cursor/
 vendor/*.zip
+
+# Private signing material
+*.pfx
+*.p12
+*.key
+*.pem

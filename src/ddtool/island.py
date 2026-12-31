@@ -362,7 +362,7 @@ class Island(QObject):
             if bridge.powerActive:
                 bridge.stopPower()
             else:
-                bridge.startPower(480, "default", True)
+                bridge.startPower(480, "default", False)
             if not bridge.powerActive:
                 self.message.emit(bridge.powerStatus)
         elif tool == "screenshot" and bridge.mirror_view.ready:

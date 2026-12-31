@@ -16,7 +16,66 @@ permissions:
   contents: read
 
 jobs:
+  sign-menu:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    environment: msix-signing
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/win-shell
+      - name: Pack menu identity
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty DirectoryName
+          if (!$sdk) { throw 'Windows SDK missing' }
+          "MENU_SDK=$sdk" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Path identity | Out-Null
+          Copy-Item scripts/win-shell/AppxManifest.xml identity/
+          & "$sdk\makeappx.exe" pack /o /nv /d identity /p DDToolMenu.msix
+          if ($LASTEXITCODE) { throw 'MSIX packaging failed' }
+      - name: Sign only the menu MSIX and verify the pinned certificate
+        shell: pwsh
+        env:
+          MENU_PFX_BASE64: ${{ secrets.MENU_PFX_BASE64 }}
+          MENU_PFX_PASSWORD: ${{ secrets.MENU_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $public = 'scripts/win-shell/DDTool-Windows-x64-Menu.cer'
+          $expected = (Get-FileHash $public -Algorithm SHA256).Hash
+          $file = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString() + '.pfx')
+          try {
+            $password = ConvertTo-SecureString $env:MENU_PFX_PASSWORD -AsPlainText -Force
+            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:MENU_PFX_BASE64))
+            Remove-Item Env:MENU_PFX_PASSWORD, Env:MENU_PFX_BASE64
+            $cert = Import-PfxCertificate -FilePath $file -Password $password -CertStoreLocation Cert:\CurrentUser\My
+            Remove-Item $file -Force
+            if (!$cert.HasPrivateKey -or $cert.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $expected) { throw 'Unexpected signing certificate' }
+            & "$env:MENU_SDK\signtool.exe" sign /sha1 $cert.Thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 DDToolMenu.msix
+            if ($LASTEXITCODE) { throw 'MSIX signing failed' }
+          } finally {
+            Remove-Item $file -Force -ErrorAction SilentlyContinue
+            if ($cert) { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force }
+          }
+          $trusted = Import-Certificate -FilePath $public -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+          try {
+            & "$env:MENU_SDK\signtool.exe" verify /pa /v DDToolMenu.msix
+            if ($LASTEXITCODE) { throw 'MSIX verification failed' }
+          } finally {
+            Remove-Item "Cert:\LocalMachine\TrustedPeople\$($trusted.Thumbprint)" -Force
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-menu
+          path: DDToolMenu.msix
+          retention-days: 1
+          if-no-files-found: error
+
   build:
+    needs: sign-menu
+    if: ${{ !cancelled() && (needs.sign-menu.result == 'success' || needs.sign-menu.result == 'skipped') }}
     env:
       PYTHONPATH: src
       PIP_INDEX_URL: https://pypi.org/simple
@@ -55,7 +114,14 @@ jobs:
       - name: Test Windows AirPlay
         if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_check)
         run: python scripts/win-airplay/check.py
+      - uses: actions/download-artifact@v7
+        if: runner.os == 'Windows' && needs.sign-menu.result == 'success'
+        with:
+          name: signed-menu
+          path: signed-menu
       - name: Build Windows
+        env:
+          DDTOOL_SIGNED_MENU: ${{ needs.sign-menu.result == 'success' && 'signed-menu/DDToolMenu.msix' || '' }}
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\scripts\build.ps1
@@ -179,6 +245,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
+          pattern: DDTool-*
           path: release-assets
           merge-multiple: true
       - name: Prepare update metadata
@@ -187,6 +254,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md || : > notes.md
+          cert=release-assets/DDTool-Windows-x64-Menu.cer
+          test -s "$cert" || exit 1
+          echo "Windows 11 右键扩展使用自签名证书，仅供测试。仅在确认信任发布者后，将公钥证书导入本地计算机的 TrustedPeople。安装程序本身未签名。证书 SHA-256 为 $(sha256sum "$cert" | cut -d' ' -f1)" >> notes.md
           python - <<'PYTHON'
           import json, pathlib
           assets = pathlib.Path("release-assets")

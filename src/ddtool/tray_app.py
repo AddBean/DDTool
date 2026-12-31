@@ -237,6 +237,9 @@ class Desktop:
         elif key == "mirror":
             self.show("mirror")
             self.bridge.mirror_view.start()
+        elif key == "shutdown":
+            self.show("power")
+            self.bridge.showShutdown.emit()
         elif key in ("power", "hotspot"):
             self.show(key)
         elif key == "lock":
@@ -434,7 +437,7 @@ def ui_smoke_test() -> int:
             window.setProperty("page", page)
             app.processEvents()
         save_button = window.findChild(QObject, "saveShellShortcuts")
-        with patch("ddtool.workbench.apply_integration") as register:
+        with patch("ddtool.workbench.apply_integration", return_value=None) as register:
             if save_button is not None:
                 QMetaObject.invokeMethod(save_button, "click")
             if not register.called:

@@ -33,6 +33,67 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge = Workbench()
         self.addCleanup(self.bridge.close)
 
+    def test_shutdown_plan_calendar_and_validation(self):
+        from ddtool.shutdown_plan import ShutdownPlan
+        friday = datetime(2026, 1, 2, 23, 30)
+        for mode, day in [("once", 3), ("daily", 3), ("weekdays", 5), ("weekend", 3),
+                          ("5", 9), ("7", 4)]:
+            plan = ShutdownPlan.create(mode, "23:30", friday)
+            self.assertEqual(datetime.fromtimestamp(plan.due), friday.replace(day=day))
+            self.assertEqual(bool(plan.repeat), mode != "once")
+        for mode, value in [("timer", "0"), ("timer", "43201"), ("daily", "24:00"), ("8", "12:30")]:
+            with self.assertRaises(ValueError):
+                ShutdownPlan.create(mode, value, friday)
+
+    @patch("ddtool.workbench.request_shutdown")
+    @patch("ddtool.workbench.datetime")
+    def test_shutdown_restore_cancel_and_skip_missed(self, clock, request):
+        now = datetime(2026, 1, 2, 13)
+        clock.now.return_value = now
+        bridge = self.bridge
+        self.assertEqual(bridge.scheduleShutdown("timer", "90"), "")
+        bridge._restore_shutdown()
+        self.assertEqual(bridge.shutdownCountdown, "01:30:00")
+        self.assertTrue(bridge.scheduleShutdown("timer", "0"))
+        clock.now.return_value = now.replace(hour=14, minute=30)
+        bridge._tick_shutdown()
+        bridge._tick_shutdown()
+        request.assert_called_once_with()
+        self.assertFalse(bridge.shutdownActive)
+        bridge.scheduleShutdown("daily", "15:00")
+        clock.now.return_value = now.replace(hour=15)
+        bridge._tick_shutdown()
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(bridge.shutdownCountdown, "24:00:00")
+        clock.now.return_value = now.replace(day=3, hour=16)
+        bridge._tick_shutdown()
+        self.assertEqual(bridge.shutdownCountdown, "23:00:00")
+        bridge.cancelShutdown()
+        bridge._restore_shutdown()
+        self.assertFalse(bridge.shutdownActive)
+        bridge.scheduleShutdown("timer", "1")
+        clock.now.return_value = now.replace(day=4)
+        bridge._restore_shutdown()
+        self.assertFalse(bridge.shutdownActive)
+        self.assertEqual(request.call_count, 2)
+
+    def test_shutdown_menu_opens_editor_without_arming(self):
+        from PySide6.QtCore import QObject
+        from PySide6.QtTest import QTest
+        from ddtool.tray_app import Desktop, build_window, _dispose_window
+        from types import SimpleNamespace
+
+        warnings = []
+        engine, window = build_window(self.bridge, warnings)
+        self.addCleanup(_dispose_window, engine, window)
+        desktop = SimpleNamespace(bridge=self.bridge, show=lambda key: window.setProperty("page", key))
+        window.show()
+        Desktop._run_tool(desktop, "shutdown")
+        QTest.qWait(50)
+        self.assertTrue(window.findChild(QObject, "shutdownSettings").property("visible"))
+        self.assertFalse(self.bridge.shutdownActive)
+        self.assertEqual(warnings, [])
+
     def test_mirror_quality_persists_and_applies_to_new_sessions(self):
         from ddtool.mirror_session import Session
         view = self.bridge.mirror_view
@@ -629,7 +690,7 @@ class WorkbenchTests(unittest.TestCase):
 
         apk = self.directory / "测试.APK"
         apk.touch()
-        with patch("ddtool.workbench.apply_integration"):
+        with patch("ddtool.workbench.apply_integration", return_value=None):
             self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
         engine = QQmlApplicationEngine()
         engine.rootContext().setContextProperty("workbench", self.bridge)
@@ -653,7 +714,7 @@ class WorkbenchTests(unittest.TestCase):
     def test_file_tools_require_confirmation_and_current_selection(self):
         path = self.directory / "测试 apk.APK"
         path.touch()
-        with patch("ddtool.workbench.apply_integration"), patch.object(self.bridge, "_run_tool") as run:
+        with patch("ddtool.workbench.apply_integration", return_value=None), patch.object(self.bridge, "_run_tool") as run:
             self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
             scope = "finder" if self.bridge.mac else "file"
             self.bridge.activate_shell(Activation(scope, str(path)))
@@ -672,7 +733,7 @@ class WorkbenchTests(unittest.TestCase):
     def test_system_shortcut_routes_only_to_configured_destinations(self) -> None:
         destinations = []
         self.bridge.navigate.connect(destinations.append)
-        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration"), \
+        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration", return_value=None), \
                 patch("ddtool.workbench.QDesktopServices.openUrl", return_value=True) as open_url:
             self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True, mode="power").values()), "")
             request = Activation("directory", str(self.directory))
@@ -713,12 +774,55 @@ class WorkbenchTests(unittest.TestCase):
         lock_now = next(item for item in second.actionTree if item["key"] == "preset-lock-now")
         self.assertEqual(lock_now["parentKey"], "b:电源与锁屏")
 
+    def test_pin_enables_windows_menu_without_direct_run(self):
+        action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)
+        with patch("sys.platform", "win32"), patch("ddtool.workbench.IS_MACOS", False), \
+                patch("ddtool.workbench.apply_integration", return_value=None) as register:
+            self.assertEqual(self.bridge.toggleShellPin(action), "")
+            config = register.call_args.args[0]
+            self.assertTrue(config.enabled)
+            self.assertEqual(config.mode, "pinned")
+            self.assertFalse(config.direct_run)
+            self.assertEqual(config.targets, ("action:" + action,))
+            self.assertEqual(self.bridge.toggleShellPin(action), "")
+            self.assertFalse(self.bridge.shellConfig["enabled"])
+
+    def test_repair_windows_menu_on_startup_only_when_enabled(self):
+        from unittest.mock import PropertyMock
+        with patch.object(Workbench, "shellCanInstall", new_callable=PropertyMock, return_value=True), \
+                patch("ddtool.workbench.IS_MACOS", False), \
+                patch("ddtool.windows_shortcuts.register_classic") as repair:
+            disabled = Workbench()
+            self.addCleanup(disabled.close)
+            repair.assert_not_called()
+            config = ShortcutConfig(True, mode="pinned", targets=("power",))
+            config.save(self.directory / "shell-shortcuts.json")
+            enabled = Workbench()
+            self.addCleanup(enabled.close)
+            repair.assert_called_once()
+            self.assertEqual(repair.call_args.args[0], config)
+            self.assertIn("power", repair.call_args.kwargs["labels"])
+
+    def test_windows_modern_failure_keeps_classic_registration(self):
+        import sys
+        from unittest.mock import MagicMock
+        registry = MagicMock()
+        registry.OpenKey.side_effect = FileNotFoundError
+        with patch.dict(sys.modules, winreg=registry), patch.object(sys, "platform", "win32"), \
+                patch.object(sys, "frozen", True, create=True), patch("ddtool.workbench.IS_MACOS", False), \
+                patch("ddtool.windows_menu.supported", return_value=True), \
+                patch("ddtool.windows_menu.synchronize", side_effect=ValueError("MSIX failed")):
+            self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
+            self.assertTrue(self.bridge.shellConfig["enabled"])
+            self.assertIn("MSIX failed", self.bridge.shellWarning)
+            self.assertEqual(sum(call.args[1] == "MUIVerb" for call in registry.SetValueEx.call_args_list), 4)
+
     def test_pinned_command_requires_confirmation_and_uses_clicked_directory(self) -> None:
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)
         target = f"action:{action}"
         requests = []
         self.bridge.shellRunRequested.connect(lambda name, folder: requests.append((name, folder)))
-        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration"), \
+        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration", return_value=None), \
                 patch.object(self.bridge, "_run_action") as execute:
             self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True, mode="pinned", targets=(target,)).values()), "")
             self.bridge.activate_shell(Activation("directory", str(self.directory), entry_token("settings")))
@@ -745,7 +849,7 @@ class WorkbenchTests(unittest.TestCase):
         destinations, requests = [], []
         self.bridge.navigate.connect(destinations.append)
         self.bridge.shellRunRequested.connect(lambda *args: requests.append(args))
-        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration"), \
+        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration", return_value=None), \
                 patch.object(self.bridge, "_run_action") as execute:
             self.assertEqual(self.bridge.saveShellConfig(config.values()), "")
             self.assertTrue(ShortcutConfig.load(self.directory / "shell-shortcuts.json").direct_run)

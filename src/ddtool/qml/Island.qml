@@ -298,7 +298,7 @@ Window {
         glyph: "shield"
         lit: workbench.powerActive
         title: root.confirmStop ? "确认停止？" : lit ? "守护中" : root.touch ? "开启守护" : "电源守护"
-        detail: lit ? island.remaining : "8 小时 · 允许息屏"
+        detail: lit ? island.remaining : "8 小时 · 保持亮屏"
         onClicked: root.guard()
     }
     component Zoom: Tile {
@@ -563,12 +563,13 @@ Window {
                     width: body.width; height: root.vertical ? 152 : 82; radius: 18; color: root.card; border.color: root.black ? "transparent" : root.line
                     Grid {
                         anchors.centerIn: parent
-                        columns: root.vertical ? 3 : 6
+                        columns: root.page === 0 ? (root.vertical ? 4 : 7) : (root.vertical ? 3 : 6)
                         Repeater {
                             model: root.page === 0 ? [
                                 ["panel-left","投屏","mirror"],["camera","截屏","screenshot"],
                                 ["record",mirrorView.recording ? "停止" : mirrorView.ready ? "录屏" : "投屏录制","record"],
                                 ["terminal","指令","commands"],["search","搜索","search"],
+                                ["power","定时关机","shutdown"],
                                 root.windows ? ["clock","防睡眠","power"] : ["maximize-2","放大","plus"]
                             ] : [
                                 ["rows","切换窗口","windows"],["plus","放大","plus"],["minus","缩小","minus"],
@@ -576,8 +577,10 @@ Window {
                             ]
                             Tile {
                                 required property var modelData
-                                width: root.vertical ? 84 : 94; height: root.vertical ? 76 : 78; compact: true
-                                glyph: modelData[0]; title: modelData[1]
+                                width: root.page === 0 ? (root.vertical ? 65 : 81) : (root.vertical ? 84 : 94); height: root.vertical ? 76 : 78; compact: true
+                                glyph: modelData[0]
+                                lit: modelData[2] === "shutdown" && workbench.shutdownActive
+                                title: lit ? workbench.shutdownCountdown : modelData[1]
                                 onClicked: {
                                     let key = modelData[2]
                                     if (key === "plus" || key === "minus") island.zoom(key === "plus")
