@@ -226,6 +226,26 @@ def dict_get(entries, key):
     raise KeyError(key)
 
 
+def _avc_parameter_sets(blob):
+    """Read the first SPS and PPS from an AVCDecoderConfigurationRecord."""
+    def read_group(offset, count, nal_type):
+        first = b""
+        for _ in range(count):
+            # Unlike the QuickTime envelope, NAL sizes are big-endian.
+            size = int.from_bytes(blob[offset:offset + 2], "big")
+            offset += 2
+            nal = blob[offset:offset + size]
+            if not size or len(nal) != size or (nal[0] & 31) != nal_type:
+                raise ValueError("invalid AVC parameter set")
+            first = first or nal
+            offset += size
+        return first, offset
+
+    sps, offset = read_group(6, blob[5] & 31, 7)
+    pps, _ = read_group(offset + 1, blob[offset], 8)
+    return sps, pps
+
+
 def parse_format(data):
     body, _ = _parse_length_magic(data, FDSC)
     media, body = _parse_length_magic(body, MDIA)
@@ -236,15 +256,10 @@ def parse_format(data):
     width, height = struct.unpack_from("<II", dims)
     codec, body = _parse_length_magic(body, CODC)
     extensions = parse_dict(body, EXTN)
-    sps = pps = b""
     try:
-        blob = dict_get(dict_get(extensions, 49), 105)
-        pps_len = blob[7]
-        pps = blob[8:8 + pps_len]
-        sps_len = blob[10 + pps_len]
-        sps = blob[11 + pps_len:11 + pps_len + sps_len]
-    except (KeyError, IndexError, TypeError):
-        pass
+        sps, pps = _avc_parameter_sets(dict_get(dict_get(extensions, 49), 105))
+    except (KeyError, IndexError, TypeError, ValueError):
+        sps = pps = b""
     return {"media": media_type, "width": width, "height": height, "codec": _u32(codec),
             "sps": sps, "pps": pps}
 
@@ -359,7 +374,6 @@ class QtSession:
         self._clock = clock or (lambda: time.monotonic_ns() | 1)
         self.local_audio = 0
         self.local_video = 0
-        self.device_audio = 0
         self.device_video = 0
         self.need = b""
         self.sps = b""
@@ -377,12 +391,13 @@ class QtSession:
         return [], []
 
     def _sync(self, payload):
-        _, subtype, correlation, rest = parse_sync(payload)
+        _, subtype, correlation, _ = parse_sync(payload)
         if subtype == CWPA:
-            self.device_audio = _u64(rest)
+            # Answer the clock request, but only subscribe to the display.
+            # The Windows viewer consumes no audio. Duplicate HPD1 plus HPA1
+            # can leave iOS sending audio without further video samples.
             self.local_audio = self._clock()
-            return [hpd1_packet(), hpd1_packet(), clock_reply(correlation, self.local_audio),
-                    hpa1_packet(self.device_audio)]
+            return [hpd1_packet(), clock_reply(correlation, self.local_audio)]
         if subtype == AFMT:
             return [afmt_reply(correlation)]
         if subtype == CVRP:
@@ -418,8 +433,4 @@ class QtSession:
         return replies, [frame] if sample.avcc else []
 
     def shutdown(self):
-        packets = []
-        if self.device_audio:
-            packets.append(hpa0_packet(self.device_audio))
-        packets.append(hpd0_packet())
-        return packets
+        return [hpd0_packet()]

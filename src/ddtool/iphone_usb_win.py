@@ -379,6 +379,8 @@ class LibUsb0:
     descriptor_probes = 0
     mode_requests = 0
     switch_failures = 0
+    mode_accepted = False
+    awaiting_device = False
 
     pending = ""
     last_error = ""
@@ -524,6 +526,10 @@ def _bulk_pair(setting):
     return None
 
 
+class InvalidPacketLength(RuntimeError):
+    """A reopened endpoint can still be draining the previous video sample."""
+
+
 class UsbPipe:
     def __init__(self, usb, handle, iface, in_ep, out_ep, packet_size=512):
         self.usb = usb
@@ -536,6 +542,7 @@ class UsbPipe:
         self.packet_size = packet_size
         self.first_packet = True
         self.last_read = None
+        self._read_buffer = ctypes.create_string_buffer(max(65536, self.packet_size))
 
     def write(self, data):
         buf = usb_buffer(data)
@@ -552,7 +559,7 @@ class UsbPipe:
             if len(self.buffer) >= 4:
                 length = int.from_bytes(self.buffer[:4], "little")
                 if not 8 <= length <= 16 * 1024 * 1024:
-                    raise RuntimeError(f"USB 画面长度异常（{length}）")
+                    raise InvalidPacketLength(f"USB 画面长度异常（{length}）")
                 if len(self.buffer) >= length:
                     break
             remaining = deadline - time.monotonic()
@@ -570,24 +577,36 @@ class UsbPipe:
         return packet[4:]
 
     def _read(self, size, timeout):
-        buf = ctypes.create_string_buffer(size)
+        if size > len(self._read_buffer):
+            self._read_buffer = ctypes.create_string_buffer(size)
+        buf = self._read_buffer
         got = self.usb.dll.usb_bulk_read(self.handle, self.in_ep, buf, size, timeout)
+        previous = self.last_read
         self.last_read = got
-        self.usb.trace(f"usb_bulk_read ep={self.in_ep:#04x} size={size} timeout={timeout}ms "
-                       f"bytes={max(got, 0)} buffered={len(self.buffer)}", got)
+        # Avoid formatting and flushing a log record on every video fragment.
+        if previous is None or (got <= 0 and got != previous and (self.first_packet or got != -116)):
+            self.usb.trace(f"usb_bulk_read ep={self.in_ep:#04x} size={size} timeout={timeout}ms "
+                           f"bytes={max(got, 0)} buffered={len(self.buffer)}", got)
         if got <= 0:
             return b""
-        chunk = buf.raw[:got]
+        chunk = buf[:got]
         if self.first_packet and len(self.buffer) < 16:
             logger.info("首包片段 offset=%d hex=%s", len(self.buffer), chunk[:16 - len(self.buffer)].hex())
         return chunk
 
-    def close(self):
+    def close(self, *, restore_mode=False):
         if self.handle is None:
             return
         handle, self.handle = self.handle, None
         try:
             self.usb.trace("usb_release_interface", self.usb.dll.usb_release_interface(handle, self.iface))
+            # Switching back to normal mode can invalidate the device immediately.
+            # Release the streaming interface while its handle is still valid.
+            if restore_mode:
+                try:
+                    self.usb.screen_mode(handle, 0)
+                except Exception:
+                    logger.exception("关闭投屏模式失败")
         finally:
             self.usb.trace("usb_close", self.usb.dll.usb_close(handle))
 
@@ -736,10 +755,12 @@ def _enable_mode(usb, handle):
         return
     usb.mode_requests += 1
     result = usb.screen_mode(handle, 2)
+    usb.mode_accepted = result >= 0
     usb.pending += f"，0x52 返回 {result}"
 
 
 def _open_qt_pipe(usb, stop=None, deadline=None):
+    usb.awaiting_device = True
     devices = usb.apple_devices()
     if not devices:
         return None
@@ -758,6 +779,7 @@ def _open_qt_pipe(usb, stop=None, deadline=None):
         if active is None:
             usb.pending = "暂时无法读取活动配置，等待设备重新枚举"
             return None
+        usb.awaiting_device = False
         if active == 5 and qt and qt[0] != active:
             logger.warning("缓存配置 %d 与活动配置 5 不一致，重新读取描述符", qt[0])
             qt = None
@@ -888,7 +910,7 @@ def _run_windows(session, status, receive):
         else:
             status("正在打开 USB 屏幕，请解锁 iPhone 并保持亮屏…")
         logger.info("打开通道 attempt=%d", attempt + 1)
-        pipe = _wait_for_pipe(runtime, session.stop, reconnect=bool(attempt))
+        pipe = _wait_for_pipe(runtime, session.stop, reconnect=bool(attempt), status=status)
         if pipe is None:
             return
         if _stream(pipe, session.stop, status, receive, decoder_h264, attempt):
@@ -953,18 +975,28 @@ def _stable_device(usb, stop, deadline):
     return False
 
 
-def _wait_for_pipe(runtime, stop, reconnect=False):
+def _wait_for_pipe(runtime, stop, reconnect=False, status=None):
     usb = LibUsb0(runtime / "amd64" / "libusb0.dll")
     deadline = time.monotonic() + 20
     if reconnect and not _stable_device(usb, stop, deadline):
         return None
+    extended = False
     while not stop.is_set():
         requests = usb.mode_requests
         logger.info("重新枚举 USB 设备")
         pipe = _open_qt_pipe(usb, stop, deadline)
         if pipe is not None:
             return pipe
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline and not extended and usb.mode_accepted and usb.awaiting_device:
+            # Windows can retain the old device node for about a minute after
+            # a successful mode switch. Do not resend 0x52 to a stale handle.
+            extended = True
+            deadline += 60
+            logger.info("USB 模式切换后设备尚未恢复，延长枚举等待 60 秒")
+            if status:
+                status("Windows 正在重新识别 iPhone，最多再等 60 秒，可随时停止…")
+        elif now >= deadline:
             reason = usb.pending or "未找到可用设备"
             if not usb.apple_devices():
                 reason = "USB 采集驱动未识别到手机，请确认 Apple Devices 能看到手机。" + reason
@@ -984,7 +1016,13 @@ def _stream(pipe, stop, status, receive, decoder_h264, attempt):
         logger.info("USB 接口已打开，等待 PING")
         status("USB 接口已打开，等待 iPhone 响应…")
         while not stop.is_set():
-            payload = pipe.read_packet(500)
+            try:
+                payload = pipe.read_packet(500)
+            except InvalidPacketLength:
+                if handshake or attempt or stop.is_set():
+                    raise
+                logger.warning("USB 首包长度异常，重新打开投屏接口")
+                return False
             if stop.is_set():
                 break
             idle_reads = idle_reads + 1 if payload is None else 0
@@ -1024,15 +1062,11 @@ def _stream(pipe, stop, status, receive, decoder_h264, attempt):
                     raise RuntimeError(LOST_PHONE)
                 reason = "iPhone 已响应但未收到画面" if handshake else "USB 接口已打开但 iPhone 未响应"
                 raise RuntimeError(reason + "，请重新插拔数据线、解锁并信任电脑，或改用 AirPlay")
-        for packet in protocol.shutdown():
+        for packet in protocol.shutdown() if handshake else ():
             try:
                 pipe.write(packet)
             except Exception:
                 pass
         return True
     finally:
-        try:
-            pipe.usb.screen_mode(pipe.handle, 0)
-        except Exception:
-            logger.exception("关闭投屏模式失败")
-        pipe.close()
+        pipe.close(restore_mode=True)

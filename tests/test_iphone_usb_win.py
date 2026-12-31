@@ -39,10 +39,34 @@ class QuickTimeProtocolTests(unittest.TestCase):
         from ddtool.qt_protocol import parse_cvrp
         packet = parse_cvrp(fixture("cvrp-request")[4:])
         self.assertTrue(packet.device_clock)
-        self.assertTrue(packet.sps.startswith(b"\x67") or packet.sps[:1] == b"\x67" or packet.sps)
-        self.assertTrue(packet.pps)
+        self.assertEqual(packet.sps[0] & 31, 7)
+        self.assertEqual(packet.pps[0] & 31, 8)
         self.assertGreater(packet.width, 0)
         self.assertGreater(packet.height, 0)
+
+    def test_avc_parameter_sets_use_full_lengths_and_skip_extra_sps(self):
+        from ddtool.qt_protocol import _avc_parameter_sets
+
+        sps = b"\x67" + bytes(255)
+        pps = b"\x68\x01"
+        blob = b"\x01\x64\x00\x33\xff\xe2\x01\x00" + sps + b"\x00\x01\x67\x01\x00\x02" + pps
+        self.assertEqual(_avc_parameter_sets(blob), (sps, pps))
+        with self.assertRaises(ValueError):
+            _avc_parameter_sets(blob[:-1])
+
+    def test_first_video_frame_decodes(self):
+        try:
+            import av
+        except ImportError:
+            self.skipTest("PyAV is an optional mirror component")
+        from ddtool.iphone_usb_win import H264Decoder
+        from ddtool.qt_protocol import QtSession
+
+        session = QtSession()
+        session.handle(fixture("cvrp-request")[4:])
+        _, packets = session.handle(fixture("asyn-feed")[4:])
+        image, = H264Decoder(av).decode(packets[0])
+        self.assertEqual((image.width(), image.height()), (1126, 2436))
 
     def test_feed_extracts_length_prefixed_nalus(self):
         from ddtool.qt_protocol import parse_feed, annexb_from_avcc
@@ -51,6 +75,16 @@ class QuickTimeProtocolTests(unittest.TestCase):
         annexb = annexb_from_avcc(sample.avcc)
         self.assertTrue(annexb.startswith(b"\x00\x00\x00\x01"))
         self.assertIn(b"\x00\x00\x00\x01", annexb[4:])
+
+    def test_clock_request_subscribes_once_to_display_only(self):
+        from ddtool.qt_protocol import QtSession, clock_reply, hpd0_packet, hpd1_packet
+        session = QtSession(clock=lambda: 123)
+        request = fixture("cwpa-request1")
+        correlation = struct.unpack_from("<Q", request, 20)[0]
+        replies, frames = session.handle(request[4:])
+        self.assertEqual(replies, [hpd1_packet(), clock_reply(correlation, 123)])
+        self.assertEqual(frames, [])
+        self.assertEqual(session.shutdown(), [hpd0_packet()])
 
     def test_session_replies_to_handshake_and_emits_video(self):
         from ddtool.qt_protocol import QtSession, ping_packet
@@ -372,6 +406,45 @@ class UsbSelectionTests(unittest.TestCase):
             Mock(bmAttributes=2, bEndpointAddress=2, wMaxPacketSize=512),
         ]))
 
+    def test_stale_first_fragment_reconnects_once(self):
+        stop = Mock()
+        stop.is_set.return_value = False
+        pipe = Mock()
+        pipe.read_packet.side_effect = self.module.InvalidPacketLength("bad length")
+        self.assertFalse(self.module._stream(pipe, stop, Mock(), Mock(), Mock(), 0))
+        pipe.close.assert_called_once_with(restore_mode=True)
+        with self.assertRaises(self.module.InvalidPacketLength):
+            self.module._stream(pipe, stop, Mock(), Mock(), Mock(), 1)
+
+    def test_usb_reuses_read_buffer_without_returning_previous_tail(self):
+        pipe = self.module.UsbPipe(self.usb, self.phone, 2, 0x86, 5)
+        chunks = iter([b"abcdef", b"xy"])
+
+        def read(handle, ep, buf, size, timeout):
+            chunk = next(chunks)
+            buf[:len(chunk)] = chunk
+            return len(chunk)
+
+        self.dll.usb_bulk_read.side_effect = read
+        self.assertEqual(pipe._read(512, 500), b"abcdef")
+        self.assertEqual(pipe._read(65536, 500), b"xy")
+        first, second = self.dll.usb_bulk_read.call_args_list
+        self.assertIs(first.args[2], second.args[2])
+
+    def test_stop_before_ping_releases_before_disabling_without_bulk_write(self):
+        pipe = self.module.UsbPipe(self.usb, self.phone, 2, 0x86, 5)
+        stop = Mock()
+        stop.is_set.return_value = True
+        self.dll.usb_control_msg.return_value = 0
+        self.assertTrue(self.module._stream(pipe, stop, Mock(), Mock(), Mock(), 0))
+        pipe.close(restore_mode=True)
+        self.dll.usb_bulk_write.assert_not_called()
+        self.assertEqual([call[0] for call in self.dll.method_calls], [
+            "usb_release_interface", "usb_control_msg", "usb_close",
+        ])
+        self.dll.usb_control_msg.assert_called_once_with(
+            self.phone, 0x40, 0x52, 0, 0, None, 0, 1000)
+
     def test_single_device_opens_without_probe(self):
         self._report_active_configuration(5)
         self.usb.apple_devices.return_value = [self.phone]
@@ -407,6 +480,38 @@ class UsbSelectionTests(unittest.TestCase):
             self.module._log_descriptors(self.phone)
         for field in ("config=5", "iface=3 alt=0 class=FF/2A", "addr=0x81", "addr=0x02"):
             self.assertIn(field, str(logs.output))
+
+    def test_slow_reenumeration_after_accepted_switch(self):
+        stop, status = Mock(), Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        self.usb.apple_devices.side_effect = [[self.phone], [], [], [self.mux]]
+        self.usb.qt_config.side_effect = [None, self.qt]
+
+        def control(handle, req_type, request, value, index, buf, length, timeout):
+            if request == 0x52:
+                return 0
+            buf[0] = 5 if self.usb.mode_requests else 4
+            return 1
+
+        self.dll.usb_control_msg.side_effect = control
+        with patch.object(self.module, "LibUsb0", return_value=self.usb), \
+                patch.object(self.module.time, "monotonic", side_effect=[0, 1, 21, 65]):
+            pipe = self.module._wait_for_pipe(Path("."), stop, status=status)
+        self.assertEqual(self.usb.mode_requests, 1)
+        status.assert_called_once()
+        self.assertIsNotNone(pipe)
+        pipe.close()
+
+    def test_can_cancel_during_extended_wait(self):
+        stop = Mock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = [False, True]
+        self.usb.apple_devices.side_effect = [[self.phone], []]
+        self.dll.usb_control_msg.side_effect = [1, 0]
+        with patch.object(self.module, "LibUsb0", return_value=self.usb), \
+                patch.object(self.module.time, "monotonic", side_effect=[0, 1, 21]):
+            self.assertIsNone(self.module._wait_for_pipe(Path("."), stop))
+        self.assertEqual(stop.wait.call_count, 2)
 
     def test_mode_timeout_preserves_result_and_driver_error(self):
         self.usb.apple_devices.return_value = [self.phone]

@@ -2,7 +2,7 @@ import asyncio
 import sys
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QImage
@@ -14,6 +14,54 @@ from ddtool.mirror_view import MirrorView
 
 
 class BleHidTests(unittest.TestCase):
+    def test_advertising_tolerates_transient_aborted_state(self):
+        provider, statuses = Mock(), Mock()
+        type(provider).advertisement_status = PropertyMock(
+            side_effect=[statuses.ABORTED, statuses.STARTED])
+        with patch("ddtool.ble_hid_windows.asyncio.sleep", new_callable=AsyncMock) as wait:
+            asyncio.run(WinHid._wait_for_advertising(provider, statuses))
+            wait.assert_awaited_once()
+
+    def test_failed_advertising_does_not_report_ready(self):
+        statuses = Mock()
+        provider = Mock(advertisement_status=statuses.ABORTED)
+        with patch("ddtool.ble_hid_windows.asyncio.sleep", new_callable=AsyncMock):
+            with self.assertRaisesRegex(RuntimeError, "广播启动失败"):
+                asyncio.run(WinHid._wait_for_advertising(provider, statuses))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Bluetooth")
+    def test_windows_service_policy_only_skips_device_info(self):
+        from winrt.windows.devices.bluetooth import BluetoothError
+        backend = WinHid(Mock())
+        factory = AsyncMock()
+        with patch("winrt.windows.devices.bluetooth.genericattributeprofile.GattServiceProvider",
+                   create_async=factory):
+            factory.return_value = Mock(error=BluetoothError.DISABLED_BY_POLICY)
+            self.assertIsNone(asyncio.run(backend._service("180A")))
+            with self.assertRaisesRegex(RuntimeError, "1812.*DISABLED_BY_POLICY"):
+                asyncio.run(backend._service("1812"))
+            factory.return_value = Mock(error=BluetoothError.RADIO_NOT_AVAILABLE)
+            with self.assertRaisesRegex(RuntimeError, "打开电脑蓝牙"):
+                asyncio.run(backend._service("180F"))
+            provider = Mock()
+            factory.return_value = Mock(error=BluetoothError.SUCCESS, service_provider=provider)
+            self.assertIs(asyncio.run(backend._service("1812")), provider)
+            self.assertEqual(backend.providers, [provider])
+
+    def test_drag_and_wheel_preserve_button_until_release(self):
+        control, backend = self.connected_control()
+        control.pointer(0, .25, .2)
+        control.pointer(2, .5, .6)
+        control.wheel(-120)
+        control.pointer(1, .8, 1.2)
+        control.pointer(2, .9, .8)
+        self.assertEqual([call.args for call in backend.send.call_args_list], [
+            (2, mouse_report(1, .25, .2)), (3, relative_report(1)),
+            (2, mouse_report(1, .5, .6)),
+            (3, relative_report(1, wheel=-1)), (3, relative_report(1)),
+            (2, mouse_report(0, .8, 1)), (3, relative_report()),
+        ])
+
     def test_absolute_mouse_report(self):
         self.assertEqual(abs_coord(-1), 0)
         self.assertEqual(abs_coord(2), 32767)

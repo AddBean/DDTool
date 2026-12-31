@@ -47,6 +47,7 @@ class WinHid(HidTarget):
         self.loop = self.task = None
         self.stopped = threading.Event()
         self.providers = []
+        self.advertiser = None
         self.reports = {}
 
     def start(self):
@@ -112,11 +113,12 @@ class WinHid(HidTarget):
         finally:
             self.loop = None
             self.reset()
-            for provider in self.providers:
+            if self.advertiser is not None:
                 try:
-                    provider.stop_advertising()
+                    self.advertiser.stop_advertising()
                 except OSError:
                     pass
+                self.advertiser = None
             self.providers.clear()
             self.reports.clear()
 
@@ -124,10 +126,9 @@ class WinHid(HidTarget):
         from winrt.windows.devices.bluetooth import BluetoothAdapter, BluetoothError
         from winrt.windows.devices.bluetooth.genericattributeprofile import (
             GattCharacteristicProperties,
-            GattLocalCharacteristicParameters,
             GattLocalDescriptorParameters,
             GattProtectionLevel,
-            GattServiceProvider,
+            GattServiceProviderAdvertisementStatus as AdStatus,
             GattServiceProviderAdvertisingParameters,
         )
 
@@ -139,10 +140,12 @@ class WinHid(HidTarget):
 
         battery = await self._service("180F")
         await self._static(battery.service, "2A19", bytes((100,)), notify=True)
+        # Windows can reserve Device Information even when HID is available.
         info = await self._service("180A")
-        await self._static(info.service, "2A29", b"DDTool")
-        await self._static(info.service, "2A24", HID_NAME.encode())
-        await self._static(info.service, "2A50", bytes((1, 0xFF, 0xFF, 1, 0, 0, 1)))
+        if info is not None:
+            await self._static(info.service, "2A29", b"DDTool")
+            await self._static(info.service, "2A24", HID_NAME.encode())
+            await self._static(info.service, "2A50", bytes((1, 0xFF, 0xFF, 1, 0, 0, 1)))
 
         hid = await self._service("1812")
         hid_params = dict(encrypted=True)
@@ -175,13 +178,31 @@ class WinHid(HidTarget):
         adv.is_connectable = True
         adv.is_discoverable = True
         hid.start_advertising_with_parameters(adv)
+        self.advertiser = hid
+        await self._wait_for_advertising(hid, AdStatus)
+        self._refresh_clients()
+
+    @staticmethod
+    async def _wait_for_advertising(provider, statuses):
+        # Some adapters briefly report ABORTED while starting the radio.
+        for _ in range(30):
+            if provider.advertisement_status in (
+                statuses.STARTED, statuses.STARTED_WITHOUT_ALL_ADVERTISEMENT_DATA
+            ):
+                return
+            await asyncio.sleep(0.1)
+        raise RuntimeError("蓝牙广播启动失败，请检查电脑蓝牙后重试")
 
     async def _service(self, short):
         from winrt.windows.devices.bluetooth import BluetoothError
         from winrt.windows.devices.bluetooth.genericattributeprofile import GattServiceProvider
         result = await GattServiceProvider.create_async(_guid(short))
+        if result.error in (BluetoothError.RADIO_NOT_AVAILABLE, BluetoothError.DISABLED_BY_USER):
+            raise RuntimeError("蓝牙不可用，请打开电脑蓝牙后重新连接反控")
+        if short == "180A" and result.error == BluetoothError.DISABLED_BY_POLICY:
+            return None
         if result.error != BluetoothError.SUCCESS:
-            raise RuntimeError("Windows 无法发布蓝牙 HID 服务")
+            raise RuntimeError(f"Windows 无法发布蓝牙服务 {short}（{result.error.name}）")
         self.providers.append(result.service_provider)
         return result.service_provider
 
