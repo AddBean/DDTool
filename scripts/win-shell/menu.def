@@ -1,0 +1,4 @@
+LIBRARY DDToolMenu
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

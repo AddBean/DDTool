@@ -5,7 +5,7 @@ if (!$vs) { throw 'Install Visual Studio C++ x64 build tools and Windows SDK' }
 $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 $stage = 'build\menu-identity'
 New-Item -ItemType Directory -Force $stage | Out-Null
-cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /MT /O2 /LD scripts\win-shell\menu.cpp /Fobuild\menu.obj /Fedist\DDTool\DDToolMenu.dll shell32.lib shlwapi.lib ole32.lib uuid.lib advapi32.lib /link /IMPLIB:build\menu.lib"
+cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /MT /O2 /LD scripts\win-shell\menu.cpp /Fobuild\menu.obj /Fedist\DDTool\DDToolMenu.dll shell32.lib shlwapi.lib ole32.lib uuid.lib advapi32.lib /link /DEF:scripts\win-shell\menu.def /IMPLIB:build\menu.lib"
 if ($LASTEXITCODE) { throw 'Menu DLL build failed' }
 Copy-Item assets\tray_icon.png dist\DDTool\MenuLogo.png
 [xml]$xml = Get-Content -Raw "$PSScriptRoot\AppxManifest.xml"

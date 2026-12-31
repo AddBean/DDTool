@@ -76,3 +76,15 @@ class ModernMenuTests(unittest.TestCase):
         self.assertEqual({item.get("Type") for item in items}, {"*", "Directory", r"Directory\Background"})
         for item in items:
             self.assertEqual(item.find("{*}Verb").get("Clsid"), server.get("Id"))
+
+    def test_com_exports_match_sdk_declarations(self):
+        root = Path(__file__).resolve().parents[1] / "scripts/win-shell"
+        source = (root / "menu.cpp").read_text(encoding="utf-8")
+        self.assertRegex(source, r"STDAPI\s+DllGetClassObject\s*\(")
+        self.assertRegex(source, r"STDAPI\s+DllCanUnloadNow\s*\(")
+        self.assertNotIn("__declspec(dllexport)", source)
+        exports = (root / "menu.def").read_text(encoding="utf-8")
+        self.assertRegex(exports, r"DllGetClassObject\b")
+        self.assertRegex(exports, r"DllCanUnloadNow\b")
+        build = (root / "build.ps1").read_text(encoding="utf-8")
+        self.assertIn("menu.def", build)

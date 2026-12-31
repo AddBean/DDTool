@@ -148,11 +148,11 @@ public:
     }
 };
 
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID cls, REFIID iid, void** out) {
+STDAPI DllGetClassObject(REFCLSID cls, REFIID iid, void** out) {
     static Factory factory;
     *out = nullptr;
     return cls == commandId ? factory.QueryInterface(iid, out) : CLASS_E_CLASSNOTAVAILABLE;
 }
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
+STDAPI DllCanUnloadNow() {
     return InterlockedCompareExchange(&objects, 0, 0) ? S_FALSE : S_OK;
 }
