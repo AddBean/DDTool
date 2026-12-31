@@ -65,6 +65,8 @@ class Workbench(QObject):
     shellConfigChanged = Signal()
     shellContextChanged = Signal()
     shellRunRequested = Signal(str, str)
+    menuTrustRequested = Signal()
+    _menuTrustResult = Signal(str)
     updateChanged = Signal()
     updatePrompt = Signal()
     _updateProgress = Signal(int, int, float)
@@ -115,6 +117,8 @@ class Workbench(QObject):
         self._settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.Format.IniFormat)
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
         self._shell_warning = ""
+        self._trust_pending = False
+        self._menuTrustResult.connect(self._finish_menu_trust, Qt.QueuedConnection)
         self._shell = ShortcutConfig.load(self._shell_path, packaged=self.shellCanInstall)
         self._shell_directory: Path | None = None
         self._selection = None
@@ -261,6 +265,64 @@ class Workbench(QObject):
 
         return windows_menu.package_path(Path(sys.executable)) is not None
 
+    @Property(bool, notify=shellConfigChanged)
+    def menuTrustNeeded(self):
+        from ddtool import windows_menu
+
+        if not self.shellCanInstall or not self._shell.enabled or self._trust_pending:
+            return False
+        try:
+            return windows_menu.needs_trust(Path(sys.executable))
+        except (OSError, ValueError):
+            return False
+
+    def offer_menu_trust(self):
+        from ddtool import windows_menu
+
+        if self.menuTrustNeeded and self._settings.value("menu/offered", "") != windows_menu.CERT_SHA256:
+            self._settings.setValue("menu/offered", windows_menu.CERT_SHA256)
+            self.menuTrustRequested.emit()
+
+    @Slot()
+    def requestMenuTrust(self):
+        if self.menuTrustNeeded:
+            self.menuTrustRequested.emit()
+
+    @Slot()
+    def confirmMenuTrust(self):
+        from ddtool import windows_menu
+
+        if not self.menuTrustNeeded:
+            return
+        self._trust_pending = True
+        self.shellConfigChanged.emit()
+
+        def install():
+            try:
+                windows_menu.trust_certificate(Path(sys.executable))
+            except (OSError, ValueError) as error:
+                self._menuTrustResult.emit(str(error))
+            else:
+                self._menuTrustResult.emit("")
+
+        self._executor.submit(install)
+
+    @Slot(str)
+    def _finish_menu_trust(self, error):
+        self._trust_pending = False
+        if self._shell.enabled:
+            if not error:
+                try:
+                    self._register_shell(self._shell)
+                except (OSError, ValueError) as exc:
+                    error = str(exc)
+            if error:
+                self._shell_warning = error
+                self._record("error", error)
+            elif not self._shell_warning:
+                self._record("info", "Windows 11 右键菜单已启用。")
+        self.shellConfigChanged.emit()
+
     @Property("QVariantMap", notify=shellConfigChanged)
     def shellConfig(self) -> dict:
         return self._shell.values()
@@ -281,8 +343,7 @@ class Workbench(QObject):
             values["mode"] = "chooser"
         if target in pinned:
             pinned.remove(target)
-            if not pinned and values["mode"] in {"pinned", "chooser"}:
-                values["enabled"] = False
+            values["mode"] = "pinned"
         else:
             if self.shellSupported:
                 if not values["enabled"]:
@@ -352,8 +413,8 @@ class Workbench(QObject):
         values["targets"] = [target for target in values["targets"] if target in available]
         if values["mode"] not in available | {"chooser", "pinned"}:
             values["mode"] = "chooser"
-        if values["mode"] in {"chooser", "pinned"} and not values["targets"]:
-            values["enabled"] = False
+        if not values["targets"]:
+            values.update(mode="pinned", direct_run=False)
         if values != self._shell.values() or values["mode"] == "pinned":
             error = self.saveShellConfig(values)
             if error:
@@ -384,7 +445,11 @@ class Workbench(QObject):
                               "background": "文件夹空白处", "desktop": "桌面"}[activation.scope]
         self.shellContextChanged.emit()
         if self._shell.mode == "pinned" and activation.entry:
-            target = next((key for key in self._shell.targets if entry_token(key) == activation.entry), None)
+            candidates = ["tools", *(f"tool:{item['key']}" for item in self.shellTools),
+                          *(key for key in self._shell.targets if not key.startswith("tool:"))]
+            if activation.scope in {"background", "desktop"}:
+                candidates.append("actions")
+            target = next((key for key in candidates if entry_token(key) == activation.entry), None)
             if target is not None:
                 self._open_shell_target(target, direct_run=self._shell.direct_run)
             else:
@@ -439,10 +504,8 @@ class Workbench(QObject):
     def shellTools(self):
         if not self._shell.enabled or not self._selection:
             return []
-        selected = {*self._shell.targets, self._shell.mode}
         return [{"key": key, "label": file_tools.LABELS[key], "tool": True}
-                for key in file_tools.available(self._selection)
-                if "tools" in selected or f"tool:{key}" in selected]
+                for key in file_tools.available(self._selection)]
 
     @Slot(str)
     def runShellTool(self, key):

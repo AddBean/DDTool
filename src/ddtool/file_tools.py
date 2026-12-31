@@ -74,22 +74,23 @@ def available(path: Path) -> list[str]:
     return file_keys(path)
 
 
+IMAGE_FIRST = ("compress", "resize", "png", "jpeg", "webp", "pdf", "thumb", "clean", "dimensions")
+FILE_GROUPS = {
+    "image": ((".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif", ".gif"),
+              tuple(dict.fromkeys((*IMAGE_FIRST, *IMAGES)))),
+    "video": (tuple(sorted(EXTENSIONS)), tuple(VIDEOS)),
+    "apk": ((".apk",), ("apk", "verify")),
+    "archive": ((".zip", ".jar", ".aab"), ("verify",)),
+    "json": ((".json",), ("pretty", "minify", "lines")),
+    "text": ((".txt", ".md", ".log", ".csv", ".xml", ".py", ".kt", ".java"), ("lines",)),
+}
+COMMON_FILES = ("sha256", "zip")
+
+
 def file_keys(path):
     ext = path.suffix.lower()
-    keys = []
-    if ext in EXTENSIONS:
-        keys.extend(VIDEOS)
-    if ext == ".apk":
-        keys.append("apk")
-    if ext in {".zip", ".apk", ".jar", ".aab"}:
-        keys.append("verify")
-    if ext in {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tiff", ".tif", ".gif"}:
-        keys.extend(IMAGES)
-    if ext == ".json":
-        keys.extend(["pretty", "minify"])
-    if ext in {".txt", ".md", ".json", ".log", ".csv", ".xml", ".py", ".kt", ".java"}:
-        keys.append("lines")
-    return keys + ["sha256", "zip"]
+    keys = next((keys for extensions, keys in FILE_GROUPS.values() if ext in extensions), ())
+    return [*keys, *COMMON_FILES]
 
 
 def command(args, cwd=None, timeout=180):

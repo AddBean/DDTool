@@ -1,5 +1,7 @@
 """Per-user Windows 11 Explorer extension, alongside the classic shell verbs."""
 
+import base64
+import hashlib
 import os
 import subprocess
 import sys
@@ -59,6 +61,61 @@ def package_path(executable: Path) -> Path | None:
     return None
 
 
+CERTIFICATE = "DDTool-Windows-x64-Menu.cer"
+CERT_SHA256 = "864F1E55B884F51E5DDAF5516811987037878568DBB94680FB0628762FD7725A"
+
+
+def _certificate(executable: Path) -> bytes:
+    data = executable.with_name(CERTIFICATE).read_bytes()
+    if hashlib.sha256(data).hexdigest().upper() != CERT_SHA256:
+        raise ValueError("菜单证书校验失败，请重新下载安装包。")
+    return data
+
+
+def needs_trust(executable: Path) -> bool:
+    if package_path(executable) != executable.with_name(PACKAGE) or not executable.with_name(CERTIFICATE).is_file():
+        return False
+    import winreg
+
+    # Windows indexes certificates by SHA-1 thumbprint. The pin above uses SHA-256.
+    thumbprint = hashlib.sha1(_certificate(executable), usedforsecurity=False).hexdigest().upper()
+    store = r"SOFTWARE\Microsoft\SystemCertificates\TrustedPeople\Certificates"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, store + "\\" + thumbprint):
+            return False
+    except FileNotFoundError:
+        return True
+
+
+def trust_certificate(executable: Path) -> None:
+    if not needs_trust(executable):
+        return
+    # Pass only the pinned DER bytes. The elevated process never reads a user-writable path.
+    der = base64.b64encode(_certificate(executable)).decode("ascii")
+    script = f"""
+$ErrorActionPreference = 'Stop'
+$bytes = [Convert]::FromBase64String('{der}')
+$cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+$store = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople', 'LocalMachine')
+$store.Open('ReadWrite')
+try {{ $store.Add($cert) }} finally {{ $store.Close() }}
+"""
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    elevate = rf"""
+$ErrorActionPreference = 'Stop'
+$p = Start-Process -FilePath "$PSHOME\powershell.exe" -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -EncodedCommand {encoded}'
+exit $p.ExitCode
+"""
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", elevate],
+                                capture_output=True, timeout=150, creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("等待管理员授权超时，仍可使用经典菜单。") from exc
+    if result.returncode or needs_trust(executable):
+        raise ValueError("授权已取消或证书未导入，仍可使用经典菜单。")
+
+
 def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
     import winreg
 
@@ -76,6 +133,8 @@ def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
     if (only_matching and previous != executable) or (not install and not previous):
         return
     if install:
+        if needs_trust(executable):
+            raise ValueError("请在系统右键设置中确认信任 AddBean 菜单证书。")
         declared = executable.with_name("DDToolMenu.publisher").read_text(encoding="utf-8-sig").strip()
         if publisher and publisher != declared:
             raise ValueError("菜单签名发布者已变更，请先用旧版关闭入口。")

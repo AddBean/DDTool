@@ -157,6 +157,13 @@ Basic.ApplicationWindow {
     signal quitRequested()
 
     Prompt {
+        id: menuTrustPrompt
+        title: "启用 Windows 11 右键菜单？"
+        message: "继续后，Windows 会请求管理员授权，将 AddBean 自签名测试证书加入本机的“受信任的人”。这会影响所有用户对该证书签名的其他软件的信任。仅在信任 AddBean 的测试电脑上继续。取消后仍可通过“显示更多选项”使用经典菜单。"
+        confirmText: "信任并启用"
+        onAccepted: workbench.confirmMenuTrust()
+    }
+    Prompt {
         id: shellRunPrompt
         title: "确认运行操作？"
         confirmText: "运行"
@@ -166,6 +173,7 @@ Basic.ApplicationWindow {
     Connections {
         target: workbench
         function onHotkeyRecordingChanged(active) { window.recording = active }
+        function onMenuTrustRequested() { menuTrustPrompt.open() }
         function onShellRunRequested(name, directory) {
             shellRunPrompt.message = name + "\n\n所选路径：" + directory
             shellRunPrompt.open()
@@ -563,7 +571,7 @@ Basic.ApplicationWindow {
             ListView {
                 id: results
                 Layout.fillWidth: true
-                Layout.preferredHeight: 245
+                Layout.preferredHeight: 268
                 clip: true
                 model: {
                     const recent = workbench.recent.map(a => a.key)
@@ -597,10 +605,23 @@ Basic.ApplicationWindow {
                     required property int index
                     required property var modelData
                     width: results.width
-                    height: 36
+                    height: 42
                     text: modelData.name
                     onClicked: { results.currentIndex = index; results.choose() }
                     contentItem: RowLayout {
+                        spacing: 10
+                        LetterMark {
+                            visible: !result.modelData.page
+                            size: 28
+                            name: result.modelData.name
+                            toneKey: result.modelData.key
+                        }
+                        Icon {
+                            visible: !!result.modelData.page
+                            name: window.pages.find(page => page.key === result.modelData.key)?.icon || "arrow-right"
+                            size: 16
+                            tint: Theme.muted
+                        }
                         Text { Layout.fillWidth: true; text: result.modelData.name; textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight }
                         Text {
                             text: result.modelData.page ? "前往" : result.modelData.direct ? "直接执行" : "需确认"

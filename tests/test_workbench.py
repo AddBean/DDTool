@@ -803,7 +803,22 @@ class WorkbenchTests(unittest.TestCase):
             self.assertFalse(config.direct_run)
             self.assertEqual(config.targets, ("action:" + action,))
             self.assertEqual(self.bridge.toggleShellPin(action), "")
-            self.assertFalse(self.bridge.shellConfig["enabled"])
+            self.assertTrue(self.bridge.shellConfig["enabled"])
+            self.assertEqual(self.bridge.shellConfig["targets"], [])
+
+    def test_unpinned_image_tool_checks_selection_before_running(self):
+        jpg = self.directory / "照片.JPG"
+        txt = self.directory / "说明.txt"
+        jpg.touch()
+        txt.touch()
+        with patch("ddtool.workbench.IS_MACOS", False), patch("ddtool.workbench.apply_integration", return_value=None), \
+                patch.object(self.bridge, "_run_tool") as execute:
+            self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True, mode="pinned", targets=()).values()), "")
+            token = entry_token("tool:compress")
+            self.bridge.activate_shell(Activation("file", str(txt), token))
+            execute.assert_not_called()
+            self.bridge.activate_shell(Activation("file", str(jpg), token))
+            execute.assert_called_once_with("compress", jpg)
 
     def test_repair_windows_menu_on_startup_only_when_enabled(self):
         from unittest.mock import PropertyMock
@@ -827,6 +842,31 @@ class WorkbenchTests(unittest.TestCase):
             self.assertEqual(repair.call_args.args[0], config)
             self.assertIn("power", repair.call_args.kwargs["labels"])
 
+    def test_menu_trust_offered_once_and_manual_retry_requires_confirmation(self):
+        from unittest.mock import PropertyMock
+
+        prompts = []
+        self.bridge.menuTrustRequested.connect(lambda: prompts.append(True))
+        with patch.object(Workbench, "shellCanInstall", new_callable=PropertyMock, return_value=True), \
+                patch("ddtool.windows_menu.needs_trust", return_value=True), \
+                patch("ddtool.windows_menu.trust_certificate") as install, \
+                patch("ddtool.workbench.apply_integration", return_value=None) as register:
+            self.bridge.offer_menu_trust()
+            self.assertFalse(prompts)
+            self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True).values()), "")
+            self.bridge.offer_menu_trust()
+            self.bridge.offer_menu_trust()
+            self.assertEqual(len(prompts), 1)
+            self.bridge.requestMenuTrust()
+            self.assertEqual(len(prompts), 2)
+            install.assert_not_called()
+            self.bridge.confirmMenuTrust()
+            self.bridge.confirmMenuTrust()
+            self.bridge._executor.submit(lambda: None).result(timeout=3)
+            self.app.processEvents()
+            install.assert_called_once()
+            self.assertEqual(register.call_count, 2)
+
     def test_windows_modern_failure_keeps_classic_registration(self):
         import sys
         from unittest.mock import MagicMock
@@ -844,7 +884,15 @@ class WorkbenchTests(unittest.TestCase):
                 pins = ("folder", "tool:zip")
                 self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True, mode="pinned", targets=pins).values()), "")
                 entries = [c.args[4] for c in registry.SetValueEx.call_args_list if c.args[1] == "Entries"]
-                self.assertEqual([row[:24] for row in entries[-1]], [entry_token(key) for key in pins])
+                rows = entries[-1]
+                self.assertIn(".jpg", rows[0])
+                self.assertEqual(rows[1][:24], entry_token("tool:compress"))
+                generic = rows[rows.index(":file") + 1:rows.index(":directory")]
+                self.assertEqual([row[:24] for row in generic],
+                                 [entry_token(key) for key in ("tool:sha256", "tool:zip", "folder")])
+                icons = [c.args[4] for c in registry.SetValueEx.call_args_list if c.args[1] == "Icon"]
+                self.assertGreater(len(icons), 20)
+                self.assertEqual(set(icons), {f'"{sys.executable}",0'})
 
     def test_pinned_command_requires_confirmation_and_uses_clicked_directory(self) -> None:
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)
@@ -868,7 +916,8 @@ class WorkbenchTests(unittest.TestCase):
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[1], self.directory)
             self.bridge.deleteAction(action)
-            self.assertFalse(self.bridge.shellConfig["enabled"])
+            self.assertTrue(self.bridge.shellConfig["enabled"])
+            self.assertEqual(self.bridge.shellConfig["targets"], [])
 
     def test_pinned_direct_run_uses_folder_without_opening_workbench(self) -> None:
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)

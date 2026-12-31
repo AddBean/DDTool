@@ -1,3 +1,4 @@
+import base64
 import os
 import sys
 import tempfile
@@ -33,6 +34,44 @@ class ModernMenuTests(unittest.TestCase):
         if name not in self.values:
             raise FileNotFoundError
         return self.values[name], 1
+
+    def install_fixture(self):
+        self.exe.with_name(menu.PACKAGE).touch()
+        cert = Path(__file__).resolve().parents[1] / "scripts/win-shell" / menu.CERTIFICATE
+        self.exe.with_name(menu.CERTIFICATE).write_bytes(cert.read_bytes())
+        self.registry.OpenKey.side_effect = FileNotFoundError
+        return cert.read_bytes()
+
+    def test_only_pinned_certificate_reaches_machine_trust_store(self):
+        data = self.install_fixture()
+        self.assertTrue(menu.needs_trust(self.exe))
+        with self.assertRaisesRegex(ValueError, "信任"):
+            menu.synchronize(self.exe, "入口", only_matching=False)
+        self.run_ps.assert_not_called()
+        def grant(*args, **kwargs):
+            self.registry.OpenKey.side_effect = None
+            return self.run_ps.return_value
+
+        self.run_ps.side_effect = grant
+        menu.trust_certificate(self.exe)
+        outer = self.run_ps.call_args.args[0][-1]
+        self.assertIn("-Verb RunAs", outer)
+        inner = base64.b64decode(outer.split("-EncodedCommand ")[1].split("'")[0]).decode("utf-16-le")
+        self.assertIn(base64.b64encode(data).decode("ascii"), inner)
+        self.assertIn("'TrustedPeople', 'LocalMachine'", inner)
+        self.assertNotIn(str(self.exe.parent), inner)
+        menu.trust_certificate(self.exe)
+        self.run_ps.assert_called_once()
+
+    def test_tampered_certificate_and_cancelled_uac(self):
+        self.install_fixture()
+        self.run_ps.return_value.returncode = 1
+        with self.assertRaisesRegex(ValueError, "取消"):
+            menu.trust_certificate(self.exe)
+        self.exe.with_name(menu.CERTIFICATE).write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            menu.trust_certificate(self.exe)
+        self.run_ps.assert_called_once()
 
     def test_registration_repair_and_uninstall(self):
         self.exe.with_name(menu.PACKAGE).touch()

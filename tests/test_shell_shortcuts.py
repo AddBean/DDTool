@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 
 from ddtool.local_activation import receive_activations
 from ddtool.macos_shortcuts import OWNER, WORKFLOW_NAME, apply_registration as apply_macos, write_workflow
-from ddtool.shell_shortcuts import MAX_MESSAGE, Activation, ShortcutConfig, entry_token
+from ddtool.shell_shortcuts import MAX_MESSAGE, OLD_PINS, Activation, ShortcutConfig, entry_token, menu_targets
 from ddtool.windows_shortcuts import LOCATIONS, VERB, apply_registration as apply_windows, launch_command, plain_menu_label
 
 
@@ -80,14 +80,25 @@ class ShellShortcutTests(unittest.TestCase):
                 labels = {"folder": "打开目录", "action:sample": "构建"}
                 apply_windows(pinned, executable, labels=labels)
                 for scope, parent in locations.items():
-                    for target in pinned.targets:
-                        token = entry_token(target)
-                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{VERB}.{token}\command") as key:
-                            self.assertEqual(winreg.QueryValueEx(key, "")[0], launch_command(executable, scope, token))
+                    group = {"file": "image", "directory": "directory"}.get(scope, "background")
+                    cascade = rf"{parent}\{VERB}.{entry_token('menu:' + group)}"
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cascade) as key:
+                        self.assertEqual(winreg.QueryValueEx(key, "SubCommands")[0], "")
+                        self.assertEqual(winreg.QueryValueEx(key, "Icon")[0], f'"{executable}",0')
+                        if scope == "file":
+                            self.assertIn(".jpg", winreg.QueryValueEx(key, "AppliesTo")[0])
+                    for i, target in enumerate(menu_targets(pinned, group)):
+                        child = rf"{cascade}\shell\DDTool.{i:04d}"
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, child + r"\command") as key:
+                            self.assertEqual(winreg.QueryValueEx(key, "")[0], launch_command(executable, scope, entry_token(target)))
+                apply_windows(replace(pinned, targets=()), executable)
+                apply_windows(ShortcutConfig(), executable.with_name("other.exe"), only_matching=True)
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cascade):
+                    pass
                 apply_windows(ShortcutConfig(), executable, only_matching=True)
                 for parent in locations.values():
-                    with self.assertRaises(FileNotFoundError):
-                        winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{VERB}.{entry_token('folder')}")
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, parent) as key:
+                        self.assertEqual(winreg.QueryInfoKey(key)[0], 0)
                 apply_windows(ShortcutConfig(), executable)
                 for parent in locations.values():
                     with self.assertRaises(FileNotFoundError):
@@ -113,21 +124,45 @@ class ShellShortcutTests(unittest.TestCase):
             defaults = ShortcutConfig.load(path, packaged=True)
             self.assertTrue(defaults.enabled)
             self.assertEqual(defaults.mode, "pinned")
-            self.assertGreater(len(defaults.targets), 1)
+            self.assertEqual(defaults.targets, ())
+            self.assertEqual(ShortcutConfig.parse(defaults.values()), defaults)
             path.write_text(json.dumps(ShortcutConfig(True).values()))
             self.assertEqual(ShortcutConfig.load(path, packaged=True), defaults)
-            for config in (ShortcutConfig(), ShortcutConfig(True), ShortcutConfig(True, mode="folder")):
+            path.write_text(json.dumps({**ShortcutConfig(True, mode="pinned", targets=OLD_PINS).values(), "version": 2}))
+            self.assertEqual(ShortcutConfig.load(path, packaged=True), defaults)
+            ShortcutConfig(True, mode="folder").save(path)
+            self.assertEqual(ShortcutConfig.load(path, packaged=True).targets, ("folder",))
+            for config in (ShortcutConfig(), defaults, replace(defaults, targets=("action:build",), direct_run=True)):
                 config.save(path)
                 self.assertEqual(ShortcutConfig.load(path, packaged=True), config)
 
+    def test_smart_tools_follow_file_rules_and_deduplicate_legacy_pins(self):
+        from ddtool.file_tools import FILE_GROUPS, file_keys
+        config = ShortcutConfig(True, mode="pinned", targets=("power", "tool:compress", "folder", "tool:zip"))
+        for group, (extensions, _) in FILE_GROUPS.items():
+            for ext in extensions:
+                expected = [f"tool:{key}" for key in file_keys(Path("sample" + ext.upper()))]
+                targets = menu_targets(config, group)
+                self.assertEqual(targets[0], expected[0])
+                self.assertCountEqual(targets, [*expected, "power", "folder"])
+                self.assertLess(targets.index("power"), targets.index("folder"))
+        self.assertNotIn("tool:compress", menu_targets(config, "file"))
+        self.assertIn("tool:assembleDebug", menu_targets(config, "project"))
+        self.assertNotIn("tool:assembleDebug", menu_targets(config, "directory"))
+        self.assertFalse(any(key.startswith("tool:") for key in menu_targets(config, "background")))
+
     def test_macos_switches_between_separate_and_single_services(self):
-        with tempfile.TemporaryDirectory() as directory, patch("ddtool.macos_shortcuts._refresh_services"):
+        with tempfile.TemporaryDirectory() as directory, patch("ddtool.macos_shortcuts._refresh_services"), \
+                patch("ddtool.macos_shortcuts._file_type", side_effect=lambda ext: "type" + ext):
             services = Path(directory)
             exe = services / "豆 荚.app/Contents/MacOS/DDTool"
             config = ShortcutConfig(True, mode="pinned", targets=("folder", "tool:zip"))
             apply_macos(ShortcutConfig(True), exe, services)
             apply_macos(config, exe, services)
-            self.assertEqual(len(list(services.glob("*.workflow"))), 2)
+            image = services / f"DDTool-{entry_token('tool:compress')}.workflow/Contents/Info.plist"
+            types = plistlib.loads(image.read_bytes())["NSServices"][0]["NSSendFileTypes"]
+            self.assertIn("type.jpg", types)
+            self.assertNotIn("type.mp4", types)
             for key in config.targets:
                 token = entry_token(key)
                 contents = services / f"DDTool-{token}.workflow" / "Contents"

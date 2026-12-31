@@ -5,11 +5,14 @@ import os
 import plistlib
 import re
 import shlex
+import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from uuid import uuid4
 
-from ddtool.shell_shortcuts import TARGETS, ShortcutConfig, entry_token
+from ddtool.file_tools import FILE_GROUPS
+from ddtool.shell_shortcuts import TARGETS, ShortcutConfig, entry_token, menu_targets
 
 
 WORKFLOW_NAME = "DDTool Folder Shortcuts.workflow"
@@ -17,7 +20,57 @@ OWNER = "com.ddtool.app.folder-shortcuts"
 FILE_INPUT = "com.apple.Automator.fileSystemObject"
 
 
-def write_workflow(destination: Path, label: str, launcher: list[str], owner: str = OWNER) -> None:
+@cache
+def _file_type(extension: str) -> str:
+    # Ask Launch Services for the local UTI, including third-party associations.
+    if sys.platform != "darwin":
+        return ""
+    core = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ptr = ctypes.c_void_p
+    utf8 = 0x08000100
+    cf.CFStringCreateWithCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringCreateWithCString.restype = ptr
+    cf.CFStringGetCString.argtypes = [ptr, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ptr]
+    cf.CFRelease.restype = None
+    create = core.UTTypeCreatePreferredIdentifierForTag
+    create.argtypes = [ptr, ptr, ptr]
+    create.restype = ptr
+    tag = ptr.in_dll(core, "kUTTagClassFilenameExtension")
+    suffix = cf.CFStringCreateWithCString(None, extension[1:].encode(), utf8)
+    if not suffix:
+        return ""
+    uti = create(tag, suffix, None)
+    cf.CFRelease(suffix)
+    if not uti:
+        return ""
+    try:
+        result = ctypes.create_string_buffer(512)
+        return result.value.decode() if cf.CFStringGetCString(uti, result, len(result), utf8) else ""
+    finally:
+        cf.CFRelease(uti)
+
+
+def finder_targets(config):
+    types = {}
+    for group, (extensions, _) in FILE_GROUPS.items():
+        identifiers = {uti for ext in extensions if (uti := _file_type(ext))}
+        for target in menu_targets(config, group, compact=True):
+            if not target.startswith("tool:"):
+                types[target] = {"public.item"}
+                continue
+            key = target[5:]
+            if key not in {"zip", "sha256"} and identifiers:
+                types.setdefault(target, set()).update(identifiers)
+    types.update({"tool:manifest": {"public.folder"}, "tool:zip": {"public.item"},
+                  "tool:sha256": {"public.data"}, "tools": {"public.item"}})
+    return types
+
+
+def write_workflow(destination: Path, label: str, launcher: list[str], owner: str = OWNER,
+                   file_types: tuple[str, ...] = ("public.item",)) -> None:
     contents = destination / "Contents"
     contents.mkdir(parents=True)
     metadata = {
@@ -28,7 +81,7 @@ def write_workflow(destination: Path, label: str, launcher: list[str], owner: st
             "NSMenuItem": {"default": label},
             "NSMessage": "runWorkflowAsService",
             "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
-            "NSSendFileTypes": ["public.item"],
+            "NSSendFileTypes": list(file_types),
         }],
     }
     workflow = {
@@ -90,9 +143,11 @@ def apply_registration(config: ShortcutConfig, executable: Path, services: Path 
         services.mkdir(parents=True, exist_ok=True)
         launcher = ["/usr/bin/open", "-n", "-a", str(bundle), "--args", "--shell-shortcut", "finder"]
         if config.mode == "pinned":
-            names = labels if labels is not None else {key: item[0] for key, item in TARGETS.items()}
+            names = {key: item[0] for key, item in TARGETS.items()}
+            names.update(labels or {})
+            names["tools"] = "豆荚工具 · 全部适用操作"
             used = set()
-            for key in config.targets:
+            for key, types in finder_targets(config).items():
                 if key not in names:
                     continue
                 token = entry_token(key)
@@ -104,7 +159,7 @@ def apply_registration(config: ShortcutConfig, executable: Path, services: Path 
                     label = f"{title} ({index})"
                 used.add(label)
                 desired[services / f"DDTool-{token}.workflow"] = (
-                    label, [*launcher, f"--entry={token}"], f"{OWNER}.{token}"
+                    label, [*launcher, f"--entry={token}"], f"{OWNER}.{token}", tuple(sorted(types))
                 )
         else:
             desired[services / WORKFLOW_NAME] = (config.label, launcher, OWNER)

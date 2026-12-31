@@ -147,6 +147,8 @@ class Desktop:
             self.window.show()
         self.window.raise_()
         self.window.requestActivate()
+        if not page:
+            QTimer.singleShot(0, self.bridge.offer_menu_trust)
 
     def activate(self, activation: Activation) -> None:
         if activation.scope:

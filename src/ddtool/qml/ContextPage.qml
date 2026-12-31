@@ -11,22 +11,18 @@ Basic.ScrollView {
     property var selected: []
     property string feedback: ""
     property bool failed: false
-    property bool expandTools: false
-    readonly property var modes: [{"key": "chooser", "label": "显示快捷列表"}]
-        .concat([{"key": "pinned", "label": "每个固定项分别显示"}])
-        .concat(workbench.shellTargets)
-    readonly property bool selectsPins: behavior.currentValue === "chooser" || behavior.currentValue === "pinned"
+    readonly property var options: workbench.shellTargets.filter(item => !item.key.startsWith("tool:") && item.key !== "tools")
 
     function reset() {
         enabledToggle.checked = config.enabled
-        menuLabel.text = config.label
-        behavior.currentIndex = Math.max(0, modes.findIndex(item => item.key === config.mode))
         directRun.checked = config.direct_run
-        selected = config.targets.filter(key => workbench.shellTargets.some(item => item.key === key))
+        selected = config.targets.filter(key => options.some(item => item.key === key))
     }
 
-    function toggleTarget(key, checked) {
-        selected = checked ? selected.concat([key]) : selected.filter(item => item !== key)
+    function move(from, to) {
+        const copy = selected.slice()
+        copy.splice(to, 0, copy.splice(from, 1)[0])
+        selected = copy
     }
 
     Component.onCompleted: reset()
@@ -41,9 +37,7 @@ Basic.ScrollView {
         Section {
             Layout.fillWidth: true
             title: "系统右键"
-            description: workbench.mac
-                ? "在 Finder 的快速操作或服务中直接选择功能。"
-                : "右键文件、文件夹或空白处，直接选择功能。"
+            description: "根据选中的文件自动显示适用工具。图片、视频和项目工具无需固定。"
         }
         Rectangle {
             Layout.fillWidth: true
@@ -115,7 +109,7 @@ Basic.ScrollView {
                         ? "源码模式仅预览；请用打包版注册系统入口。"
                         : workbench.mac ? "开启后点“保存并应用”，再右键单个文件或文件夹，查看“服务”或“快速操作”。空白处不显示。若仍缺失，请在系统设置 → 键盘 → 键盘快捷键 → 服务中勾选此入口。"
                         : workbench.modernMenuAvailable
-                        ? "此版本可尝试注册 Windows 11 一级菜单。固定项可在系统子菜单中直接选择，经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
+                        ? "右键单个文件或文件夹，展开「豆荚工具」。也可以在「显示更多选项」中使用经典菜单。"
                         : "本机可用经典菜单。Windows 11 请右键点“显示更多选项”。正式版一级菜单需要受信任的签名扩展。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
                 }
@@ -128,50 +122,84 @@ Basic.ScrollView {
                     color: Theme.error
                     font.pixelSize: 13
                 }
-                Text { visible: menuLabel.visible; text: "系统菜单名称"; color: Theme.ink; font.pixelSize: 13 }
-                Field {
-                    id: menuLabel
-                    visible: !workbench.mac || behavior.currentValue !== "pinned"
+                WorkButton {
+                    visible: workbench.menuTrustNeeded
+                    text: "启用 Windows 11 右键菜单…"
+                    onClicked: workbench.requestMenuTrust()
+                }
+                Text { text: "固定操作"; color: Theme.ink; font.pixelSize: 15; font.bold: true }
+                RowLayout {
                     Layout.fillWidth: true
-                    maximumLength: 36
-                    Accessible.name: "系统菜单名称"
-                }
-                Text { text: "点击后"; color: Theme.ink; font.pixelSize: 13 }
-                Choice {
-                    id: behavior
-                    Layout.fillWidth: true
-                    Accessible.name: "点击系统菜单后的行为"
-                    model: page.modes
-                }
-                Text { visible: page.selectsPins; text: "固定项 · 勾选要展示的功能"; color: Theme.ink; font.pixelSize: 13 }
-                Toggle {
-                    id: directRun
-                    visible: behavior.currentValue === "pinned"
-                    text: "点击固定操作即执行，不弹出确认"
-                    Accessible.description: "仅对信任的命令启用。命令会在右键所选目录运行。"
-                }
-                Toggle {
-                    visible: page.selectsPins
-                    text: "展开可直接执行的文件工具（如压缩图片、转换格式）"
-                    onToggled: page.expandTools = checked
-                }
-                GridLayout {
-                    visible: page.selectsPins
-                    Layout.fillWidth: true
-                    columns: width < 450 ? 1 : 2
-                    columnSpacing: 12
-                    rowSpacing: 3
-                    Repeater {
-                        model: workbench.shellTargets.filter(item => !item.key.startsWith("tool:") || page.expandTools || page.selected.includes(item.key))
-                        Toggle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            text: modelData.label
-                            Accessible.description: modelData.detail
-                            checked: page.selected.indexOf(modelData.key) !== -1
-                            onToggled: page.toggleTarget(modelData.key, checked)
+                    Choice {
+                        id: picker
+                        Layout.fillWidth: true
+                        Accessible.name: "选择要固定的操作"
+                        model: page.options.filter(item => !page.selected.includes(item.key))
+                    }
+                    WorkButton {
+                        text: "添加操作"
+                        enabled: !!picker.currentValue
+                        onClicked: {
+                            const key = picker.currentValue
+                            if (key.startsWith("action:")) directRun.checked = false
+                            page.selected = page.selected.concat([key])
+                            picker.currentIndex = 0
                         }
                     }
+                }
+                Text {
+                    visible: !page.selected.length
+                    text: "未固定操作，仍会自动显示文件工具。"
+                    color: Theme.muted; font.pixelSize: 13
+                }
+                ListView {
+                    id: pins
+                    Layout.fillWidth: true
+                    implicitHeight: count * 46
+                    interactive: false
+                    model: page.selected
+                    delegate: RowLayout {
+                        id: pin
+                        required property int index
+                        required property string modelData
+                        width: pins.width
+                        height: 46
+                        z: grip.drag.active ? 2 : 0
+                        MouseArea {
+                            id: grip
+                            implicitWidth: 28; implicitHeight: 42
+                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                            drag.target: pin
+                            drag.axis: Drag.YAxis
+                            drag.minimumY: 0
+                            drag.maximumY: pins.height - pin.height
+                            preventStealing: true
+                            onCanceled: pin.y = pin.index * pin.height
+                            onReleased: {
+                                const dest = Math.round(pin.y / pin.height)
+                                pin.y = pin.index * pin.height
+                                if (dest !== pin.index) page.move(pin.index, dest)
+                            }
+                            Icon { anchors.centerIn: parent; name: "grip-vertical"; tint: Theme.muted }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: page.options.find(item => item.key === pin.modelData)?.label || ""
+                            textFormat: Text.PlainText; color: Theme.ink; elide: Text.ElideRight
+                        }
+                        WorkButton { text: "↑"; Accessible.name: "上移"; enabled: pin.index > 0; onClicked: page.move(pin.index, pin.index - 1) }
+                        WorkButton { text: "↓"; Accessible.name: "下移"; enabled: pin.index + 1 < pins.count; onClicked: page.move(pin.index, pin.index + 1) }
+                        WorkButton {
+                            text: "取消固定"; quiet: true
+                            onClicked: page.selected = page.selected.filter(key => key !== pin.modelData)
+                        }
+                    }
+                }
+                Toggle {
+                    id: directRun
+                    visible: page.selected.some(key => key.startsWith("action:"))
+                    text: "自定义命令免确认执行"
+                    Accessible.description: "仅对信任的命令启用。命令会在右键所选目录运行。"
                 }
                 Text {
                     Layout.fillWidth: true
@@ -188,9 +216,9 @@ Basic.ScrollView {
                         objectName: "saveShellShortcuts"
                         text: "保存并应用"
                         onClicked: {
-                            const error = workbench.saveShellConfig({"enabled": enabledToggle.checked, "label": menuLabel.text,
-                                                                  "mode": behavior.currentValue, "targets": page.selected,
-                                                                  "direct_run": behavior.currentValue === "pinned" && directRun.checked})
+                            const error = workbench.saveShellConfig({"enabled": enabledToggle.checked, "label": "豆荚工具",
+                                                                  "mode": "pinned", "targets": page.selected,
+                                                                  "direct_run": directRun.visible && directRun.checked})
                             page.failed = error !== ""
                             page.feedback = error || (workbench.shellWarning ? "" : !enabledToggle.checked ? "设置已保存，系统入口未启用。"
                                 : !workbench.mac && !workbench.modernMenuAvailable ? "经典菜单已更新。Windows 11 请点“显示更多选项”。"

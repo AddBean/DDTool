@@ -9,7 +9,7 @@ cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /
 if ($LASTEXITCODE) { throw 'Menu DLL build failed' }
 Copy-Item assets\tray_icon.png dist\DDTool\MenuLogo.png
 [xml]$xml = Get-Content -Raw "$PSScriptRoot\AppxManifest.xml"
-cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /MT scripts\win-shell\check.cpp /Fobuild\menu-check.obj /Febuild\menu-check.exe ole32.lib uuid.lib"
+cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /MT scripts\win-shell\check.cpp /Fobuild\menu-check.obj /Febuild\menu-check.exe ole32.lib uuid.lib shell32.lib advapi32.lib"
 if ($LASTEXITCODE) { throw 'Menu smoke test build failed' }
 $clsid = $xml.SelectSingleNode("//*[local-name()='Class']").GetAttribute('Id')
 & .\build\menu-check.exe (Resolve-Path dist\DDTool\DDToolMenu.dll).Path "{$clsid}"
@@ -25,6 +25,7 @@ $xml.Package.Identity.Publisher | Set-Content -Encoding UTF8 dist\DDTool\DDToolM
 if ($env:DDTOOL_SIGNED_MENU) {
     Copy-Item -LiteralPath $env:DDTOOL_SIGNED_MENU -Destination $package -Force
     Copy-Item "$PSScriptRoot\DDTool-Windows-x64-Menu.cer" dist\
+    Copy-Item "$PSScriptRoot\DDTool-Windows-x64-Menu.cer" dist\DDTool\
 } elseif ($env:DDTOOL_MENU_CERT_SHA1) {
     & "$bin\signtool.exe" sign /sha1 $env:DDTOOL_MENU_CERT_SHA1 /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $package
     if ($LASTEXITCODE) { throw 'Menu MSIX signing failed' }

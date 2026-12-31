@@ -6,6 +6,7 @@
 #include <new>
 #include <string>
 #include <vector>
+#include <atomic>
 
 // Hosted by the packaged COM surrogate. Never initialize Python or Qt here.
 static constexpr GUID commandId = {0x69bce721,0x5597,0x44d2,{0xaa,0xbd,0x17,0xa2,0x5c,0xb9,0x34,0xfb}};
@@ -36,7 +37,9 @@ static HRESULT currentFolder(IUnknown* site, IShellItem** result) {
 }
 
 using Entries = std::vector<std::wstring>;
-static Entries readEntries() {
+struct Section { std::wstring selector; Entries entries; };
+using Sections = std::vector<Section>;
+static Sections readEntries() {
     constexpr auto key = L"Software\\AddBean\\DDTool\\Explorer";
     DWORD size = 0;
     if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
@@ -44,10 +47,11 @@ static Entries readEntries() {
     std::vector<WCHAR> data(size / sizeof(WCHAR) + 2, 0);
     if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
                      nullptr, data.data(), &size)) return {};
-    Entries result;
+    Sections result;
     for (auto pos = data.data(); *pos; pos += wcslen(pos) + 1) {
-        if (wcslen(pos) > 24 && wcsspn(pos, L"0123456789abcdef") >= 24)
-            result.emplace_back(pos);
+        if (*pos == L':') result.push_back({pos + 1, {}});
+        else if (!result.empty() && wcslen(pos) > 24 && wcsspn(pos, L"0123456789abcdef") >= 24)
+            result.back().entries.emplace_back(pos);
     }
     return result;
 }
@@ -55,10 +59,59 @@ static Entries readEntries() {
 class Command final : public IExplorerCommand, public IObjectWithSite {
     LONG refs = 1;
     IUnknown* site = nullptr;
+    const Sections sections;
+    const std::wstring entry;
+    std::atomic<const Entries*> selected{nullptr};
+
+    // EnumSubCommands receives no selection. Snapshot it from Explorer's
+    // state/title callbacks; enumerators retain the immutable section.
+    void select(IShellItemArray* items, DWORD count) {
+        const wchar_t* group = L"background";
+        if (count) {
+            IShellItem* item = nullptr;
+            if (FAILED(items->GetItemAt(0, &item))) { selected = nullptr; return; }
+            PWSTR raw = nullptr;
+            HRESULT hr = item->GetDisplayName(SIGDN_FILESYSPATH, &raw);
+            item->Release();
+            if (FAILED(hr)) { selected = nullptr; return; }
+            DWORD attrs = GetFileAttributesW(raw);
+            if (attrs == INVALID_FILE_ATTRIBUTES) {
+                CoTaskMemFree(raw);
+                selected = nullptr;
+                return;
+            }
+            if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
+                group = L"directory";
+                WCHAR wrapper[MAX_PATH];
+                if (PathCombineW(wrapper, raw, L"gradlew.bat") && PathFileExistsW(wrapper))
+                    group = L"project";
+            } else {
+                group = L"file";
+                auto ext = PathFindExtensionW(raw);
+                const auto length = wcslen(ext);
+                for (const auto& section : sections) {
+                    auto part = section.selector.c_str();
+                    while (*part == L'.') {
+                        auto size = wcscspn(part, L"|");
+                        if (length == size && !_wcsnicmp(part, ext, size)) {
+                            CoTaskMemFree(raw);
+                            selected = &section.entries;
+                            return;
+                        }
+                        if (!part[size]) break;
+                        part += size + 1;
+                    }
+                }
+            }
+            CoTaskMemFree(raw);
+        }
+        for (const auto& section : sections)
+            if (section.selector == group) { selected = &section.entries; return; }
+        selected = nullptr;
+    }
 public:
-    const Entries entries;
-    Command() : entries(readEntries()) { InterlockedIncrement(&objects); }
-    Command(const std::wstring& entry, IUnknown* parent) : entries{entry} {
+    Command() : sections(readEntries()) { InterlockedIncrement(&objects); }
+    Command(const std::wstring& value, IUnknown* parent) : entry(value) {
         SetSite(parent);
         InterlockedIncrement(&objects);
     }
@@ -87,8 +140,10 @@ public:
         *out = nullptr;
         return site ? site->QueryInterface(iid, out) : E_FAIL;
     }
-    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, PWSTR* out) override {
-        if (entries.size() == 1) return SHStrDupW(entries.front().c_str() + 24, out);
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray* items, PWSTR* out) override {
+        if (!entry.empty()) return SHStrDupW(entry.c_str() + (entry[24] == L'\t' ? 25 : 24), out);
+        DWORD count = 0;
+        if (items && SUCCEEDED(items->GetCount(&count)) && count <= 1) select(items, count);
         WCHAR label[100] = {};
         DWORD size = sizeof(label);
         LSTATUS error = RegGetValueW(HKEY_CURRENT_USER, L"Software\\AddBean\\DDTool\\Explorer",
@@ -102,12 +157,31 @@ public:
         return SHStrDupW(path, out);
     }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, PWSTR* out) override { *out = nullptr; return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* out) override { *out = commandId; return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* out) override { *out = entries.size() > 1 ? ECF_HASSUBCOMMANDS : ECF_DEFAULT; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* out) override {
+        *out = commandId;
+        // Each child needs a stable identity distinct from its siblings.
+        if (!entry.empty()) {
+            auto bytes = reinterpret_cast<unsigned char*>(out);
+            for (size_t i = 0; i < 12; ++i) {
+                WCHAR pair[] = {entry[i * 2], entry[i * 2 + 1], 0};
+                bytes[4 + i] = static_cast<unsigned char>(wcstoul(pair, nullptr, 16));
+            }
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* out) override {
+        *out = !sections.empty() ? ECF_HASSUBCOMMANDS :
+               !entry.empty() && entry[24] == L'\t' ? ECF_SEPARATORBEFORE : ECF_DEFAULT;
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** out) override;
     HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* out) override {
         DWORD count = 0;
         *out = items && (FAILED(items->GetCount(&count)) || count > 1) ? ECS_HIDDEN : ECS_ENABLED;
+        if (*out == ECS_ENABLED && !sections.empty()) {
+            select(items, count);
+            if (!selected.load()) *out = ECS_HIDDEN;
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items, IBindCtx*) override try {
@@ -134,8 +208,8 @@ public:
         CoTaskMemFree(exe);
         std::wstring args = L"\"" + program + L"\" --shell-shortcut ";
         args += !count ? L"background" : directory ? L"directory" : L"file";
-        if (entries.size() > 1) return E_UNEXPECTED;
-        if (!entries.empty()) args += L" --entry=" + entries.front().substr(0, 24);
+        if (!sections.empty()) return E_UNEXPECTED;
+        if (!entry.empty()) args += L" --entry=" + entry.substr(0, 24);
         if (path.back() == L'\\') path += L".";
         args += L" \"" + path + L"\"";
         STARTUPINFOW si = {sizeof(si)};
@@ -151,11 +225,12 @@ public:
 class CommandEnumerator final : public IEnumExplorerCommand {
     LONG refs = 1;
     Command* parent;
+    const Entries& entries;
     IUnknown* site;
     size_t index;
 public:
-    CommandEnumerator(Command* cmd, IUnknown* source, size_t start = 0)
-        : parent(cmd), site(source), index(start) {
+    CommandEnumerator(Command* cmd, const Entries& values, IUnknown* source, size_t start = 0)
+        : parent(cmd), entries(values), site(source), index(start) {
         parent->AddRef();
         if (site) site->AddRef();
     }
@@ -181,8 +256,8 @@ public:
         if (fetched) *fetched = 0;
         ULONG n = 0;
         try {
-            while (n < count && index + n < parent->entries.size()) {
-                items[n] = new Command(parent->entries[index + n], site);
+            while (n < count && index + n < entries.size()) {
+                items[n] = new Command(entries[index + n], site);
                 ++n;
             }
         } catch (...) {
@@ -194,8 +269,8 @@ public:
         return n == count ? S_OK : S_FALSE;
     }
     HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
-        if (count > parent->entries.size() - index) {
-            index = parent->entries.size();
+        if (count > entries.size() - index) {
+            index = entries.size();
             return S_FALSE;
         }
         index += count;
@@ -203,15 +278,16 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Reset() override { index = 0; return S_OK; }
     HRESULT STDMETHODCALLTYPE Clone(IEnumExplorerCommand** out) override {
-        *out = new(std::nothrow) CommandEnumerator(parent, site, index);
+        *out = new(std::nothrow) CommandEnumerator(parent, entries, site, index);
         return *out ? S_OK : E_OUTOFMEMORY;
     }
 };
 
 HRESULT STDMETHODCALLTYPE Command::EnumSubCommands(IEnumExplorerCommand** out) {
     *out = nullptr;
-    if (entries.size() < 2) return E_NOTIMPL;
-    *out = new(std::nothrow) CommandEnumerator(this, site);
+    const Entries* entries = selected.load();
+    if (!entries) return E_NOTIMPL;
+    *out = new(std::nothrow) CommandEnumerator(this, *entries, site);
     return *out ? S_OK : E_OUTOFMEMORY;
 }
 

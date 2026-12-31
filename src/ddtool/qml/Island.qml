@@ -61,14 +61,6 @@ Window {
     readonly property var sortKeys: ["smart", "recent", "name", "manual"]
     readonly property var sortNames: ["推荐", "最近", "名称", "手动"]
     readonly property int searchHeight: searching ? 46 : 0
-    readonly property var glyphs: ({
-        "phone-screenshot":"camera", "keep-awake":"shield", "postpone-lock":"clock",
-        "lock-now":"lock", "finder":"folder", "downloads":"download", "applications":"library",
-        "ipconfig":"wifi", "ifconfig":"wifi", "flushdns":"refresh", "netstat":"activity",
-        "disk-space":"file", "battery":"power", "caffeinate":"shield", "display-sleep":"power",
-        "restart-finder":"rotate", "network-settings":"wifi", "hosts":"file", "ncpa":"globe",
-        "devmgmt":"wrench", "taskmgr":"activity", "env":"settings", "explorer":"refresh"
-    })
     onSearchingChanged: {
         if (searching) {
             Qt.callLater(function() {
@@ -657,14 +649,16 @@ Window {
                     opacity: commands.draggingCommand && commandMouse.pressed ? 0.56 : 1
                     color: commands.dropIndex === index ? root.wash : highlighted ? root.hover : "transparent"
                     Behavior on color { ColorAnimation { duration: 110 } }
-                    Icon {
-                        x: 14; anchors.verticalCenter: parent.verticalCenter
-                        name: root.glyphs[modelData.key.replace(/^preset-/, "").replace(/-macos$/, "")] || "terminal"
-                        size: 19; tint: highlighted ? root.ink : root.black ? "#bcbcbc" : root.muted
+                    LetterMark {
+                        x: 10; anchors.verticalCenter: parent.verticalCenter
+                        size: root.touch ? 34 : 30
+                        name: modelData.name
+                        toneKey: modelData.key
+                        dark: !root.light
                     }
                     Text {
-                        x: 45; anchors.verticalCenter: parent.verticalCenter
-                        width: command.width - 83; text: modelData.name; color: root.ink
+                        x: root.touch ? 52 : 48; anchors.verticalCenter: parent.verticalCenter
+                        width: command.width - (root.touch ? 90 : 86); text: modelData.name; color: root.ink
                         font.pixelSize: 13; elide: Text.ElideRight; textFormat: Text.PlainText
                     }
                     MouseArea {

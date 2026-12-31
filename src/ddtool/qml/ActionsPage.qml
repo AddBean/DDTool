@@ -10,6 +10,7 @@ ColumnLayout {
     property bool organizing: false
     property var checkedKeys: []
     property string scope: ""
+    readonly property bool browsingTree: (organizing || !grid) && filterMode === 0 && !search.text.trim() && !scope
     property alias dragTarget: list.targetKey
     signal bindRequested(var item)
     onFilterModeChanged: workbench.saveLayoutValue("libraryTab", filterMode)
@@ -68,7 +69,7 @@ ColumnLayout {
         const recent = workbench.recent.map(a => a.key)
         const favorites = workbench.favorites
         const rows = tree.filter(item => {
-            if (!organizing || query) {
+            if (!browsingTree) {
                 if (item.groupRow) return false
                 if (scope && (item.preset || !(item.parentKey === scope || item.parentKey.startsWith(scope + "/")))) return false
                 if (filterMode === 1 && !favorites.includes(item.key)) return false
@@ -330,7 +331,7 @@ ColumnLayout {
                     Layout.fillHeight: true
                     model: view.filtered
                     clip: true
-                    spacing: 3
+                    spacing: 4
                     Basic.ScrollBar.vertical: Basic.ScrollBar { }
 
                     function rowAt(point) {
@@ -438,37 +439,56 @@ ColumnLayout {
                         readonly property string dropPosition: list.targetKey === modelData.treeKey ? list.placement : ""
                         objectName: "treeDrop:" + modelData.treeKey
                         width: list.width - 10
-                        height: Theme.rowHeight
+                        height: modelData.groupRow ? (Theme.compact ? 32 : 36) : (Theme.compact ? 42 : 50)
                         rightPadding: 8
                         opacity: list.dragging && list.sourceKey === modelData.treeKey ? 0.5 : 1
                         text: modelData.name
                         hoverEnabled: true
                         activeFocusOnTab: true
-                        leftPadding: 8 + (view.organizing ? Math.min(modelData.depth, 7) * 13 : 0)
+                        leftPadding: 8 + (view.browsingTree ? Math.min(modelData.depth, 7) * 14 : 0)
                         onClicked: view.activate(modelData)
                         Keys.onReturnPressed: view.activate(modelData)
                         Keys.onSpacePressed: if (!modelData.groupRow) { view.select(modelData.key); preview.open() }
                         background: Rectangle {
-                            radius: 6
+                            radius: 10
                             color: row.dropPosition === "inside" ? Theme.accentWash : !row.modelData.groupRow && (view.organizing ? view.checkedKeys.includes(row.modelData.key) : view.selectedKey === row.modelData.key) ? Theme.accentWash : row.hovered ? Theme.hover : "transparent"
                             border.color: row.visualFocus || row.dropPosition === "inside" ? Theme.accent : "transparent"
                         }
                         contentItem: RowLayout {
-                            spacing: 9
+                            spacing: 10
                             Icon {
-                                size: 16
-                                tint: row.modelData.groupRow ? Theme.muted : Qt.lighter(tiles.design(row.modelData)[1], Theme.dark ? 1.55 : 1)
-                                name: row.modelData.groupRow ? (view.folded[row.modelData.treeKey] ? "chevron-right" : "chevron-down")
-                                    : tiles.design(row.modelData)[0]
+                                visible: row.modelData.groupRow
+                                size: 15
+                                tint: Theme.muted
+                                name: view.folded[row.modelData.treeKey] ? "chevron-right" : "chevron-down"
                             }
-                            Text {
+                            LetterMark {
+                                visible: !row.modelData.groupRow
+                                size: Theme.compact ? 28 : 32
+                                name: row.modelData.name
+                                toneKey: row.modelData.key
+                            }
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                text: row.modelData.name
-                                textFormat: Text.PlainText
-                                color: row.modelData.groupRow ? Theme.muted : Theme.ink
-                                elide: Text.ElideRight
-                                font.pixelSize: row.modelData.groupRow ? 12 : 14
-                                font.weight: row.modelData.groupRow ? Font.DemiBold : Font.Normal
+                                spacing: 1
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: row.modelData.name
+                                    textFormat: Text.PlainText
+                                    color: row.modelData.groupRow ? Theme.muted : Theme.ink
+                                    elide: Text.ElideRight
+                                    font.pixelSize: row.modelData.groupRow ? 12 : 14
+                                    font.weight: row.modelData.groupRow ? Font.DemiBold : Font.Medium
+                                }
+                                Text {
+                                    visible: !row.modelData.groupRow && !view.organizing && !view.browsingTree
+                                    Layout.fillWidth: true
+                                    text: row.modelData.group || ""
+                                    textFormat: Text.PlainText
+                                    color: Theme.muted
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 11
+                                }
                             }
                             Text {
                                 visible: text.length > 0

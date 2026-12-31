@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ddtool.file_tools import LABELS
+from ddtool.file_tools import COMMON_FILES, FILE_GROUPS, GRADLE, IMAGE_FIRST, LABELS
 
 
 TARGETS = {
@@ -22,8 +22,8 @@ TARGETS = {
     "folder": ("打开当前文件夹", "在系统文件管理器中打开本次目录"),
     **{f"tool:{key}": (label, "处理右键选中的文件或文件夹") for key, label in LABELS.items()},
 }
-DEFAULT_PINS = ("tool:zip", "folder", "tools", "actions", "devices", "power")
-DEFAULT_LABEL = "豆荚工具快捷入口"
+OLD_PINS = ("tool:zip", "folder", "tools", "actions", "devices", "power")
+DEFAULT_LABEL = "豆荚工具"
 SCOPES = {"desktop", "background", "directory", "finder", "file"}
 MAX_MESSAGE = 128 * 1024
 
@@ -58,7 +58,7 @@ class ShortcutConfig:
         if (not isinstance(targets, list) or not all(isinstance(key, str) and valid_target(key) for key in targets)
                 or len(targets) != len(set(targets))):
             raise ValueError("快捷列表包含无效或重复的功能。")
-        if enabled and mode in {"chooser", "pinned"} and not targets:
+        if enabled and mode == "chooser" and not targets:
             raise ValueError("请为快捷列表至少选择一个功能。")
         return cls(enabled, label, mode, tuple(targets), direct_run and mode == "pinned")
 
@@ -70,11 +70,17 @@ class ShortcutConfig:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             config = cls.parse(data) if isinstance(data, dict) else cls()
-            if packaged and config == cls(enabled=True) and "version" not in data:
-                return cls(enabled=True, mode="pinned", targets=DEFAULT_PINS)
+            if packaged and config.enabled:
+                pins = config.targets
+                if config.mode not in {"chooser", "pinned"}:
+                    pins = (config.mode,)
+                elif data.get("version") != 3 and pins in (OLD_PINS, cls().targets):
+                    pins = ()
+                pins = tuple(key for key in pins if key != "tools" and not key.startswith("tool:"))
+                return cls(True, DEFAULT_LABEL, "pinned", pins, config.direct_run)
             return config
         except FileNotFoundError:
-            return cls(enabled=True, mode="pinned", targets=DEFAULT_PINS) if packaged else cls()
+            return cls(True, DEFAULT_LABEL, "pinned", ()) if packaged else cls()
         except (OSError, ValueError):
             return cls()
 
@@ -84,11 +90,39 @@ class ShortcutConfig:
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
                 temporary = Path(stream.name)
-                json.dump({**self.values(), "version": 2}, stream, ensure_ascii=False, indent=2)
+                json.dump({**self.values(), "version": 3}, stream, ensure_ascii=False, indent=2)
             os.replace(temporary, path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+
+
+def menu_sections(config: ShortcutConfig, group: str, *, compact=False) -> list[list[str]]:
+    """Keep frequent tools and pins above the longer tail of media operations."""
+    extra = ()
+    common = ()
+    if group == "background":
+        keys = ()
+    elif group in {"directory", "project"}:
+        keys = tuple(GRADLE) if group == "project" else ()
+        common = ("manifest", "zip")
+    else:
+        keys = FILE_GROUPS.get(group, ((), ()))[1]
+        limit = {"image": len(IMAGE_FIRST), "video": 8}.get(group, len(keys))
+        keys, extra = keys[:limit], keys[limit:]
+        common = COMMON_FILES
+    pins = [key for key in config.targets if key != "tools" and not key.startswith("tool:")]
+    if group == "background" and "actions" not in pins:
+        pins.append("actions")
+    if group == "directory":
+        pins.append("tools")
+    sections = [[f"tool:{key}" for key in part] for part in (keys, common, () if compact else extra)]
+    sections.insert(2, pins)
+    return [section for section in sections if section]
+
+
+def menu_targets(config: ShortcutConfig, group: str, *, compact=False) -> list[str]:
+    return [key for section in menu_sections(config, group, compact=compact) for key in section]
 
 
 @dataclass(frozen=True)
