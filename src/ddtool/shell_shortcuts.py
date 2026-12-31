@@ -9,6 +9,8 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ddtool.file_tools import LABELS
+
 
 TARGETS = {
     "tools": ("文件与项目工具", "根据选中的文件或项目显示可用操作"),
@@ -18,7 +20,9 @@ TARGETS = {
     "activity": ("运行动态", "查看操作记录与结果"),
     "settings": ("设置", "打开工作台设置"),
     "folder": ("打开当前文件夹", "在系统文件管理器中打开本次目录"),
+    **{f"tool:{key}": (label, "处理右键选中的文件或文件夹") for key, label in LABELS.items()},
 }
+DEFAULT_PINS = ("tool:zip", "folder", "tools", "actions", "devices", "power")
 DEFAULT_LABEL = "豆荚工具快捷入口"
 SCOPES = {"desktop", "background", "directory", "finder", "file"}
 MAX_MESSAGE = 128 * 1024
@@ -62,10 +66,15 @@ class ShortcutConfig:
         return {**asdict(self), "targets": list(self.targets)}
 
     @classmethod
-    def load(cls, path: Path) -> ShortcutConfig:
+    def load(cls, path: Path, *, packaged: bool = False) -> ShortcutConfig:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return cls.parse(data) if isinstance(data, dict) else cls()
+            config = cls.parse(data) if isinstance(data, dict) else cls()
+            if packaged and config == cls(enabled=True) and "version" not in data:
+                return cls(enabled=True, mode="pinned", targets=DEFAULT_PINS)
+            return config
+        except FileNotFoundError:
+            return cls(enabled=True, mode="pinned", targets=DEFAULT_PINS) if packaged else cls()
         except (OSError, ValueError):
             return cls()
 
@@ -75,7 +84,7 @@ class ShortcutConfig:
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
                 temporary = Path(stream.name)
-                json.dump(self.values(), stream, ensure_ascii=False, indent=2)
+                json.dump({**self.values(), "version": 2}, stream, ensure_ascii=False, indent=2)
             os.replace(temporary, path)
         finally:
             if temporary is not None:
@@ -150,6 +159,4 @@ def apply_integration(config: ShortcutConfig, labels: dict[str, str] | None = No
         if config.enabled:
             raise ValueError("请从安装或解压后的应用开启系统入口，源码模式不注册。")
         return
-    if sys.platform == "win32":
-        return apply_registration(config, Path(sys.executable), labels=labels)
-    apply_registration(config, Path(sys.executable))
+    return apply_registration(config, Path(sys.executable), labels=labels)

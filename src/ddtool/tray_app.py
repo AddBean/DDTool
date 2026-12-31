@@ -371,6 +371,7 @@ def ui_smoke_test() -> int:
         patch("ddtool.config.get_config_dir", return_value=Path(directory)),
         patch("ddtool.quick_actions.get_config_dir", return_value=Path(directory)),
         patch("ddtool.workbench.get_config_dir", return_value=Path(directory)),
+        patch("ddtool.workbench.apply_integration", return_value=None),
     ):
         bridge = Workbench()
         warnings: list[str] = []

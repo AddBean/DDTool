@@ -115,7 +115,7 @@ class Workbench(QObject):
         self._settings = QSettings(str(get_config_dir() / "workbench.ini"), QSettings.Format.IniFormat)
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
         self._shell_warning = ""
-        self._shell = ShortcutConfig.load(self._shell_path)
+        self._shell = ShortcutConfig.load(self._shell_path, packaged=self.shellCanInstall)
         self._shell_directory: Path | None = None
         self._selection = None
         self._pending_tool = None
@@ -165,12 +165,15 @@ class Workbench(QObject):
         self.refresh_actions()
         if self.shellCanInstall and self._shell.enabled:
             try:
-                if IS_MACOS:
+                initialize = self._shell != ShortcutConfig.load(self._shell_path)
+                if IS_MACOS or initialize:
                     self._register_shell(self._shell)
                 else:
                     # Repair stale verbs after an upgrade without deploying AppX on every launch.
                     from ddtool.windows_shortcuts import register_classic
                     register_classic(self._shell, Path(sys.executable), labels=self._shell_labels())
+                if initialize:
+                    self._shell.save(self._shell_path)
             except (OSError, ValueError) as error:
                 self._shell_warning = f"恢复右键入口失败，请重新保存：{error}"
                 self._record("error", self._shell_warning)
@@ -281,7 +284,7 @@ class Workbench(QObject):
             if not pinned and values["mode"] in {"pinned", "chooser"}:
                 values["enabled"] = False
         else:
-            if sys.platform == "win32":
+            if self.shellSupported:
                 if not values["enabled"]:
                     if values["mode"] == "chooser" and self._shell.targets == ShortcutConfig().targets:
                         pinned.clear()
@@ -305,8 +308,6 @@ class Workbench(QObject):
         try:
             config = ShortcutConfig.parse(values)
             available = {item["key"] for item in self.shellTargets}
-            if config.mode == "pinned" and IS_MACOS:
-                raise ValueError("Finder 不支持此模式。")
             if config.mode not in {"chooser", "pinned"} and config.mode not in available:
                 raise ValueError("所选直达功能已不存在，请重新选择。")
             if any(key not in available for key in config.targets):
@@ -385,7 +386,7 @@ class Workbench(QObject):
         if self._shell.mode == "pinned" and activation.entry:
             target = next((key for key in self._shell.targets if entry_token(key) == activation.entry), None)
             if target is not None:
-                self._open_shell_target(target, direct_run=self._shell.direct_run and not IS_MACOS)
+                self._open_shell_target(target, direct_run=self._shell.direct_run)
             else:
                 self.navigate.emit("context")
         elif activation.entry or self._shell.mode in {"chooser", "pinned"}:
@@ -401,6 +402,15 @@ class Workbench(QObject):
     def _open_shell_target(self, target: str, *, direct_run: bool = False) -> None:
         if target == "tools":
             self.navigate.emit("context")
+        elif target.startswith("tool:"):
+            key = target[5:]
+            if key not in {item["key"] for item in self.shellTools}:
+                self._record("error", f"所选路径不支持此操作：{file_tools.LABELS[key]}")
+                self.navigate.emit("activity")
+                return
+            if key in file_tools.GRADLE or key == "apk":
+                self.navigate.emit("activity")
+            self.runShellTool(key)
         elif target == "folder":
             folder = self._shell_directory
             if folder is None or not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
@@ -415,7 +425,8 @@ class Workbench(QObject):
                 self.navigate.emit("context")
                 self._record("error", "操作已不存在，或右键目录已不可用。")
                 return
-            if direct_run:
+            if direct_run or action.command in {actions.BUILTIN_COMMAND_KEEP_AWAKE, actions.BUILTIN_COMMAND_POSTPONE_LOCK,
+                                                  actions.BUILTIN_COMMAND_PHONE_SCREENSHOT}:
                 self._run_action(action, folder)
                 return
             self.navigate.emit("context")
@@ -426,12 +437,12 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=shellContextChanged)
     def shellTools(self):
-        if not self._shell.enabled or not self._selection or (
-            self._shell.mode != "tools" and "tools" not in self._shell.targets
-        ):
+        if not self._shell.enabled or not self._selection:
             return []
+        selected = {*self._shell.targets, self._shell.mode}
         return [{"key": key, "label": file_tools.LABELS[key], "tool": True}
-                for key in file_tools.available(self._selection)]
+                for key in file_tools.available(self._selection)
+                if "tools" in selected or f"tool:{key}" in selected]
 
     @Slot(str)
     def runShellTool(self, key):
@@ -450,7 +461,8 @@ class Workbench(QObject):
             self._run_tool(key, path)
 
     def _run_tool(self, key, path):
-        self.navigate.emit("activity")
+        if key in {"lines", "dimensions", "vinfo", "verify", "apk"} or key in file_tools.GRADLE:
+            self.navigate.emit("activity")
         self._submit(file_tools.LABELS[key], lambda: self._reported.emit("info", file_tools.run(path, key)))
 
     @Slot(bool)

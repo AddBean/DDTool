@@ -774,6 +774,24 @@ class WorkbenchTests(unittest.TestCase):
         lock_now = next(item for item in second.actionTree if item["key"] == "preset-lock-now")
         self.assertEqual(lock_now["parentKey"], "b:电源与锁屏")
 
+    def test_finder_pinned_file_tool_and_custom_command_skip_chooser(self):
+        action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)
+        path = self.directory / "image.png"
+        path.touch()
+        destinations = []
+        self.bridge.navigate.connect(destinations.append)
+        target = f"action:{action}"
+        config = ShortcutConfig(True, mode="pinned", targets=("tool:compress", target), direct_run=True)
+        with patch("ddtool.workbench.IS_MACOS", True), patch("ddtool.workbench.apply_integration", return_value=None), \
+                patch.object(self.bridge, "_run_tool") as tool, patch.object(self.bridge, "_run_action") as execute:
+            self.assertEqual(self.bridge.saveShellConfig(config.values()), "")
+            self.bridge.activate_shell(Activation("finder", str(path), entry_token("tool:compress")))
+            tool.assert_called_once_with("compress", path)
+            self.bridge.activate_shell(Activation("finder", str(path), entry_token(target)))
+            execute.assert_called_once()
+            self.assertEqual(execute.call_args.args[1], self.directory)
+            self.assertEqual(destinations, [])
+
     def test_pin_enables_windows_menu_without_direct_run(self):
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)
         with patch("sys.platform", "win32"), patch("ddtool.workbench.IS_MACOS", False), \
@@ -792,6 +810,12 @@ class WorkbenchTests(unittest.TestCase):
         with patch.object(Workbench, "shellCanInstall", new_callable=PropertyMock, return_value=True), \
                 patch("ddtool.workbench.IS_MACOS", False), \
                 patch("ddtool.windows_shortcuts.register_classic") as repair:
+            with patch("ddtool.workbench.apply_integration", return_value=None) as register:
+                first = Workbench()
+                self.addCleanup(first.close)
+                self.assertEqual(first.shellConfig["mode"], "pinned")
+                register.assert_called_once()
+            ShortcutConfig().save(self.directory / "shell-shortcuts.json")
             disabled = Workbench()
             self.addCleanup(disabled.close)
             repair.assert_not_called()
@@ -816,6 +840,11 @@ class WorkbenchTests(unittest.TestCase):
             self.assertTrue(self.bridge.shellConfig["enabled"])
             self.assertIn("MSIX failed", self.bridge.shellWarning)
             self.assertEqual(sum(call.args[1] == "MUIVerb" for call in registry.SetValueEx.call_args_list), 4)
+            with patch("ddtool.windows_menu.synchronize", return_value=None):
+                pins = ("folder", "tool:zip")
+                self.assertEqual(self.bridge.saveShellConfig(ShortcutConfig(True, mode="pinned", targets=pins).values()), "")
+                entries = [c.args[4] for c in registry.SetValueEx.call_args_list if c.args[1] == "Entries"]
+                self.assertEqual([row[:24] for row in entries[-1]], [entry_token(key) for key in pins])
 
     def test_pinned_command_requires_confirmation_and_uses_clicked_directory(self) -> None:
         action = self.bridge.saveAction("", "编译", "echo build", "zsh", "auto", False)

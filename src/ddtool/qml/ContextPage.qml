@@ -11,8 +11,9 @@ Basic.ScrollView {
     property var selected: []
     property string feedback: ""
     property bool failed: false
+    property bool expandTools: false
     readonly property var modes: [{"key": "chooser", "label": "显示快捷列表"}]
-        .concat(workbench.mac ? [] : [{"key": "pinned", "label": "每个固定项分别显示（经典菜单）"}])
+        .concat([{"key": "pinned", "label": "每个固定项分别显示"}])
         .concat(workbench.shellTargets)
     readonly property bool selectsPins: behavior.currentValue === "chooser" || behavior.currentValue === "pinned"
 
@@ -41,8 +42,8 @@ Basic.ScrollView {
             Layout.fillWidth: true
             title: "系统右键"
             description: workbench.mac
-                ? "从 Finder 所选文件或文件夹的快捷操作或服务菜单进入工作台。"
-                : "从桌面空白处、文件夹空白处或选中的文件或文件夹进入工作台。"
+                ? "在 Finder 的快速操作或服务中直接选择功能。"
+                : "右键文件、文件夹或空白处，直接选择功能。"
         }
         Rectangle {
             Layout.fillWidth: true
@@ -69,7 +70,7 @@ Basic.ScrollView {
                     Layout.fillWidth: true
                     spacing: 6
                     Repeater {
-                        model: Array.from(workbench.shellTools).concat(page.config.targets.filter(key => key !== "tools").map(key => workbench.shellTargets.find(item => item.key === key)).filter(Boolean))
+                        model: Array.from(workbench.shellTools).concat(page.config.targets.filter(key => key !== "tools" && !key.startsWith("tool:")).map(key => workbench.shellTargets.find(item => item.key === key)).filter(Boolean))
                         WorkButton {
                             required property var modelData
                             objectName: "shell-" + modelData.key
@@ -114,7 +115,7 @@ Basic.ScrollView {
                         ? "源码模式仅预览；请用打包版注册系统入口。"
                         : workbench.mac ? "开启后点“保存并应用”，再右键单个文件或文件夹，查看“服务”或“快速操作”。空白处不显示。若仍缺失，请在系统设置 → 键盘 → 键盘快捷键 → 服务中勾选此入口。"
                         : workbench.modernMenuAvailable
-                        ? "此版本可尝试注册 Windows 11 一级菜单。固定项在经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
+                        ? "此版本可尝试注册 Windows 11 一级菜单。固定项可在系统子菜单中直接选择，经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
                         : "本机可用经典菜单。Windows 11 请右键点“显示更多选项”。正式版一级菜单需要受信任的签名扩展。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
                 }
@@ -127,9 +128,10 @@ Basic.ScrollView {
                     color: Theme.error
                     font.pixelSize: 13
                 }
-                Text { text: "系统菜单名称"; color: Theme.ink; font.pixelSize: 13 }
+                Text { visible: menuLabel.visible; text: "系统菜单名称"; color: Theme.ink; font.pixelSize: 13 }
                 Field {
                     id: menuLabel
+                    visible: !workbench.mac || behavior.currentValue !== "pinned"
                     Layout.fillWidth: true
                     maximumLength: 36
                     Accessible.name: "系统菜单名称"
@@ -148,6 +150,11 @@ Basic.ScrollView {
                     text: "点击固定操作即执行，不弹出确认"
                     Accessible.description: "仅对信任的命令启用。命令会在右键所选目录运行。"
                 }
+                Toggle {
+                    visible: page.selectsPins
+                    text: "展开可直接执行的文件工具（如压缩图片、转换格式）"
+                    onToggled: page.expandTools = checked
+                }
                 GridLayout {
                     visible: page.selectsPins
                     Layout.fillWidth: true
@@ -155,7 +162,7 @@ Basic.ScrollView {
                     columnSpacing: 12
                     rowSpacing: 3
                     Repeater {
-                        model: workbench.shellTargets
+                        model: workbench.shellTargets.filter(item => !item.key.startsWith("tool:") || page.expandTools || page.selected.includes(item.key))
                         Toggle {
                             required property var modelData
                             Layout.fillWidth: true

@@ -3,12 +3,13 @@ from __future__ import annotations
 import ctypes
 import os
 import plistlib
+import re
 import shlex
 import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from ddtool.shell_shortcuts import ShortcutConfig
+from ddtool.shell_shortcuts import TARGETS, ShortcutConfig, entry_token
 
 
 WORKFLOW_NAME = "DDTool Folder Shortcuts.workflow"
@@ -16,11 +17,11 @@ OWNER = "com.ddtool.app.folder-shortcuts"
 FILE_INPUT = "com.apple.Automator.fileSystemObject"
 
 
-def write_workflow(destination: Path, label: str, launcher: list[str]) -> None:
+def write_workflow(destination: Path, label: str, launcher: list[str], owner: str = OWNER) -> None:
     contents = destination / "Contents"
     contents.mkdir(parents=True)
     metadata = {
-        "CFBundleIdentifier": OWNER,
+        "CFBundleIdentifier": owner,
         "CFBundleName": label,
         "CFBundleVersion": "1",
         "NSServices": [{
@@ -65,23 +66,21 @@ def write_workflow(destination: Path, label: str, launcher: list[str]) -> None:
     (contents / "document.wflow").write_bytes(plistlib.dumps(workflow))
 
 
-def apply_registration(config: ShortcutConfig, executable: Path, services: Path | None = None) -> None:
+def _owned(path: Path, owner: str) -> bool:
+    contents = path / "Contents"
+    info = contents / "Info.plist"
+    try:
+        return not any(item.is_symlink() for item in (path, contents, info)) and (
+            plistlib.loads(info.read_bytes()).get("CFBundleIdentifier") == owner
+        )
+    except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+        return False
+
+
+def apply_registration(config: ShortcutConfig, executable: Path, services: Path | None = None,
+                       *, labels: dict[str, str] | None = None) -> None:
     services = services if services is not None else Path.home() / "Library" / "Services"
-    destination = services / WORKFLOW_NAME
-    present = destination.is_symlink() or destination.exists()
-    if present:
-        try:
-            contents = destination / "Contents"
-            info = contents / "Info.plist"
-            owned = not any(path.is_symlink() for path in (destination, contents, info)) and (
-                plistlib.loads(info.read_bytes()).get("CFBundleIdentifier") == OWNER
-            )
-        except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
-            owned = False
-        if not owned:
-            if config.enabled:
-                raise ValueError("同名 Finder 快捷操作已存在，未覆盖其他工作流。")
-            return
+    desired = {}
     if config.enabled:
         bundle = executable.parents[2] if len(executable.parents) >= 3 else executable
         if bundle.suffix != ".app" or executable.parent != bundle / "Contents" / "MacOS":
@@ -89,23 +88,61 @@ def apply_registration(config: ShortcutConfig, executable: Path, services: Path 
         if str(bundle).startswith("/Volumes/") or "AppTranslocation" in bundle.parts:
             raise ValueError("请退出应用，从“应用程序”重新打开后再开启 Finder 入口。")
         services.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=services) as directory:
-            staging = Path(directory) / WORKFLOW_NAME
-            backup = Path(directory) / "previous"
-            write_workflow(staging, config.label, ["/usr/bin/open", "-n", "-a", str(bundle), "--args", "--shell-shortcut", "finder"])
-            if present:
-                os.replace(destination, backup)
-            try:
-                os.replace(staging, destination)
-            except OSError:
-                if present:
-                    os.replace(backup, destination)
-                raise
-    elif present:
-        with tempfile.TemporaryDirectory(dir=services) as directory:
-            os.replace(destination, Path(directory) / WORKFLOW_NAME)
-    else:
+        launcher = ["/usr/bin/open", "-n", "-a", str(bundle), "--args", "--shell-shortcut", "finder"]
+        if config.mode == "pinned":
+            names = labels if labels is not None else {key: item[0] for key, item in TARGETS.items()}
+            used = set()
+            for key in config.targets:
+                if key not in names:
+                    continue
+                token = entry_token(key)
+                title = names[key].replace("/", "／")
+                label = title
+                index = 1
+                while label in used:
+                    index += 1
+                    label = f"{title} ({index})"
+                used.add(label)
+                desired[services / f"DDTool-{token}.workflow"] = (
+                    label, [*launcher, f"--entry={token}"], f"{OWNER}.{token}"
+                )
+        else:
+            desired[services / WORKFLOW_NAME] = (config.label, launcher, OWNER)
+    elif not services.exists():
         return
+
+    existing = set()
+    for path in services.iterdir():
+        match = re.fullmatch(r"DDTool-([a-f0-9]{24})[.]workflow", path.name)
+        if not match and path.name != WORKFLOW_NAME:
+            continue
+        if _owned(path, f"{OWNER}.{match[1]}" if match else OWNER):
+            existing.add(path)
+    if any(path not in existing and (path.exists() or path.is_symlink()) for path in desired):
+        raise ValueError("同名 Finder 快捷操作已存在，未覆盖其他工作流。")
+    if not existing and not desired:
+        return
+
+    # Stage the entire set before replacing any registered service.
+    with tempfile.TemporaryDirectory(dir=services) as directory:
+        staging = Path(directory)
+        backup = staging / "previous"
+        backup.mkdir()
+        for path, args in desired.items():
+            write_workflow(staging / path.name, *args)
+        installed = []
+        try:
+            for path in existing:
+                os.replace(path, backup / path.name)
+            for path in desired:
+                os.replace(staging / path.name, path)
+                installed.append(path)
+        except OSError:
+            for path in installed:
+                os.replace(path, staging / path.name)
+            for path in backup.iterdir():
+                os.replace(path, services / path.name)
+            raise
     _refresh_services()
 
 

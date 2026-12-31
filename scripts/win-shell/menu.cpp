@@ -5,6 +5,7 @@
 #include <shlwapi.h>
 #include <new>
 #include <string>
+#include <vector>
 
 // Hosted by the packaged COM surrogate. Never initialize Python or Qt here.
 static constexpr GUID commandId = {0x69bce721,0x5597,0x44d2,{0xaa,0xbd,0x17,0xa2,0x5c,0xb9,0x34,0xfb}};
@@ -34,11 +35,33 @@ static HRESULT currentFolder(IUnknown* site, IShellItem** result) {
     return hr;
 }
 
+using Entries = std::vector<std::wstring>;
+static Entries readEntries() {
+    constexpr auto key = L"Software\\AddBean\\DDTool\\Explorer";
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
+                     nullptr, nullptr, &size) || !size || size > 1024 * 1024) return {};
+    std::vector<WCHAR> data(size / sizeof(WCHAR) + 2, 0);
+    if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
+                     nullptr, data.data(), &size)) return {};
+    Entries result;
+    for (auto pos = data.data(); *pos; pos += wcslen(pos) + 1) {
+        if (wcslen(pos) > 24 && wcsspn(pos, L"0123456789abcdef") >= 24)
+            result.emplace_back(pos);
+    }
+    return result;
+}
+
 class Command final : public IExplorerCommand, public IObjectWithSite {
     LONG refs = 1;
     IUnknown* site = nullptr;
 public:
-    Command() { InterlockedIncrement(&objects); }
+    const Entries entries;
+    Command() : entries(readEntries()) { InterlockedIncrement(&objects); }
+    Command(const std::wstring& entry, IUnknown* parent) : entries{entry} {
+        SetSite(parent);
+        InterlockedIncrement(&objects);
+    }
     ~Command() { if (site) site->Release(); InterlockedDecrement(&objects); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         *out = nullptr;
@@ -65,6 +88,7 @@ public:
         return site ? site->QueryInterface(iid, out) : E_FAIL;
     }
     HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray*, PWSTR* out) override {
+        if (entries.size() == 1) return SHStrDupW(entries.front().c_str() + 24, out);
         WCHAR label[100] = {};
         DWORD size = sizeof(label);
         LSTATUS error = RegGetValueW(HKEY_CURRENT_USER, L"Software\\AddBean\\DDTool\\Explorer",
@@ -79,8 +103,8 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, PWSTR* out) override { *out = nullptr; return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* out) override { *out = commandId; return S_OK; }
-    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* out) override { *out = ECF_DEFAULT; return S_OK; }
-    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** out) override { *out = nullptr; return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFlags(EXPCMDFLAGS* out) override { *out = entries.size() > 1 ? ECF_HASSUBCOMMANDS : ECF_DEFAULT; return S_OK; }
+    HRESULT STDMETHODCALLTYPE EnumSubCommands(IEnumExplorerCommand** out) override;
     HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* out) override {
         DWORD count = 0;
         *out = items && (FAILED(items->GetCount(&count)) || count > 1) ? ECS_HIDDEN : ECS_ENABLED;
@@ -110,6 +134,8 @@ public:
         CoTaskMemFree(exe);
         std::wstring args = L"\"" + program + L"\" --shell-shortcut ";
         args += !count ? L"background" : directory ? L"directory" : L"file";
+        if (entries.size() > 1) return E_UNEXPECTED;
+        if (!entries.empty()) args += L" --entry=" + entries.front().substr(0, 24);
         if (path.back() == L'\\') path += L".";
         args += L" \"" + path + L"\"";
         STARTUPINFOW si = {sizeof(si)};
@@ -121,6 +147,73 @@ public:
         return S_OK;
     } catch (...) { return E_OUTOFMEMORY; }
 };
+
+class CommandEnumerator final : public IEnumExplorerCommand {
+    LONG refs = 1;
+    Command* parent;
+    IUnknown* site;
+    size_t index;
+public:
+    CommandEnumerator(Command* cmd, IUnknown* source, size_t start = 0)
+        : parent(cmd), site(source), index(start) {
+        parent->AddRef();
+        if (site) site->AddRef();
+    }
+    ~CommandEnumerator() {
+        if (site) site->Release();
+        parent->Release();
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != IID_IEnumExplorerCommand) return E_NOINTERFACE;
+        *out = static_cast<IEnumExplorerCommand*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = InterlockedDecrement(&refs);
+        if (!n) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE Next(ULONG count, IExplorerCommand** items, ULONG* fetched) override {
+        if (!items || (!fetched && count != 1)) return E_POINTER;
+        if (fetched) *fetched = 0;
+        ULONG n = 0;
+        try {
+            while (n < count && index + n < parent->entries.size()) {
+                items[n] = new Command(parent->entries[index + n], site);
+                ++n;
+            }
+        } catch (...) {
+            while (n) items[--n]->Release();
+            return E_OUTOFMEMORY;
+        }
+        index += n;
+        if (fetched) *fetched = n;
+        return n == count ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
+        if (count > parent->entries.size() - index) {
+            index = parent->entries.size();
+            return S_FALSE;
+        }
+        index += count;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override { index = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Clone(IEnumExplorerCommand** out) override {
+        *out = new(std::nothrow) CommandEnumerator(parent, site, index);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+};
+
+HRESULT STDMETHODCALLTYPE Command::EnumSubCommands(IEnumExplorerCommand** out) {
+    *out = nullptr;
+    if (entries.size() < 2) return E_NOTIMPL;
+    *out = new(std::nothrow) CommandEnumerator(this, site);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
 
 class Factory final : public IClassFactory {
 public:
@@ -140,7 +233,8 @@ public:
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** out) override {
         *out = nullptr;
         if (outer) return CLASS_E_NOAGGREGATION;
-        auto cmd = new(std::nothrow) Command;
+        Command* cmd;
+        try { cmd = new Command; } catch (...) { return E_OUTOFMEMORY; }
         if (!cmd) return E_OUTOFMEMORY;
         HRESULT hr = cmd->QueryInterface(iid, out);
         cmd->Release();

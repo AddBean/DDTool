@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -105,6 +106,38 @@ class ShellShortcutTests(unittest.TestCase):
                         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
                     except FileNotFoundError:
                         pass
+
+    def test_packaged_defaults_and_legacy_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "menu.json"
+            defaults = ShortcutConfig.load(path, packaged=True)
+            self.assertTrue(defaults.enabled)
+            self.assertEqual(defaults.mode, "pinned")
+            self.assertGreater(len(defaults.targets), 1)
+            path.write_text(json.dumps(ShortcutConfig(True).values()))
+            self.assertEqual(ShortcutConfig.load(path, packaged=True), defaults)
+            for config in (ShortcutConfig(), ShortcutConfig(True), ShortcutConfig(True, mode="folder")):
+                config.save(path)
+                self.assertEqual(ShortcutConfig.load(path, packaged=True), config)
+
+    def test_macos_switches_between_separate_and_single_services(self):
+        with tempfile.TemporaryDirectory() as directory, patch("ddtool.macos_shortcuts._refresh_services"):
+            services = Path(directory)
+            exe = services / "豆 荚.app/Contents/MacOS/DDTool"
+            config = ShortcutConfig(True, mode="pinned", targets=("folder", "tool:zip"))
+            apply_macos(ShortcutConfig(True), exe, services)
+            apply_macos(config, exe, services)
+            self.assertEqual(len(list(services.glob("*.workflow"))), 2)
+            for key in config.targets:
+                token = entry_token(key)
+                contents = services / f"DDTool-{token}.workflow" / "Contents"
+                info = plistlib.loads((contents / "Info.plist").read_bytes())
+                self.assertEqual(info["CFBundleIdentifier"], f"{OWNER}.{token}")
+                script = plistlib.loads((contents / "document.wflow").read_bytes())
+                command = script["actions"][0]["action"]["ActionParameters"]["COMMAND_STRING"]
+                self.assertIn(f'finder --entry={token} "$1"', command)
+            apply_macos(ShortcutConfig(True), exe, services)
+            self.assertEqual(list(services.iterdir()), [services / WORKFLOW_NAME])
 
     def test_macos_workflow_is_installed_updated_removed_and_checks_ownership(self) -> None:
         config = ShortcutConfig(True, "开发工具")

@@ -35,6 +35,7 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
     desired = {}
     existing = {}
     labels = labels or {}
+    entries = []
     for scope, parent in LOCATIONS.items():
         if config.enabled:
             if config.mode == "pinned":
@@ -42,6 +43,8 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
                     if target in labels:
                         token = entry_token(target)
                         label = plain_menu_label(labels[target]) or plain_menu_label(config.label)
+                        if scope == "file":
+                            entries.append(token + label)
                         desired[rf"{parent}\{VERB}.{token}"] = (scope, label, token)
             else:
                 desired[rf"{parent}\{VERB}"] = (scope, plain_menu_label(config.label), "")
@@ -90,6 +93,12 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
         except FileNotFoundError:
             pass
         winreg.DeleteKey(root, key_path)
+
+    if not only_matching and config.enabled and getattr(sys, "frozen", False):
+        from ddtool.windows_menu import KEY
+        with winreg.CreateKey(root, KEY) as key:
+            # Fixed-width entry token followed by the display name. Never store commands here.
+            winreg.SetValueEx(key, "Entries", 0, winreg.REG_MULTI_SZ, entries)
 
 
 def apply_registration(config: ShortcutConfig, executable: Path, *, only_matching: bool = False,
