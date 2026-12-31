@@ -19,7 +19,8 @@ from PySide6.QtCore import Property, QByteArray, QObject, QSettings, QStandardPa
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
-from ddtool.action_hierarchy import ActionHierarchy, builtin_group
+from ddtool import action_views
+from ddtool.action_hierarchy import ActionHierarchy
 from ddtool import tray_options, triggers
 from ddtool.event_monitor import EventMonitor
 from ddtool.config import (
@@ -35,6 +36,7 @@ from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
 from ddtool.platform import IS_MACOS, subprocess_creation_flags
+from ddtool import file_tools
 from ddtool.shell_shortcuts import Activation, ShortcutConfig, TARGETS, apply_integration, entry_token
 from ddtool.system_lock import LockScreenDelayer, lock_workstation
 
@@ -111,6 +113,8 @@ class Workbench(QObject):
         self._shell_path = get_config_dir() / "shell-shortcuts.json"
         self._shell = ShortcutConfig.load(self._shell_path)
         self._shell_directory: Path | None = None
+        self._selection = None
+        self._pending_tool = None
         self._shell_source = ""
         self._pending_shell_run = None
         self._actions: list[actions.QuickAction] = []
@@ -156,27 +160,7 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def actionItems(self) -> list[dict]:
-        direct = {
-            preset.id: preset.command for preset in actions.DEFAULT_QUICK_ACTIONS
-            if preset.id in {
-                "preset-phone-screenshot", "preset-keep-awake", "preset-finder-macos",
-                "preset-downloads-macos", "preset-applications-macos", "preset-network-settings-macos",
-                "preset-activity-monitor", "preset-taskmgr",
-            }
-        }
-        return [
-            {
-                "direct": direct.get(action.id) == action.command,
-                "key": action.id, "name": action.name, "group": action.menu_path or "未分组",
-                "menuPath": action.menu_path, "location": actions.action_full_path(action), "command": action.command,
-                "shell": action.shell, "terminal": action.terminal, "keepTerminal": action.keep_terminal,
-                "hotkey": action.hotkey, "runOnStartup": action.run_on_startup, "schedule": action.schedule,
-                "events": list(action.events), "eventLabel": " · ".join(triggers.LABELS[e] for e in action.events),
-                "scheduleLabel": cron.describe(action.schedule) if action.schedule else "",
-                "preset": action.id.startswith("preset-"), "builtin": action.command.startswith("ddtool:"),
-            }
-            for action in self._actions
-        ]
+        return action_views.action_items(self._actions)
 
     def _hierarchy(self) -> ActionHierarchy:
         groups = self._settings.value("tree/groups", []) or []
@@ -187,27 +171,7 @@ class Workbench(QObject):
 
     @Property("QVariantList", notify=actionsChanged)
     def actionTree(self) -> list[dict]:
-        rows = [{"treeKey": "u:", "parentKey": "", "depth": 0, "key": "", "groupRow": True,
-                 "name": "自定义操作", "preset": False, "group": ""}]
-        items = {item["key"]: item for item in self.actionItems}
-        for key, parent, depth in self._hierarchy().walk():
-            item = items.get(key[2:]) if key.startswith("a:") else None
-            rows.append({**(item or {}), "treeKey": key, "parentKey": parent or "u:", "depth": depth + 1,
-                         "groupRow": item is None, **({"name": key.rsplit("/", 1)[-1] if "/" in key else key[2:],
-                         "key": "", "preset": False, "group": key[2:]} if item is None else {})})
-        rows.append({"treeKey": "b:", "parentKey": "", "depth": 0, "key": "", "groupRow": True,
-                     "name": "内置工具", "preset": True, "group": ""})
-        categories = {}
-        for item in items.values():
-            if item["preset"]:
-                categories.setdefault(builtin_group(item["key"]), []).append(item)
-        for name, entries in categories.items():
-            parent = f"b:{name}"
-            rows.append({"treeKey": parent, "parentKey": "b:", "depth": 1, "key": "", "groupRow": True,
-                         "name": name, "preset": True, "group": name})
-            rows.extend({**item, "treeKey": f"a:{item['key']}", "parentKey": parent, "depth": 2,
-                         "groupRow": False, "group": name} for item in entries)
-        return rows
+        return action_views.action_tree(self.actionItems, self._hierarchy())
 
     def _save_hierarchy(self, hierarchy: ActionHierarchy) -> None:
         keys = [key for key, _, _ in hierarchy.walk()]
@@ -271,16 +235,19 @@ class Workbench(QObject):
     def shellCanInstall(self) -> bool:
         return self.shellSupported and getattr(sys, "frozen", False)
 
+    @Property(bool, constant=True)
+    def modernMenuAvailable(self) -> bool:
+        from ddtool import windows_menu
+
+        return windows_menu.package_path(Path(sys.executable)) is not None
+
     @Property("QVariantMap", notify=shellConfigChanged)
     def shellConfig(self) -> dict:
         return self._shell.values()
 
     @Property("QVariantList", notify=actionsChanged)
     def shellTargets(self) -> list[dict]:
-        return ([{"key": key, "label": label, "detail": detail} for key, (label, detail) in TARGETS.items()]
-                + [{"key": f"action:{action.id}", "label": action.name,
-                    "detail": builtin_group(action.id) if action.id.startswith("preset-") else action.menu_path or "自定义操作"}
-                   for action in self._actions])
+        return action_views.shell_targets(self._actions, TARGETS)
 
     @Slot(str, result=str)
     def toggleShellPin(self, key: str) -> str:
@@ -300,7 +267,7 @@ class Workbench(QObject):
 
     @Property(str, notify=shellContextChanged)
     def shellDirectory(self) -> str:
-        return str(self._shell_directory) if self._shell_directory is not None else ""
+        return str(self._selection or "")
 
     @Property(str, notify=shellContextChanged)
     def shellSource(self) -> str:
@@ -331,6 +298,7 @@ class Workbench(QObject):
             return str(exc)
         self._shell = config
         self.shellConfigChanged.emit()
+        self.shellContextChanged.emit()
         self._record("info", "系统右键入口已启用" if config.enabled else "系统右键入口已关闭")
         return ""
 
@@ -367,15 +335,16 @@ class Workbench(QObject):
         if not self._shell.enabled:
             self.navigate.emit("context")
             return
-        scopes = ("finder",) if IS_MACOS else ("desktop", "background", "directory")
+        scopes = ("finder",) if IS_MACOS else ("desktop", "background", "directory", "file")
         if activation.scope not in scopes:
             return
-        directory = activation.existing_directory()
+        directory = activation.selection()
         if activation.scope == "desktop" and not activation.directory:
             desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
             directory = Activation("desktop", desktop).existing_directory()
-        self._shell_directory = directory
-        self._shell_source = {"finder": "Finder 文件夹", "directory": "选中的文件夹",
+        self._selection = directory
+        self._shell_directory = directory.parent if directory and directory.is_file() else directory
+        self._shell_source = {"finder": "Finder", "file": "选中的文件", "directory": "选中的文件夹",
                               "background": "文件夹空白处", "desktop": "桌面"}[activation.scope]
         self.shellContextChanged.emit()
         if self._shell.mode == "pinned" and activation.entry:
@@ -395,7 +364,9 @@ class Workbench(QObject):
             self._open_shell_target(target)
 
     def _open_shell_target(self, target: str, *, direct_run: bool = False) -> None:
-        if target == "folder":
+        if target == "tools":
+            self.navigate.emit("context")
+        elif target == "folder":
             folder = self._shell_directory
             if folder is None or not folder.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
                 self._record("error", "无法打开本次右键对应的文件夹。")
@@ -413,11 +384,47 @@ class Workbench(QObject):
                 self._run_action(action, folder)
                 return
             self.navigate.emit("context")
+            if self._pending_tool or self._pending_shell_run:
+                return
             self._pending_shell_run = action, folder
             self.shellRunRequested.emit(action.name, str(folder))
 
+    @Property("QVariantList", notify=shellContextChanged)
+    def shellTools(self):
+        if not self._shell.enabled or not self._selection or (
+            self._shell.mode != "tools" and "tools" not in self._shell.targets
+        ):
+            return []
+        return [{"key": key, "label": file_tools.LABELS[key], "tool": True}
+                for key in file_tools.available(self._selection)]
+
+    @Slot(str)
+    def runShellTool(self, key):
+        if key not in {item["key"] for item in self.shellTools}:
+            return
+        path = self._selection
+        if key in file_tools.GRADLE or key == "apk":
+            if self._pending_tool or self._pending_shell_run:
+                return
+            self._pending_tool = key, path
+            warning = "仅运行可信项目的 Gradle 脚本" if key != "apk" else "仅安装可信来源的 APK"
+            if key == "installDebug":
+                warning += "，Gradle 可能安装到所有连接设备"
+            self.shellRunRequested.emit(file_tools.LABELS[key] + " · " + warning, str(path))
+        else:
+            self._run_tool(key, path)
+
+    def _run_tool(self, key, path):
+        self.navigate.emit("activity")
+        self._submit(file_tools.LABELS[key], lambda: self._reported.emit("info", file_tools.run(path, key)))
+
     @Slot(bool)
     def confirmShellRun(self, accepted: bool) -> None:
+        if self._pending_tool:
+            (key, path), self._pending_tool = self._pending_tool, None
+            if accepted and path == self._selection and key in {item["key"] for item in self.shellTools}:
+                self._run_tool(key, path)
+            return
         pending, self._pending_shell_run = self._pending_shell_run, None
         if accepted and pending is not None:
             action, folder = pending
@@ -497,7 +504,7 @@ class Workbench(QObject):
         self._release = self._download = None
         self._progress = (0, 0, 0.0)
         if self.appVersion == "0.0.0":
-            self._update_message = "开发和 CI 测试版不参与正式版更新，请从 GitHub Releases 安装正式版。"
+            self._update_message = "开发和 CI 测试版不参与正式版更新。"
             self.updateChanged.emit()
             return
         self._start_update("check", updates.check_release)
@@ -529,10 +536,6 @@ class Workbench(QObject):
     def revealUpdate(self) -> None:
         self._open_installer()
 
-    @Slot()
-    def openReleasePage(self) -> None:
-        QDesktopServices.openUrl(QUrl(updates.RELEASE_PAGE))
-
     def _open_installer(self) -> bool:
         path = self._download
         if path is None or not Path(path).is_file():
@@ -549,7 +552,7 @@ class Workbench(QObject):
         self._update_busy = True
         self._update_phase = operation
         self._update_message = {"check": "正在查询 GitHub…", "download": "正在下载并校验安装包…",
-                                "prepare": "正在准备安装，完成后将自动重启…"}[operation]
+                                "prepare": "下载完成，正在准备安装。豆荚工具将暂时退出，安装后自动重启。"}[operation]
         self.updateChanged.emit()
 
         def run() -> None:
@@ -564,10 +567,14 @@ class Workbench(QObject):
     def _receive_update(self, operation: str, result, error: str) -> None:
         self._update_busy = False
         if operation == "download" and self._cancel_update.is_set():
-            if result:
-                result.unlink(missing_ok=True)
             self._update_phase = "offer"
             self._update_message = "下载已取消。"
+            if result:
+                try:
+                    result.unlink(missing_ok=True)
+                except OSError as exc:
+                    self._update_phase = "error"
+                    self._update_message = f"下载已取消，但无法删除安装包：{exc}"
         elif error:
             self._update_phase = "error"
             self._update_message = f"更新操作失败：{error}"
@@ -1215,15 +1222,8 @@ class Workbench(QObject):
             return
 
         def install():
-            from ddtool.phone_forward import _find_adb
-            adb = _find_adb()
-            if not adb:
-                raise RuntimeError("未找到 ADB")
-            result = subprocess.run([str(adb), "-s", serial, "install", str(path)], capture_output=True,
-                                    timeout=180, creationflags=subprocess_creation_flags())
-            if result.returncode or b"Success" not in result.stdout:
-                raise RuntimeError((result.stderr or result.stdout).decode(errors="replace") or "安装失败")
-            self._reported.emit("info", f"安装完成：{path.name}")
+            self._reported.emit("info", file_tools.install_apk(path, serial))
+
         self._submit("安装 APK", install)
 
     @Property(bool, notify=phoneChanged)

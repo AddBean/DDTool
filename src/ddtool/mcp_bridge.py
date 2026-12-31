@@ -14,7 +14,8 @@ from PySide6.QtWidgets import QMessageBox
 
 from . import config
 from .mcp_clients import CLIENTS, address, free_port, configure, write_private
-from .mcp_tools import catalog, publication
+from .mcp_schema import publication
+from .mcp_tools import catalog
 from .mcp_routes import Router, path_for, MODULES
 
 

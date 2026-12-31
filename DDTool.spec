@@ -36,12 +36,21 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+from PyInstaller.utils.win32 import winmanifest
+from xml.sax.saxutils import quoteattr
+
+publisher = quoteattr(os.environ.get("DDTOOL_MENU_PUBLISHER") or "CN=AddBean")
+identity = (f'<msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher={publisher} '
+            'packageName="AddBean.DDTool.Menu" applicationId="DDTool"/>')
+manifest = winmanifest.create_application_manifest().decode("utf-8").replace("</assembly>", identity + "</assembly>")
+
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
     name='DDTool',
+    manifest=manifest,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

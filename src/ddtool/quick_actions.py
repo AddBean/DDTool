@@ -15,16 +15,26 @@ from ddtool import triggers
 from ddtool.config import get_config_dir
 from ddtool.notices import Reporter
 from ddtool.platform import IS_MACOS
+from ddtool.action_menu import (
+    DEFAULT_MENU_NAME as DEFAULT_MENU_NAME,
+    LEGACY_SYSTEM_SHORTCUTS_MENU,
+    SYSTEM_COMMANDS_MENU,
+    SYSTEM_SHORTCUTS_MENU as SYSTEM_SHORTCUTS_MENU,
+    SETTINGS_MENU as SETTINGS_MENU,
+    RESERVED_TOP_MENUS as RESERVED_TOP_MENUS,
+    BUILTIN_TOP_MENUS as BUILTIN_TOP_MENUS,
+    FIXED_TRAY_MENUS as FIXED_TRAY_MENUS,
+    LOCKED_MENU_ROOTS as LOCKED_MENU_ROOTS,
+    MenuTree as MenuTree,
+    parse_menu_path as parse_menu_path,
+    normalize_menu_path,
+    split_location,
+    action_menu_parts as action_menu_parts,
+    action_full_path as action_full_path,
+    collect_menu_paths as collect_menu_paths,
+    build_action_tree as build_action_tree,
+)
 
-DEFAULT_MENU_NAME = "快捷操作"
-LEGACY_SYSTEM_SHORTCUTS_MENU = "系统快捷"
-SYSTEM_COMMANDS_MENU = "系统命令"
-SYSTEM_SHORTCUTS_MENU = SYSTEM_COMMANDS_MENU  # 兼容旧导入名
-SETTINGS_MENU = "工具设置"
-RESERVED_TOP_MENUS = frozenset({"退出", SETTINGS_MENU})
-BUILTIN_TOP_MENUS = (DEFAULT_MENU_NAME, "手机操作", SYSTEM_COMMANDS_MENU, SETTINGS_MENU)
-FIXED_TRAY_MENUS = ("手机操作", SYSTEM_COMMANDS_MENU, DEFAULT_MENU_NAME, SETTINGS_MENU, "退出")
-LOCKED_MENU_ROOTS = frozenset({SYSTEM_COMMANDS_MENU, "手机操作"})
 BUILTIN_COMMAND_POSTPONE_LOCK = "ddtool:postpone-lock"
 BUILTIN_COMMAND_LOCK_NOW = "ddtool:lock-now"
 BUILTIN_COMMAND_KEEP_AWAKE = "ddtool:keep-awake"
@@ -90,80 +100,6 @@ class QuickAction:
             run_on_startup=bool(data.get("run_on_startup", False)),
             schedule=" ".join(str(data.get("schedule") or "").split()),
         )
-
-
-class MenuTree:
-    def __init__(self) -> None:
-        self.children: dict[str, MenuTree] = {}
-        self.entries: list[tuple[str, Any]] = []
-
-    @property
-    def has_items(self) -> bool:
-        return bool(self.entries)
-
-    def add(self, parts: tuple[str, ...], action: QuickAction) -> None:
-        if not parts:
-            self.entries.append(("action", action))
-            return
-        head, *tail = parts
-        if head not in self.children:
-            self.children[head] = MenuTree()
-            self.entries.append(("menu", head))
-        self.children[head].add(tuple(tail), action)
-
-
-def parse_menu_path(raw: str) -> tuple[str, ...]:
-    text = (raw or "").replace("\\", "/")
-    parts = tuple(part.strip() for part in text.split("/") if part.strip())
-    if parts and parts[0] == DEFAULT_MENU_NAME:
-        return parts[1:]
-    return parts
-
-
-def normalize_menu_path(raw: str) -> str:
-    return "/".join(parse_menu_path(raw))
-
-
-def split_location(raw: str) -> tuple[str, str]:
-    parts = parse_menu_path(raw)
-    if not parts:
-        return "", ""
-    return parts[-1], "/".join(parts[:-1])
-
-
-def action_menu_parts(action: QuickAction) -> tuple[str, ...]:
-    return parse_menu_path(action.menu_path)
-
-
-def action_full_path(action: QuickAction) -> str:
-    parts = action_menu_parts(action)
-    if not parts:
-        return action.name
-    return "/".join((*parts, action.name))
-
-
-def collect_menu_paths(actions: list[QuickAction]) -> list[str]:
-    found: list[str] = []
-    seen: set[str] = set()
-
-    def _add(path: str) -> None:
-        if path and path not in seen:
-            seen.add(path)
-            found.append(path)
-
-    _add(SYSTEM_COMMANDS_MENU)
-    for action in actions:
-        parts = parse_menu_path(action.menu_path)
-        for index in range(len(parts)):
-            _add("/".join(parts[: index + 1]))
-    return found
-
-
-def build_action_tree(actions: list[QuickAction]) -> MenuTree:
-    root = MenuTree()
-    for action in actions:
-        root.add(action_menu_parts(action), action)
-    return root
 
 
 WINDOWS_QUICK_ACTIONS = (
@@ -498,13 +434,9 @@ def _normalize_command(command: str) -> str:
 
 def _normalize_shell(raw: Any) -> str:
     value = str(raw or "").strip().lower()
-    if IS_MACOS:
-        if value in {"powershell", "pwsh", "ps"}:
-            return SHELL_POWERSHELL
-        return SHELL_ZSH
     if value in {"powershell", "pwsh", "ps"}:
         return SHELL_POWERSHELL
-    return SHELL_CMD
+    return SHELL_ZSH if IS_MACOS else SHELL_CMD
 
 
 def _normalize_terminal(raw: Any) -> str:

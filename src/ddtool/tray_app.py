@@ -726,6 +726,10 @@ def ui_smoke_test() -> int:
         if not update_window or not update_window.isVisible() or window.isVisible():
             warnings.append("Update prompt is unavailable in tray mode.")
         if update_window:
+            bridge._receive_update("download", None, "下载失败 " * 500)
+            QTest.qWait(100)
+            if update_window.height() > update_window.screen().availableGeometry().height():
+                warnings.append("Long update errors push dialog controls off screen.")
             update_window.hide()
         _dispose_window(engine, window)
         bridge.close()

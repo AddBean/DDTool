@@ -116,7 +116,7 @@ class ShellShortcutTests(unittest.TestCase):
             info_path = destination / "Contents" / "Info.plist"
             info = plistlib.loads(info_path.read_bytes())
             self.assertEqual(info["CFBundleIdentifier"], OWNER)
-            self.assertEqual(info["NSServices"][0]["NSSendFileTypes"], ["public.folder"])
+            self.assertEqual(info["NSServices"][0]["NSSendFileTypes"], ["public.item"])
             apply_macos(replace(config, label="我的入口"), executable, services)
             self.assertEqual(plistlib.loads(info_path.read_bytes())["CFBundleName"], "我的入口")
             apply_macos(ShortcutConfig(), executable, services)
@@ -138,10 +138,13 @@ class ShellShortcutTests(unittest.TestCase):
             workflow = parent / "Test.workflow"
             script = 'printf "%s" "$2" > "$1"'
             write_workflow(workflow, "测试入口", ["/bin/sh", "-c", script, "ddtool-test", str(output)])
-            result = subprocess.run(["/usr/bin/automator", "-i", str(folder), str(workflow)],
-                                    capture_output=True, timeout=30, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-            self.assertEqual(output.read_text(encoding="utf-8"), str(folder))
+            apk = folder / "安装包 & $.apk"
+            apk.touch()
+            for selection in (folder, apk):
+                result = subprocess.run(["/usr/bin/automator", "-i", str(selection), str(workflow)],
+                                        capture_output=True, timeout=30, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+                self.assertEqual(output.read_text(encoding="utf-8"), str(selection))
 
     def test_secondary_instance_forwards_context_and_receives_ack(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

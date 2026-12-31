@@ -90,5 +90,6 @@ Invoke-Checked {
         ".\DDTool.spec"
 }
 
+& "$PSScriptRoot\win-shell\build.ps1"
 Compress-Archive -LiteralPath "dist\DDTool" -DestinationPath "dist\DDTool-Windows-x64.zip" -Force
 Write-Host "Built dist\DDTool-Windows-x64.zip"

@@ -122,7 +122,7 @@ def find_release(current: str, names: tuple[str, ...]) -> Release | None:
             if error.code not in {403, 429}:
                 raise
             error.close()
-            raise ValueError("无法检查更新：GitHub 访问失败，请打开发布页手动下载。") from public_error
+            raise ValueError("无法检查更新：GitHub 访问失败，请检查网络后重试。") from public_error
         return parse_release(data, current, names)
 
 

@@ -11,7 +11,10 @@ import tempfile
 import time
 import traceback
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from queue import SimpleQueue
+from typing import Callable
 from pathlib import Path
 
 
@@ -177,7 +180,9 @@ def launch(exe: Path, work: Path, version: str) -> subprocess.Popen:
     return subprocess.Popen([exe], cwd=exe.parent, env=env)
 
 
-def install(package: Path, exe: Path, work: Path, version: str, staged: Path | None) -> None:
+def install(package: Path, exe: Path, work: Path, version: str, staged: Path | None,
+            report: Callable[[str], None] = lambda _: None) -> None:
+    report("正在安装更新，请稍候…")
     with ExitStack() as rollback:
         if package.suffix == ".dmg":
             bundle = exe.parents[2]
@@ -195,8 +200,10 @@ def install(package: Path, exe: Path, work: Path, version: str, staged: Path | N
                                check=True, env=launch_env(exe.parent))
             from ddtool.win_runtime import verify
 
+            report("正在校验安装文件…")
             count = verify(exe.parent / "_internal")
             (work / "verified.txt").write_text(str(count), encoding="ascii")
+        report("正在启动新版本…")
         child = launch(exe, work, version)
         for _ in range(600):
             if (work / "started").exists():
@@ -210,6 +217,61 @@ def install(package: Path, exe: Path, work: Path, version: str, staged: Path | N
         # A live process may still be starting. Never overwrite its running files.
         rollback.pop_all()
         raise TimeoutError("未收到启动确认，已保留备份。")
+
+
+def install_with_progress(pid: int, package: Path, exe: Path, work: Path,
+                          version: str, staged: Path | None) -> bool:
+    # Keep the window independent of the Qt runtime being replaced.
+    import tkinter as tk
+    from tkinter import ttk
+
+    messages = SimpleQueue()
+
+    def run():
+        (work / "ready").touch()
+        wait_for_exit(pid)
+        if not (work / "install").exists():
+            return False
+        install(package, exe, work, version, staged, messages.put)
+        return True
+
+    root = tk.Tk()
+    try:
+        root.title("豆荚工具 · 应用更新")
+        root.resizable(False, False)
+        root.protocol("WM_DELETE_WINDOW", lambda: None)
+        panel = ttk.Frame(root, padding=24)
+        panel.pack()
+        ttk.Label(panel, text=f"正在更新豆荚工具 {version}", font="TkHeadingFont").pack(anchor="w")
+        bar = ttk.Progressbar(panel, length=340, mode="indeterminate")
+        bar.pack(fill="x", pady=14)
+        status = ttk.Label(panel, text="正在等待旧版本退出…")
+        status.pack(anchor="w")
+        root.update_idletasks()
+        x = (root.winfo_screenwidth() - root.winfo_reqwidth()) // 2
+        y = (root.winfo_screenheight() - root.winfo_reqheight()) // 2
+        root.geometry(f"+{max(0, x)}+{max(0, y)}")
+        bar.start()
+        root.lift()
+        # Only signal readiness once the window has been drawn.
+        root.update()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            task = executor.submit(run)
+
+            def refresh():
+                while not messages.empty():
+                    status.configure(text=messages.get())
+                if task.done():
+                    bar.stop()
+                    root.quit()
+                else:
+                    root.after(80, refresh)
+
+            root.after(0, refresh)
+            root.mainloop()
+            return task.result()
+    finally:
+        root.destroy()
 
 
 def notify(message: str, package: Path) -> None:
@@ -242,11 +304,8 @@ def main() -> int:
             staged = stage_zip(package, work)
         elif package.suffix != ".exe":
             raise ValueError("不支持的安装包。")
-        (work / "ready").touch()
-        wait_for_exit(int(pid))
-        if not (work / "install").exists():
+        if not install_with_progress(int(pid), package, exe, work, version, staged):
             return 1
-        install(package, exe, work, version, staged)
     except Exception as error:
         (work / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
         if (work / "install").exists():

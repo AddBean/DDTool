@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from subprocess import list2cmdline
 
@@ -9,6 +10,7 @@ from ddtool.shell_shortcuts import ShortcutConfig, entry_token
 OWNER = "com.ddtool.app"
 VERB = "DDTool.Shortcuts"
 LOCATIONS = {
+    "file": r"Software\Classes\*\shell",
     "directory": r"Software\Classes\Directory\shell",
     "background": r"Software\Classes\Directory\Background\shell",
     "desktop": r"Software\Classes\DesktopBackground\Shell",
@@ -17,7 +19,7 @@ LOCATIONS = {
 
 def launch_command(executable: Path, scope: str, entry: str = "") -> str:
     command = list2cmdline([str(executable), "--shell-shortcut", scope, *([f"--entry={entry}"] if entry else [])])
-    return command + {"directory": r' "%1\."', "background": r' "%V\."', "desktop": ""}[scope]
+    return command + {"file": ' "%1"', "directory": r' "%1\."', "background": r' "%V\."', "desktop": ""}[scope]
 
 
 def plain_menu_label(label: str) -> str:
@@ -68,7 +70,7 @@ def apply_registration(config: ShortcutConfig, executable: Path, *, only_matchin
         with winreg.CreateKey(root, key_path) as key:
             winreg.SetValueEx(key, "DDToolOwner", 0, winreg.REG_SZ, OWNER)
             winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, label)
-            if scope == "directory":
+            if scope in {"directory", "file"}:
                 winreg.SetValueEx(key, "MultiSelectModel", 0, winreg.REG_SZ, "Single")
         with winreg.CreateKey(root, rf"{key_path}\command") as key:
             winreg.SetValueEx(key, "", 0, winreg.REG_SZ, launch_command(executable, scope, token))
@@ -88,3 +90,9 @@ def apply_registration(config: ShortcutConfig, executable: Path, *, only_matchin
         except FileNotFoundError:
             pass
         winreg.DeleteKey(root, key_path)
+
+    from ddtool import windows_menu
+
+    if windows_menu.supported() and getattr(sys, "frozen", False):
+        windows_menu.synchronize(executable, plain_menu_label(config.label) if config.enabled else "",
+                                 only_matching=only_matching)

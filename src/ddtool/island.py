@@ -20,6 +20,17 @@ def in_hot_edge(rect, point, edge="top"):
     return abs(point.y() - y) < 4 and abs(point.x() - rect.center().x()) <= 100
 
 
+def on_screen_edge(screen, point, side):
+    bounds = screen.geometry()
+    if in_hot_edge(bounds, point, side):
+        return True
+    if sys.platform != "darwin":
+        return False
+    # A visible Dock or menu bar separates the usable edge from the display edge.
+    area = screen.availableGeometry()
+    return area != bounds and in_hot_edge(area, point, side)
+
+
 def panel_origin(area, width, height, edge, anchor=None):
     x = area.left() + (area.width() - width) // 2
     y = area.top() + (area.height() - height) // 2
@@ -103,6 +114,8 @@ class Island(QObject):
             self.setup_mac()
             # Qt reapplies the standard tool-window level when focus flags change.
             self.panel.searchingChanged.connect(self.restore_mac_panel)
+            self.panel.safeAreaMarginsChanged.connect(self.update_safe_area)
+            self.update_safe_area()
         self.panel.widthChanged.connect(self.position)
         self.panel.heightChanged.connect(self.position)
         self.refresh = QTimer(self, singleShot=True, interval=180, timeout=self.layout)
@@ -110,7 +123,7 @@ class Island(QObject):
         desktop.app.screenRemoved.connect(self.refresh.start)
         desktop.app.primaryScreenChanged.connect(self.refresh.start)
         for screen in desktop.app.screens():
-            screen.geometryChanged.connect(self.refresh.start)
+            self.watch(screen, refresh=False)
         self.monitors = []
         if not self.windows:
             self.panel.openedChanged.connect(self.monitor)
@@ -127,6 +140,9 @@ class Island(QObject):
                                            NS.NSWindowCollectionBehaviorFullScreenAuxiliary |
                                            NS.NSWindowCollectionBehaviorIgnoresCycle)
 
+    def update_safe_area(self):
+        self.panel.setProperty("safeTop", self.panel.safeAreaMargins().top())
+
     def restore_mac_panel(self):
         self.setup_mac()
         if self.panel.property("searching"):
@@ -140,7 +156,10 @@ class Island(QObject):
         point = QCursor.pos()
         if self.panel.isVisible():
             screen = self.panel.screen()
-            on_trigger = screen and in_hot_edge(screen.geometry(), point, self.side)
+            on_trigger = screen and on_screen_edge(screen, point, self.side)
+            self.edge_armed = not on_trigger
+            if self.edge_armed:
+                self.hover_screen = None
             if not on_trigger and not self.panel.geometry().contains(point):
                 if self.desktop.app.mouseButtons() != Qt.NoButton:
                     self.panel.dismiss()
@@ -153,7 +172,7 @@ class Island(QObject):
                 self.panel.cancelHide()
             return
         screen = self.desktop.app.screenAt(point)
-        if not screen or not in_hot_edge(screen.geometry(), point, self.side) or self.desktop.app.mouseButtons() != Qt.NoButton:
+        if not screen or not on_screen_edge(screen, point, self.side) or self.desktop.app.mouseButtons() != Qt.NoButton:
             self.hover_screen = None
             self.edge_armed = True
         elif self.edge_armed:
@@ -177,9 +196,11 @@ class Island(QObject):
         self.panel.show()
         self.panel.raise_()
 
-    def watch(self, screen):
+    def watch(self, screen, refresh=True):
         screen.geometryChanged.connect(self.refresh.start)
-        self.refresh.start()
+        screen.availableGeometryChanged.connect(self.refresh.start)
+        if refresh:
+            self.refresh.start()
 
     def menu(self, menu):
         if self.windows:
