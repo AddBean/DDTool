@@ -235,6 +235,12 @@ class Workbench(QObject):
     def shellCanInstall(self) -> bool:
         return self.shellSupported and getattr(sys, "frozen", False)
 
+    @Property(bool, constant=True)
+    def modernMenuAvailable(self) -> bool:
+        from ddtool import windows_menu
+
+        return windows_menu.package_path(Path(sys.executable)) is not None
+
     @Property("QVariantMap", notify=shellConfigChanged)
     def shellConfig(self) -> dict:
         return self._shell.values()

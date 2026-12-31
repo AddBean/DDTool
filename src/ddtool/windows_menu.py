@@ -1,0 +1,101 @@
+"""Per-user Windows 11 Explorer extension, alongside the classic shell verbs."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+KEY = r"Software\AddBean\DDTool\Explorer"
+PACKAGE = "DDToolMenu.msix"
+# Pass paths through the environment so quotes and PowerShell metacharacters stay data.
+_DEPLOY = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {
+    $installed = Get-AppxPackage -Name AddBean.DDTool.Menu
+    if ($installed -and $installed.Publisher -ne $env:DDTOOL_PUBLISHER) {
+        throw 'A package with a different publisher already exists.'
+    }
+    if ($installed -and $env:DDTOOL_REMOVE -eq '1') {
+        Remove-AppxPackage -Package $installed.PackageFullName
+        $installed = $null
+    }
+    if (!$installed -and $env:DDTOOL_INSTALL -eq '1') {
+        if ($env:DDTOOL_MSIX.EndsWith('.xml')) {
+            Add-AppxPackage -Register -Path $env:DDTOOL_MSIX -ExternalLocation $env:DDTOOL_ROOT
+        } else {
+            Add-AppxPackage -Path $env:DDTOOL_MSIX -ExternalLocation $env:DDTOOL_ROOT
+        }
+        if (!(Get-AppxPackage -Name AddBean.DDTool.Menu)) { throw 'Package registration failed' }
+    }
+} catch {
+    Write-Output $_.Exception.Message
+    exit 1
+}
+"""
+
+
+def supported() -> bool:
+    return sys.platform == "win32" and sys.getwindowsversion().build >= 22000
+
+
+def package_path(executable: Path) -> Path | None:
+    if not supported() or not executable.with_name("DDToolMenu.dll").is_file():
+        return None
+    package = executable.with_name(PACKAGE)
+    if package.is_file():
+        return package
+    manifest = executable.parent / "MenuDev" / "AppxManifest.xml"
+    if manifest.is_file():
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock") as key:
+                if winreg.QueryValueEx(key, "AllowDevelopmentWithoutDevLicense")[0] == 1:
+                    return manifest
+        except OSError:
+            pass
+    return None
+
+
+def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
+    import winreg
+
+    root = winreg.HKEY_CURRENT_USER
+    try:
+        with winreg.OpenKey(root, KEY) as key:
+            previous = Path(winreg.QueryValueEx(key, "Executable")[0])
+            publisher = winreg.QueryValueEx(key, "Publisher")[0]
+            source = winreg.QueryValueEx(key, "Source")[0]
+    except FileNotFoundError:
+        previous = None
+        publisher = source = ""
+    package = package_path(executable) if label else None
+    install = package is not None
+    if (only_matching and previous != executable) or (not install and not previous):
+        return
+    if install:
+        declared = executable.with_name("DDToolMenu.publisher").read_text(encoding="utf-8-sig").strip()
+        if publisher and publisher != declared:
+            raise ValueError("菜单签名发布者已变更，请先用旧版关闭入口。")
+        publisher = declared
+    remove = not install or previous != executable or source != str(package)
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    env = dict(os.environ, DDTOOL_ROOT=str(executable.parent), DDTOOL_MSIX=str(package),
+               DDTOOL_INSTALL=str(int(install)), DDTOOL_REMOVE=str(int(remove and bool(previous))),
+               DDTOOL_PUBLISHER=publisher)
+    try:
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", _DEPLOY],
+                                env=env, capture_output=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Windows 11 右键菜单注册超时，请重试。") from exc
+    if result.returncode:
+        detail = (result.stdout or result.stderr).decode("utf-8", "replace").strip()
+        raise ValueError(f"Windows 11 右键菜单注册失败：{detail[:400]}")
+    if install:
+        with winreg.CreateKey(root, KEY) as key:
+            for name, value in (("Publisher", publisher), ("Source", str(package)), ("Executable", str(executable)), ("Label", label)):
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    elif previous:
+        winreg.DeleteKey(root, KEY)

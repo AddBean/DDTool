@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from subprocess import list2cmdline
 
@@ -89,3 +90,9 @@ def apply_registration(config: ShortcutConfig, executable: Path, *, only_matchin
         except FileNotFoundError:
             pass
         winreg.DeleteKey(root, key_path)
+
+    from ddtool import windows_menu
+
+    if windows_menu.supported() and getattr(sys, "frozen", False):
+        windows_menu.synchronize(executable, plain_menu_label(config.label) if config.enabled else "",
+                                 only_matching=only_matching)

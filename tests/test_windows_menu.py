@@ -1,0 +1,78 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from xml.etree import ElementTree
+
+from ddtool import windows_menu as menu
+
+
+class ModernMenuTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.exe = Path(tmp.name) / "豆荚 $ & ' tool" / "DDTool.exe"
+        self.exe.parent.mkdir()
+        self.exe.with_name("DDToolMenu.dll").touch()
+        self.exe.with_name("DDToolMenu.publisher").write_text("CN=AddBean", encoding="utf-8")
+        self.registry = MagicMock()
+        self.values = {}
+        self.registry.QueryValueEx.side_effect = self.read
+        self.registry.SetValueEx.side_effect = lambda key, name, _, kind, value: self.values.update({name: value})
+        self.registry.DeleteKey.side_effect = lambda *_: self.values.clear()
+        self.enterContext(patch.dict(sys.modules, winreg=self.registry))
+        self.enterContext(patch.dict(os.environ, SystemRoot="Windows"))
+        self.enterContext(patch.object(menu, "supported", return_value=True))
+        self.enterContext(patch.object(menu.subprocess, "CREATE_NO_WINDOW", 0, create=True))
+        self.run_ps = self.enterContext(patch.object(menu.subprocess, "run"))
+        self.run_ps.return_value.returncode = 0
+
+    def read(self, key, name):
+        if name not in self.values:
+            raise FileNotFoundError
+        return self.values[name], 1
+
+    def test_registration_repair_and_uninstall(self):
+        self.exe.with_name(menu.PACKAGE).touch()
+        menu.synchronize(self.exe, "工具", only_matching=False)
+        self.assertEqual(self.values["Label"], "工具")
+        self.assertNotIn(str(self.exe.parent), self.run_ps.call_args.args[0][-1])
+        self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_ROOT"], str(self.exe.parent))
+        menu.synchronize(self.exe, "操作", only_matching=False)
+        self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_REMOVE"], "0")
+        self.assertEqual(self.values["Label"], "操作")
+        menu.synchronize(Path("other/DDTool.exe"), "", only_matching=True)
+        self.assertEqual(self.run_ps.call_count, 2)
+        menu.synchronize(self.exe, "", only_matching=True)
+        self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_REMOVE"], "1")
+        self.assertFalse(self.values)
+
+    def test_unsigned_build_requires_existing_developer_mode(self):
+        manifest = self.exe.parent / "MenuDev" / "AppxManifest.xml"
+        manifest.parent.mkdir()
+        manifest.touch()
+        menu.synchronize(self.exe, "入口", only_matching=False)
+        self.run_ps.assert_not_called()
+        self.values["AllowDevelopmentWithoutDevLicense"] = 1
+        self.assertEqual(menu.package_path(self.exe), manifest)
+        self.exe.with_name(menu.PACKAGE).touch()
+        self.assertEqual(menu.package_path(self.exe), self.exe.with_name(menu.PACKAGE))
+
+    def test_failed_registration_does_not_claim_ownership(self):
+        self.exe.with_name(menu.PACKAGE).touch()
+        self.run_ps.return_value.returncode = 1
+        self.run_ps.return_value.stdout = b"AppX error"
+        with self.assertRaisesRegex(ValueError, "AppX error"):
+            menu.synchronize(self.exe, "入口", only_matching=False)
+        self.assertFalse(self.values)
+
+    def test_manifest_routes_to_surrogate(self):
+        xml = ElementTree.parse(Path(__file__).resolve().parents[1] / "scripts/win-shell/AppxManifest.xml")
+        server = xml.find(".//{*}SurrogateServer/{*}Class")
+        self.assertEqual(server.get("Path"), "DDToolMenu.dll")
+        items = xml.findall(".//{*}FileExplorerContextMenus/{*}ItemType")
+        self.assertEqual({item.get("Type") for item in items}, {"*", "Directory", r"Directory\Background"})
+        for item in items:
+            self.assertEqual(item.find("{*}Verb").get("Clsid"), server.get("Id"))

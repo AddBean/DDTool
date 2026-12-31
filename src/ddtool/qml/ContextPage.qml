@@ -113,7 +113,9 @@ Basic.ScrollView {
                     text: !workbench.shellSupported ? "当前系统不支持系统菜单注册。" : !workbench.shellCanInstall
                         ? "源码模式仅预览；请用打包版注册系统入口。"
                         : workbench.mac ? "Finder 仅支持所选文件或文件夹，不支持空白处；必要时到系统设置启用此快捷操作。"
-                        : "Windows 11 可能需要先选择“显示更多选项”。"
+                        : workbench.modernMenuAvailable
+                        ? "保存后，Windows 11 一级菜单显示一个入口。固定项在经典菜单中分别显示。首次注册后可能需要重启资源管理器。"
+                        : "当前版本仅支持经典菜单。Windows 11 请点“显示更多选项”；一级菜单需要带签名扩展的版本。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
                 }
                 Text { text: "系统菜单名称"; color: Theme.ink; font.pixelSize: 13 }
