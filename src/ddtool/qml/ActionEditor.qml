@@ -3,18 +3,15 @@ import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-Basic.Dialog {
+WorkDialog {
     id: editor
     objectName: "actionEditor"
-    anchors.centerIn: Basic.Overlay.overlay
     width: Math.min(550, parent.width - 48)
     height: Math.min(650, parent.height - 44)
-    padding: 20
-    modal: true
+    symbol: "terminal"
+    title: preset ? "内置工具设置" : actionKey ? "编辑操作" : "新建操作"
     focus: true
     closePolicy: Basic.Popup.NoAutoClose
-    background: FloatingPanel { radius: 16 }
-    Basic.Overlay.modal: Rectangle { color: "#82000000" }
     property string actionKey
     property bool preset
     property bool builtin
@@ -95,7 +92,6 @@ Basic.Dialog {
     component LabelText: Text { color: Theme.muted; font.pixelSize: 13; Layout.preferredWidth: 76 }
     contentItem: ColumnLayout {
         spacing: 12
-        Text { text: editor.preset ? "内置工具设置" : editor.actionKey ? "编辑操作" : "新建操作"; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
         Basic.ScrollView {
             id: scroll
             Layout.fillWidth: true

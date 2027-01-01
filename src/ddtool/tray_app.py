@@ -21,7 +21,7 @@ from ddtool.config import APP_NAME, APP_TITLE, get_config_dir
 from ddtool.hotkeys import HotkeyService
 from ddtool.local_activation import receive_activations, send_activation
 from ddtool.quick_actions import MenuTree
-from ddtool.resources import bundled_icon_png
+from ddtool.resources import bundled_icon_ico, bundled_icon_png
 from ddtool.shell_shortcuts import Activation, ShortcutConfig
 from ddtool.workbench import Workbench
 from ddtool.hotspot import Hotspot
@@ -102,11 +102,9 @@ class Desktop:
         self.tray.setToolTip(APP_TITLE)
         self.tray.activated.connect(self._activate)
         self._click = QTimer(app, singleShot=True, timeout=self.open_launcher)
-        self._notifying = False
         self.bridge.trayChanged.connect(self._rebuild_menu)
         self.bridge.powerChanged.connect(self._update_status)
         self.bridge.phoneChanged.connect(self._update_status)
-        self.bridge.busyChanged.connect(self._notify_finished)
         self.menu.aboutToShow.connect(self._update_status)
         self.tray.messageClicked.connect(lambda: self.show("activity"))
         self._status_timer = QTimer(app, interval=10000, timeout=self._update_status)
@@ -248,27 +246,10 @@ class Desktop:
             self.bridge.lockNow()
         elif key == "postpone":
             self.bridge.postponeLock()
-        elif self.bridge.busy:
-            self.tray.showMessage(APP_TITLE, "请等待当前操作完成。")
+        elif key.startswith("action:"):
+            self.bridge.runAction(key.removeprefix("action:"))
         else:
-            self._notifying = True
-            if key.startswith("action:"):
-                self.bridge.runAction(key.removeprefix("action:"))
-            else:
-                self.bridge.runDevice(key)
-            self._notify_finished()
-
-    def _notify_finished(self):
-        if self._notifying and not self.bridge.busy:
-            self._notifying = False
-            icon = QSystemTrayIcon.MessageIcon
-            if self.bridge.latestError:
-                self.tray.showMessage(APP_TITLE, "操作失败，点击查看运行动态。", icon.Warning)
-            else:
-                message = self.bridge.latest
-                if message.startswith("正在处理"):
-                    message = "操作已结束，点击查看运行动态。"
-                self.tray.showMessage(APP_TITLE, message, icon.Information, 2000)
+            self.bridge.runDevice(key)
 
     def _sync_hotkeys(self) -> None:
         if self.hotkeys is None:
@@ -311,7 +292,8 @@ def main() -> int:
     app = QApplication([sys.argv[0]])
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_TITLE)
-    app.setWindowIcon(QIcon(str(bundled_icon_png())))
+    icon_path = bundled_icon_ico() if sys.platform == "win32" and bundled_icon_ico().is_file() else bundled_icon_png()
+    app.setWindowIcon(QIcon(str(icon_path)))
     app.setQuitOnLastWindowClosed(False)
     config_dir = get_config_dir()
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -334,6 +316,8 @@ def main() -> int:
         desktop.activate(activation)
     if not desktop.window.isVisible() and not desktop.window.property("canHide"):
         desktop.show()
+    if getattr(sys, "frozen", False):
+        desktop.bridge.mcp.setupCli()
     desktop.bridge.mcp.start()
     app.aboutToQuit.connect(desktop.bridge.mcp.shutdown)
     app.aboutToQuit.connect(desktop.bridge.run_exit_actions)

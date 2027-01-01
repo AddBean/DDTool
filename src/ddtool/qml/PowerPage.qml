@@ -97,6 +97,7 @@ ColumnLayout {
     Prompt {
         id: planPrompt
         title: "确认定时关机？"
+        symbol: "power"
         message: (minutes.visible ? minutes.text + " 分钟后" : cycle.displayText + " " + clock.text)
             + " 将请求系统关机。请提前保存工作。" + (workbench.shutdownActive ? "这会替换当前关机计划。" : "")
         confirmText: "确认启用"
@@ -184,6 +185,7 @@ ColumnLayout {
     Prompt {
         id: shutdownPrompt
         title: "确认定时关机？"
+        symbol: "power"
         message: "防睡眠计时结束后会请求系统关机。请先保存工作。"
         confirmText: "开始计时"
         danger: true

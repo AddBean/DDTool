@@ -2,39 +2,31 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 
-Basic.Dialog {
+WorkDialog {
     id: prompt
     property string message: ""
     property string confirmText: "确认"
-    property bool danger: false
-    anchors.centerIn: Basic.Overlay.overlay
-    width: 400
-    modal: true
-    padding: 18
-    background: FloatingPanel { radius: 11 }
-    header: Text {
-        leftPadding: 18
-        topPadding: 18
-        text: prompt.title
-        color: Theme.ink
-        font.pixelSize: 18
-        font.weight: Font.DemiBold
-    }
+    symbol: "shield"
+    width: Math.min(448, (Basic.Overlay.overlay?.width || 480) - 32)
+    onOpened: { details.reset(); cancel.forceActiveFocus() }
     contentItem: ColumnLayout {
-        spacing: 18
-        Text {
-            Layout.fillWidth: true
+        spacing: 16
+        DialogText {
+            id: details
+            visible: !!text
             text: prompt.message
-            textFormat: Text.PlainText
-            color: Theme.muted
-            font.pixelSize: 13
-            wrapMode: Text.Wrap
+            limit: Math.max(48, Math.min(300, (Basic.Overlay.overlay?.height || 500) - 190))
         }
         RowLayout {
+            spacing: 9
             Layout.alignment: Qt.AlignRight
-            WorkButton { text: "取消"; focus: true; onClicked: prompt.reject() }
-            WorkButton { text: prompt.confirmText; primary: !prompt.danger; danger: prompt.danger; onClicked: prompt.accept() }
+            WorkButton { id: cancel; text: "取消"; onClicked: prompt.reject() }
+            WorkButton {
+                text: prompt.confirmText
+                primary: !prompt.danger
+                danger: prompt.danger
+                onClicked: prompt.accept()
+            }
         }
     }
-    Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
 }

@@ -6,6 +6,7 @@ import QtQuick.Window
 Basic.ApplicationWindow {
     id: window
     UpdateWindow {}
+    ToolResultWindow {}
     objectName: "ddtoolWorkbench"
     title: "豆荚工具"
     readonly property bool windowsFrame: Qt.platform.os === "windows"
@@ -159,12 +160,13 @@ Basic.ApplicationWindow {
     Prompt {
         id: menuTrustPrompt
         title: "启用 Windows 11 右键菜单？"
-        message: "继续后，Windows 会请求管理员授权，将 AddBean 自签名测试证书加入本机的“受信任的人”。这会影响所有用户对该证书签名的其他软件的信任。仅在信任 AddBean 的测试电脑上继续。取消后仍可通过“显示更多选项”使用经典菜单。"
+        message: "继续后，Windows 会请求管理员授权，将 AddBean 自签名测试证书加入本机的“受信任的人”。这会影响所有用户对该证书签名的其他软件的信任。仅在信任 AddBean 的测试电脑上继续。授权并注册成功后，软件会自动重启资源管理器。取消后仍可通过“显示更多选项”使用经典菜单。"
         confirmText: "信任并启用"
         onAccepted: workbench.confirmMenuTrust()
     }
     Prompt {
         id: shellRunPrompt
+        symbol: "terminal"
         title: "确认运行操作？"
         confirmText: "运行"
         onAccepted: workbench.confirmShellRun(true)
@@ -187,6 +189,7 @@ Basic.ApplicationWindow {
     }
     Prompt {
         id: lockPrompt
+        symbol: "lock"
         title: "立即锁屏？"
         message: "当前会话将被锁定，解锁后可继续工作。"
         confirmText: "锁屏"
@@ -194,7 +197,7 @@ Basic.ApplicationWindow {
     }
     Connections {
         target: workbench
-        function onLatestChanged() {
+        function onToastRequested() {
             if (window.visible) { toast.open(); dismiss.restart() }
         }
     }
@@ -206,6 +209,7 @@ Basic.ApplicationWindow {
         padding: 12
         background: FloatingPanel { radius: 10; outline: workbench.latestError ? Theme.error : Theme.accent }
         contentItem: RowLayout {
+            Icon { name: workbench.latestError ? "shield" : "check"; tint: workbench.latestError ? Theme.error : Theme.accent }
             Text { Layout.maximumWidth: 420; elide: Text.ElideRight; text: workbench.latest; textFormat: Text.PlainText; color: workbench.latestError ? Theme.error : Theme.ink }
             WorkButton { visible: workbench.latestError; text: "查看详情"; onClicked: { toast.close(); window.page = "activity" } }
         }
@@ -504,7 +508,7 @@ Basic.ApplicationWindow {
         }
     }
 
-    Basic.Dialog {
+    WorkDialog {
         id: commandPalette
         objectName: "commandPalette"
         anchors.centerIn: Basic.Overlay.overlay
@@ -512,8 +516,6 @@ Basic.ApplicationWindow {
         modal: true
         padding: 13
         onOpened: paletteSearch.focusInput()
-        background: FloatingPanel { radius: 10 }
-        Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
         contentItem: SearchBox {
             id: paletteSearch
             onDismiss: commandPalette.close()
@@ -551,7 +553,9 @@ Basic.ApplicationWindow {
             Field {
                 id: commandSearch
                 Layout.fillWidth: true
-                placeholderText: "输入名称搜索，回车执行，Esc 关闭"
+                leftPadding: 36
+                Icon { name: "search"; x: 12; anchors.verticalCenter: parent.verticalCenter; tint: Theme.muted }
+                placeholderText: "搜索工具、操作或页面"
                 Accessible.name: "命令面板搜索"
                 onTextChanged: results.currentIndex = 0
                 onAccepted: results.choose()

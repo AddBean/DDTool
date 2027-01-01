@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Dialogs
 
-Basic.Popup {
+WorkPopup {
     id: preview
     required property var store
     signal located(string memberKey)
@@ -24,9 +24,8 @@ Basic.Popup {
     width: Math.min(1100, parent.Window.width - 12)
     height: Math.min(900, parent.Window.height - 12)
     padding: width < 400 ? 8 : 14
-    modal: true; focus: true
+
     onClosed: key = ""
-    background: FloatingPanel { radius: 12 }
 
     FileDialog {
         id: saveImage

@@ -8,15 +8,16 @@ import uuid
 import shlex
 import subprocess
 from functools import lru_cache
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, local
 
 from PySide6.QtCore import Property, QByteArray, QObject, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication
 
 from ddtool import autostart, cron, quick_actions as actions, updates
 from ddtool import action_views
@@ -35,6 +36,7 @@ from ddtool.mirror_view import MirrorView
 from ddtool.mobile_manager import devices
 from ddtool.phone_mirror import MirrorController
 from ddtool.phone_network import NetworkController
+from ddtool.file_info import display, file_fields, video_preview
 from ddtool.phone_screenshot import capture_phone_png, copy_png_to_clipboard
 from ddtool.platform import IS_MACOS, subprocess_creation_flags
 from ddtool import file_tools
@@ -72,6 +74,10 @@ class Workbench(QObject):
     _updateProgress = Signal(int, int, float)
     _updateResult = Signal(str, object, str)
     navigate = Signal(str)
+    toastRequested = Signal()
+    toolProgress = Signal(str, int)
+    toolResult = Signal("QVariantMap")
+    _toolDone = Signal(object)
     _reported = Signal(str, str)
     _finished = Signal()
     _screenshotReady = Signal(object)
@@ -142,7 +148,8 @@ class Workbench(QObject):
         self._download = None
         self._update_busy = False
         self._update_message = "尚未检查更新"
-        reporter = Reporter(self._reported.emit)
+        self._task_context = local()
+        reporter = Reporter(self._report_task)
         self.mirror = MirrorController(self._config, reporter=reporter)
         self.mirror_view = MirrorView(self)
         self._devices.connect(self.mirror_view.updateDevices)
@@ -151,6 +158,9 @@ class Workbench(QObject):
         self.network = NetworkController(self._config, reporter=reporter)
         self.keep_awake = KeepAwakeController()
         self.lock_screen = LockScreenDelayer()
+        self._tool_queue = deque()
+        self._tool_name = ""
+        self._toolDone.connect(self._deliver_tool, Qt.ConnectionType.QueuedConnection)
         self._reported.connect(self._record, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._finish, Qt.ConnectionType.QueuedConnection)
         self._screenshotReady.connect(self._apply_phone_screenshot, Qt.ConnectionType.QueuedConnection)
@@ -309,6 +319,8 @@ class Workbench(QObject):
 
     @Slot(str)
     def _finish_menu_trust(self, error):
+        from ddtool import windows_menu
+
         self._trust_pending = False
         if self._shell.enabled:
             if not error:
@@ -320,7 +332,12 @@ class Workbench(QObject):
                 self._shell_warning = error
                 self._record("error", error)
             elif not self._shell_warning:
-                self._record("info", "Windows 11 右键菜单已启用。")
+                try:
+                    windows_menu.restart_explorer()
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    self._record("error", f"Windows 11 右键菜单已启用，但未能自动刷新资源管理器：{exc}")
+                else:
+                    self._record("info", "Windows 11 右键菜单已启用。")
         self.shellConfigChanged.emit()
 
     @Property("QVariantMap", notify=shellConfigChanged)
@@ -470,11 +487,11 @@ class Workbench(QObject):
         elif target.startswith("tool:"):
             key = target[5:]
             if key not in {item["key"] for item in self.shellTools}:
-                self._record("error", f"所选路径不支持此操作：{file_tools.LABELS[key]}")
-                self.navigate.emit("activity")
+                self._deliver_tool(dict(title=file_tools.LABELS[key], path=str(self._selection or ""),
+                                        message="所选路径不支持此操作", error=True))
                 return
             if key in file_tools.GRADLE or key == "apk":
-                self.navigate.emit("activity")
+                self.navigate.emit("context")
             self.runShellTool(key)
         elif target == "folder":
             folder = self._shell_directory
@@ -524,9 +541,64 @@ class Workbench(QObject):
             self._run_tool(key, path)
 
     def _run_tool(self, key, path):
-        if key in {"lines", "dimensions", "vinfo", "verify", "apk"} or key in file_tools.GRADLE:
-            self.navigate.emit("activity")
-        self._submit(file_tools.LABELS[key], lambda: self._reported.emit("info", file_tools.run(path, key)))
+        if self._busy:
+            self._tool_queue.append((key, path))
+            self.toolProgress.emit(self._tool_name or "等待当前任务完成", len(self._tool_queue))
+            return
+
+        title = file_tools.LABELS[key]
+        self._tool_name = f"{title} · {path.name}"
+        self.toolProgress.emit(self._tool_name, len(self._tool_queue))
+
+        def execute():
+            result = dict(title=title, path=str(path), folder=QUrl.fromLocalFile(
+                str(path if path.is_dir() else path.parent)), error=False)
+            try:
+                details = {}
+                message = file_tools.run(path, key, details=details)
+                result["filename"] = path.name
+                if details:
+                    result["summary"] = message
+                    details["文件属性"] = file_fields(path)
+                    rows = [dict(group=group, label=str(label), value=display(value))
+                            for group, fields in details.items() for label, value in fields.items()
+                            if value is not None and str(value)]
+                    result["rows"] = rows
+                    message = "\n".join(f'{row["group"]} / {row["label"]}　{row["value"]}' for row in rows)
+                result.update(message=message, brief=key not in {
+                    "lines", "dimensions", "vinfo", "verify", "sha256", "apk", *file_tools.GRADLE})
+                if key == "dimensions":
+                    result["preview"] = QUrl.fromLocalFile(str(path))
+                elif key == "vinfo":
+                    result["preview"] = video_preview(path)
+            except Exception as exc:
+                logging.getLogger(__name__).exception("File tool failed")
+                result.update(error=True, message=str(exc) or type(exc).__name__)
+            self._toolDone.emit(result)
+
+        self._submit(title, execute, quiet=True)
+
+    @Slot(object)
+    def _deliver_tool(self, result):
+        message = result.get("summary", result["message"])
+        if result.get("path"):
+            message = f'{result["title"]} · {result["path"]}\n{message}'
+        self._record("error" if result["error"] else "info", message, toast=False)
+        self.toolResult.emit(result)
+
+    @Slot(result="QVariantMap")
+    def toolScreen(self):
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        rect = screen.availableGeometry()
+        return dict(x=rect.x(), y=rect.y(), width=rect.width(), height=rect.height())
+
+    @Slot()
+    def showToolLog(self):
+        self.navigate.emit("activity")
+
+    @Slot(str)
+    def copyToolResult(self, text):
+        QGuiApplication.clipboard().setText(text)
 
     @Slot(bool)
     def confirmShellRun(self, accepted: bool) -> None:
@@ -769,6 +841,7 @@ class Workbench(QObject):
         self._latest = "已复制到剪贴板"
         self._latest_error = False
         self.latestChanged.emit()
+        self.toastRequested.emit()
 
     @Slot()
     def clearActivity(self) -> None:
@@ -1332,7 +1405,7 @@ class Workbench(QObject):
             return
 
         def install():
-            self._reported.emit("info", file_tools.install_apk(path, serial))
+            self._report_task("info", file_tools.install_apk(path, serial))
 
         self._submit("安装 APK", install)
 
@@ -1450,9 +1523,9 @@ class Workbench(QObject):
                 else:
                     actions.run_quick_action(action, reporter, working_directory=folder)
                 if errors:
-                    self._reported.emit("error", "\n".join(errors))
+                    self._report_task("error", "\n".join(errors))
                 else:
-                    self._reported.emit("info", f"已发起：{action.name}（不跟踪命令退出状态）")
+                    self._report_task("info", f"已发起：{action.name}（不跟踪命令退出状态）")
             if automatic:
                 self._auto_executor.submit(run)
             else:
@@ -1483,7 +1556,7 @@ class Workbench(QObject):
             png = capture_phone_png()
         except Exception as exc:
             self.screenshotStatus.emit("截屏失败 · 查看运行动态", True)
-            self._reported.emit("error", str(exc))
+            self._report_task("error", str(exc))
             return
         self._screenshotReady.emit(png)
 
@@ -1491,24 +1564,32 @@ class Workbench(QObject):
     def _apply_phone_screenshot(self, png: object) -> None:
         if not isinstance(png, (bytes, bytearray, QByteArray)):
             self.screenshotStatus.emit("图片传输失败", True)
-            self._record("error", "截屏传输失败，剪贴板未收到图片字节。")
+            self._screenshot_result(True, "截屏传输失败，剪贴板未收到图片字节。")
             return
         try:
             copy_png_to_clipboard(bytes(png))
         except RuntimeError as exc:
             self.screenshotStatus.emit("复制失败 · 查看运行动态", True)
-            self._record("error", str(exc))
+            self._screenshot_result(True, str(exc))
             return
         self.screenshotStatus.emit("已复制到剪贴板", False)
-        self._record("info", "已截屏并复制到剪贴板，可直接粘贴。")
+        self._screenshot_result(False, "已截屏并复制到剪贴板，可直接粘贴。")
+
+    def _screenshot_result(self, error, message):
+        self._deliver_tool(dict(title="手机快捷截屏", error=error, brief=not error, message=message))
 
     def _stop_network(self) -> None:
         self.network.stop()
-        self._reported.emit("info", "网络共享已停止。")
+        self._report_task("info", "网络共享已停止。")
 
     @Slot()
     def postponeLock(self) -> None:
-        self._attempt(self.lock_screen.postpone, "已推迟 1 小时后自动锁屏")
+        try:
+            self.lock_screen.postpone()
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            self._deliver_tool(dict(title="推迟锁屏", message=str(exc), error=True))
+        else:
+            self._deliver_tool(dict(title="推迟锁屏", message="已推迟 1 小时后自动锁屏", error=False, brief=True))
 
     @Slot()
     def lockNow(self) -> None:
@@ -1653,22 +1734,39 @@ class Workbench(QObject):
             self._record("info", success)
         return result
 
+    def _report_task(self, level, message):
+        # Only collect reports from this worker. Scheduled jobs and controller
+        # callbacks on other threads keep their own log entries.
+        reports = getattr(self._task_context, "reports", None)
+        if reports is None:
+            self._reported.emit(level, message)
+        else:
+            reports.append((level, message))
+
     def _submit(self, name: str, callback: Callable[[], None], *, quiet=False) -> None:
         if self._busy:
-            self._record("info", "请等待正在处理的操作。")
+            self._deliver_tool(dict(title=name, message="请等待正在处理的操作。", error=False, brief=True, busy=True))
             return
         self._busy = True
         self.busyChanged.emit()
         if not quiet:
-            self._record("info", f"正在处理：{name}")
+            self._tool_name = name
+            self.toolProgress.emit(name, 0)
+            self._record("info", f"正在处理：{name}", toast=False)
 
         def run() -> None:
+            reports = self._task_context.reports = []
             try:
                 callback()
             except Exception as exc:
                 logging.getLogger(__name__).exception("Operation failed")
-                self._reported.emit("error", f"{name}：{exc}")
+                reports.append(("error", f"{name}：{exc}"))
             finally:
+                del self._task_context.reports
+                if reports or (not quiet and callback != self._capture_phone_screenshot):
+                    error = any(level == "error" for level, _ in reports)
+                    message = "\n".join(str(text) for _, text in reports) or f"{name}已结束"
+                    self._toolDone.emit(dict(title=name, message=message, error=error, brief=not error))
                 self._finished.emit()
 
         self._executor.submit(run)
@@ -1676,17 +1774,25 @@ class Workbench(QObject):
     @Slot()
     def _finish(self) -> None:
         self._busy = False
+        if self._tool_queue:
+            self._run_tool(*self._tool_queue.popleft())
+            return
+        if self._tool_name:
+            self._tool_name = ""
+            self.toolProgress.emit("", 0)
         self.busyChanged.emit()
         self.phoneChanged.emit()
 
     @Slot(str, str)
-    def _record(self, level: str, message: str) -> None:
+    def _record(self, level: str, message: str, *, toast=True) -> None:
         entry = {"level": level, "text": message, "time": datetime.now().strftime("%H:%M:%S")}
         self._activity = [entry, *self._activity[:199]]
         self._latest = message.splitlines()[0] if message else ""
         self._latest_error = level == "error"
         self.activityChanged.emit()
         self.latestChanged.emit()
+        if toast:
+            self.toastRequested.emit()
 
     def close(self) -> None:
         self.mirror_view.close()

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 
-Basic.Dialog {
+WorkDialog {
     id: dialog
     objectName: standalone ? "scheduleEditor" : "automationDialog"
     property bool standalone: false
@@ -25,27 +25,14 @@ Basic.Dialog {
     property var events: []
     signal saved(bool startupValue, string expressionValue, var eventValues)
 
-    anchors.centerIn: Basic.Overlay.overlay
     implicitWidth: 540
     width: Math.min(540, parent.width - 44)
     height: Math.min((Basic.Overlay.overlay?.height || parent.height) - 40, form.implicitHeight + header.implicitHeight + buttons.implicitHeight + 70)
     focus: true
     closePolicy: Basic.Popup.CloseOnEscape
-    modal: true
     padding: 18
-    background: FloatingPanel { radius: 16; color: Theme.surface }
-    Basic.Overlay.modal: Rectangle { color: "#83090d0e" }
-    header: Text {
-        leftPadding: 18
-        topPadding: 18
-        rightPadding: 18
-        textFormat: Text.PlainText
-        text: dialog.adding ? "添加自动化" : "自动运行 · " + dialog.actionName
-        elide: Text.ElideRight
-        color: Theme.ink
-        font.pixelSize: 18
-        font.weight: Font.DemiBold
-    }
+    symbol: "clock"
+    title: dialog.adding ? "添加自动化" : "自动运行 · " + dialog.actionName
 
     function build() {
         const minute = minuteBox.value, hour = hourBox.value

@@ -9,6 +9,7 @@ QtObject {
     readonly property color rail: dark ? "#16191e" : "#edf0f4"
     readonly property color canvas: dark ? "#191c21" : "#f7f8fa"
     readonly property color panel: dark ? "#22262d" : "#ffffff"
+    readonly property color scrim: dark ? "#9906090e" : "#54202b3c"
     readonly property color inset: dark ? "#191c21" : "#f6f7f9"
     readonly property color hover: dark ? "#30363f" : "#e9edf2"
     readonly property color line: dark ? "#343a43" : "#e0e4ea"

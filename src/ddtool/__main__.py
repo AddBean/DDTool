@@ -3,6 +3,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--cli"]:
+    from ddtool.cli import main as cli_main
+
+    del sys.argv[1]
+    raise SystemExit(cli_main())
+
 from ddtool.config import APP_TITLE, load_config
 from ddtool.icon import create_tray_icon
 from ddtool.phone_mirror import check_scrcpy, resolve_scrcpy_path, run_mirror_smoke_test
@@ -35,6 +41,8 @@ if __name__ == "__main__":
         executable = Path(sys.executable).resolve()
         apply_registration(ShortcutConfig(), executable, only_matching=True)
         remove_install_registration(executable)
+        from ddtool.cli_install import install
+        install(False)
         raise SystemExit(0)
     if sys.argv[1:] == ["--smoke-test"]:
         raise SystemExit(smoke_test())

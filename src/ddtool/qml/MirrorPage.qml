@@ -93,6 +93,8 @@ ColumnLayout {
         id: transfer
         property url url
         title: "发送到手机？"
+        symbol: "smartphone"
+        confirmText: "发送"
         message: "将 " + workbench.pathOf(url) + " 复制到手机 Download 文件夹。已有同名文件会被覆盖。"
         onAccepted: mirrorView.push(url)
     }
@@ -198,6 +200,7 @@ ColumnLayout {
     Prompt {
         id: replay
         title: "在当前手机上回放？"
+        symbol: "smartphone"
         message: "将在 " + mirrorView.device + " 上重复 " + loops.value + " 次。请确认手机已回到起始画面，避免误触。"
         confirmText: "开始回放"
         onAccepted: gestures.play(loops.value)

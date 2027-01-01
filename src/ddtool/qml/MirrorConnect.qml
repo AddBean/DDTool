@@ -21,6 +21,8 @@ Basic.ScrollView {
     Prompt {
         id: remove
         title: "移除下载的组件？"
+        danger: true
+        symbol: "download"
         message: "删除缓存的解码器、ADB 和投屏组件。下次连接时会自动解压或下载。"
         confirmText: "移除"
         onAccepted: mirrorView.uninstall()

@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 KEY = r"Software\AddBean\DDTool\Explorer"
@@ -116,15 +117,43 @@ exit $p.ExitCode
         raise ValueError("授权已取消或证书未导入，仍可使用经典菜单。")
 
 
+def _package_stamp(package: Path) -> str:
+    return hashlib.sha256(package.read_bytes()).hexdigest()
+
+
+def _explorer_running() -> bool:
+    result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq explorer.exe", "/NH"],
+                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    return b"explorer.exe" in (result.stdout or b"").lower()
+
+
+def restart_explorer() -> None:
+    if sys.platform != "win32":
+        return
+    flags = subprocess.CREATE_NO_WINDOW
+    subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], capture_output=True, creationflags=flags)
+    for _ in range(25):
+        if _explorer_running():
+            return
+        time.sleep(0.1)
+    explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+    subprocess.Popen([str(explorer)])
+
+
 def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
     import winreg
 
     root = winreg.HKEY_CURRENT_USER
+    previous_stamp = ""
     try:
         with winreg.OpenKey(root, KEY) as key:
             previous = Path(winreg.QueryValueEx(key, "Executable")[0])
             publisher = winreg.QueryValueEx(key, "Publisher")[0]
             source = winreg.QueryValueEx(key, "Source")[0]
+            try:
+                previous_stamp = winreg.QueryValueEx(key, "Stamp")[0]
+            except FileNotFoundError:
+                previous_stamp = ""
     except FileNotFoundError:
         previous = None
         publisher = source = ""
@@ -132,6 +161,7 @@ def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
     install = package is not None
     if (only_matching and previous != executable) or (not install and not previous):
         return
+    stamp = _package_stamp(package) if install else ""
     if install:
         if needs_trust(executable):
             raise ValueError("请在系统右键设置中确认信任 AddBean 菜单证书。")
@@ -139,7 +169,7 @@ def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
         if publisher and publisher != declared:
             raise ValueError("菜单签名发布者已变更，请先用旧版关闭入口。")
         publisher = declared
-    remove = not install or previous != executable or source != str(package)
+    remove = not install or previous != executable or source != str(package) or previous_stamp != stamp
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     env = dict(os.environ, DDTOOL_ROOT=str(executable.parent), DDTOOL_MSIX=str(package),
                DDTOOL_INSTALL=str(int(install)), DDTOOL_REMOVE=str(int(remove and bool(previous))),
@@ -154,7 +184,8 @@ def synchronize(executable: Path, label: str, *, only_matching: bool) -> None:
         raise ValueError(f"Windows 11 右键菜单注册失败：{detail[:400]}")
     if install:
         with winreg.CreateKey(root, KEY) as key:
-            for name, value in (("Publisher", publisher), ("Source", str(package)), ("Executable", str(executable)), ("Label", label)):
+            for name, value in (("Publisher", publisher), ("Source", str(package)), ("Executable", str(executable)),
+                                ("Label", label), ("Stamp", stamp)):
                 winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
     elif previous:
         winreg.DeleteKey(root, KEY)

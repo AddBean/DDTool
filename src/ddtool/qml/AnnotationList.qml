@@ -4,7 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Basic
 
-Basic.Popup {
+WorkPopup {
     id: dialog
     required property var store
     readonly property var dataModel: store.state
@@ -70,8 +70,7 @@ Basic.Popup {
     popupType: parent.Window.width < 292 || parent.Window.height < 260 ? Basic.Popup.Window : Basic.Popup.Item
     width: Math.max(280, Math.min(680, parent.Window.width - 12))
     height: Math.max(248, Math.min(600, parent.Window.height - 12))
-    modal: true; focus: true; padding: width < 350 || height < 340 ? 6 : width < 530 ? 10 : 18
-    background: FloatingPanel { radius: 14 }
+    padding: width < 350 || height < 340 ? 6 : width < 530 ? 10 : 18
 
     AnnotationPreview { id: screenshot; parent: dialog.contentItem; store: dialog.store; onLocated: key => dialog.locate(key) }
     FolderDialog {
@@ -87,7 +86,7 @@ Basic.Popup {
         }
         onRejected: runAfterPick = false
     }
-    Basic.Popup {
+    WorkPopup {
         id: fixDialog
         property string serial: ""
         property var taskKeys: []
@@ -139,9 +138,8 @@ Basic.Popup {
         anchors.centerIn: parent
         width: Math.min(dialog.width, 440)
         height: Math.min(dialog.height, fixForm.implicitHeight + 28)
-        modal: true; focus: true; padding: 14
+        padding: 14
         closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
-        background: FloatingPanel {}
         contentItem: Basic.ScrollView {
             clip: true
             contentWidth: availableWidth
@@ -149,9 +147,10 @@ Basic.Popup {
                 id: fixForm
                 width: fixDialog.availableWidth - 10
                 spacing: 8
-                Text {
-                    text: "一键修复 · " + fixDialog.taskKeys.length + " 条标注"
-                    color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+                DialogHeading {
+                    Layout.fillWidth: true
+                    label: "一键修复 · " + fixDialog.taskKeys.length + " 条标注"
+                    symbol: "wrench"; compact: true
                 }
                 Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "选择 Agent（自动配置豆荚 MCP）"; color: Theme.muted; font.pixelSize: 12 }
                 ColumnLayout {
@@ -252,7 +251,7 @@ Basic.Popup {
             }
         }
     }
-    Basic.Popup {
+    WorkPopup {
         id: revision
         property var row
         property string error: ""
@@ -267,9 +266,8 @@ Basic.Popup {
         parent: dialog.contentItem
         anchors.centerIn: parent
         width: Math.min(dialog.width, 460); height: Math.min(dialog.height, 320)
-        modal: true; focus: true; padding: 12
+        padding: 12
         closePolicy: Basic.Popup.CloseOnEscape
-        background: FloatingPanel {}
         component Input: Basic.ScrollView {
             property alias field: area
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredHeight: 86
@@ -287,9 +285,10 @@ Basic.Popup {
         readonly property alias note: noteInput.field
         readonly property alias feedback: feedbackInput.field
         contentItem: ColumnLayout {
-            Text {
-                text: "编辑标注 " + (revision.row?.number || "")
-                color: Theme.ink; font.pixelSize: 14; font.weight: Font.DemiBold
+            DialogHeading {
+                Layout.fillWidth: true
+                label: "编辑标注 " + (revision.row?.number || "")
+                symbol: "file"; compact: true
             }
             Input { id: noteInput; field.objectName: "markNote" }
             Text { text: "追加反馈（可选）"; color: Theme.muted; font.pixelSize: 13 }

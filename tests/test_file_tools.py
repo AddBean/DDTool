@@ -19,6 +19,21 @@ class ToolsTests(unittest.TestCase):
         self.folder = self.root / "中文 项目 & '"
         self.folder.mkdir()
 
+    def test_photo_details(self):
+        path = self.folder / "照片.jpg"
+        exif = Image.Exif()
+        exif[271] = "Sample"
+        exif[34665] = {36867: "2026:12:01 00:00:00"}
+        exif[34853] = {1: "N", 2: (30, 0, 0), 3: "W", 4: (110, 0, 0)}
+        Image.new("RGB", (200, 150)).save(path, exif=exif)
+        details = {}
+        summary = tools.run(path, "dimensions", details=details)
+        self.assertEqual(details["图像"]["宽高比"], "4 : 3")
+        self.assertIn("Sample", details["EXIF"].values())
+        self.assertIn("2026:12:01 00:00:00", details["拍摄参数"].values())
+        self.assertIn("30.0000000, -110.0000000", details["GPS"].values())
+        self.assertNotIn("110.0000000", summary)
+
     def test_images(self):
         path = self.folder / "照片.PNG"
         Image.effect_noise((2000, 80), 70).convert("RGBA").save(path)
@@ -85,6 +100,12 @@ class ToolsTests(unittest.TestCase):
                 str(path),
             ]
         )
+        details = {}
+        summary = tools.run(path, "vinfo", details=details)
+        self.assertIn("160 × 90", summary)
+        self.assertEqual(details["视频轨 #0"]["编码"], "h264")
+        self.assertIn("采样率 (Hz)", details["音频轨 #1"])
+        self.assertIn("封装格式", details["封装信息"])
         for key in tools.VIDEOS:
             with self.subTest(key=key):
                 result = tools.run(path, key)

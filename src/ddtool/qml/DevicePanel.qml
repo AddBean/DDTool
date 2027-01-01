@@ -48,21 +48,24 @@ ColumnLayout {
         property var items: []
         title: op === "apk" ? "安装到当前设备？" : "移入手机回收站？"
         danger: true
-        message: mirrorView.device + " · " + items.length + " 项\n" + items.slice(0,4).join("\n") +
+        symbol: "smartphone"
+        confirmText: op === "apk" ? "安装" : "移入回收站"
+        message: mirrorView.device + " · " + items.length + " 项\n" + items.join("\n") +
             (op === "apk" ? "\n仅安装可信应用，已有版本可能被更新。" : "\n可在 .DDToolTrash 中剪切还原。")
         onAccepted: {
             if (op === "apk") mobile.processFiles(items, op)
             else mobile.manage(op, items, "")
         }
     }
-    Basic.Dialog {
+    WorkDialog {
         id: naming
         property string op
         parent: Basic.Overlay.overlay; anchors.centerIn: parent
-        width: Math.min(390, parent.width - 40); modal: true; padding: 16
-        background: FloatingPanel {}
+        width: Math.min(400, parent.width - 40)
+        title: op === "rename" ? "重命名" : op === "mkdir" ? "新建文件夹" : "新建空文件"
+        symbol: op === "mkdir" ? "folder-plus" : "file"
         contentItem: ColumnLayout {
-            Text { text: naming.op === "rename" ? "重命名" : naming.op === "mkdir" ? "新建文件夹" : "新建空文件"; color: Theme.ink }
+            spacing: 16
             Field { id: input; Layout.fillWidth: true; placeholderText: "输入名称"; onAccepted: if (text.trim()) naming.accept() }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -72,16 +75,15 @@ ColumnLayout {
         }
         onAccepted: mobile.manage(op, op === "rename" ? [panel.current.label] : [], input.text)
     }
-    Basic.Popup {
+    WorkPopup {
         id: tools
         objectName: "phoneFileTools"
         parent: Basic.Overlay.overlay; anchors.centerIn: parent
         width: Math.min(570, parent.width - 40); height: Math.min(500, parent.height - 60)
-        modal: true; focus: true; padding: 16
-        background: FloatingPanel {}
+        padding: 16
         contentItem: ColumnLayout {
             RowLayout {
-                Text { text: panel.current.label || ""; textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 16; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                DialogHeading { label: panel.current.label || "文件工具"; Layout.fillWidth: true }
                 WorkButton { text: "关闭"; quiet: true; onClicked: tools.close() }
             }
             Basic.ScrollView {
@@ -190,6 +192,7 @@ ColumnLayout {
     }
     Prompt {
         id: confirm
+        symbol: "smartphone"
         property string packageName
         property var urls: []
         danger: packageName !== ""
@@ -208,7 +211,7 @@ ColumnLayout {
             preview.open()
         }
     }
-    Basic.Popup {
+    WorkPopup {
         id: preview
         property string title
         closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
@@ -216,13 +219,12 @@ ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(760, parent.width - 60)
         height: Math.min(590, parent.height - 70)
-        modal: true; focus: true; padding: 16
-        background: FloatingPanel { radius: 12 }
+        padding: 16
         onOpened: forceActiveFocus()
         onClosed: { photo.source = ""; body.text = "" }
         contentItem: ColumnLayout {
             RowLayout {
-                Text { Layout.fillWidth: true; text: preview.title; textFormat: Text.PlainText; elide: Text.ElideMiddle; color: Theme.ink; font.pixelSize: 15 }
+                DialogHeading { Layout.fillWidth: true; label: preview.title; symbol: "file"; compact: true }
                 WorkButton { visible: panel.files && panel.current.label === preview.title && !!panel.current.external; text: "默认应用"; onClicked: { preview.close(); mobile.inspectFile(panel.current.label, "external") } }
                 WorkButton { visible: panel.files && panel.current.label === preview.title; text: "另存为"; onClicked: { preview.close(); panel.saveFile(panel.current) } }
                 WorkButton { iconName: "x"; quiet: true; Accessible.name: "关闭预览"; onClicked: preview.close() }

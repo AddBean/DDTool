@@ -164,7 +164,7 @@ Item {
         width: 12; height: 12; radius: 6; border.width: 2; border.color: "white"; color: Theme.accent
         x: editor.px * parent.width - 6; y: editor.py * parent.height - 6
     }
-    Basic.Popup {
+    WorkPopup {
         id: inputPanel
         parent: editor.host
         modal: true; dim: false; focus: true
@@ -175,7 +175,6 @@ Item {
         property real pointY: (editor.parent ? editor.parent.y : 0) + editor.py * editor.height
         y: Math.max(0, Math.min(parent.height - height, pointY + height + 14 < parent.height ? pointY + 14 : pointY - height - 14))
         onClosed: { editor.store.cancel(); editor.closed() }
-        background: FloatingPanel {}
         contentItem: ColumnLayout {
             spacing: 6
             RowLayout {

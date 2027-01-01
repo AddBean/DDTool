@@ -18,7 +18,9 @@ from PySide6.QtWidgets import QApplication
 
 from ddtool.local_activation import receive_activations
 from ddtool.macos_shortcuts import OWNER, WORKFLOW_NAME, apply_registration as apply_macos, write_workflow
-from ddtool.shell_shortcuts import MAX_MESSAGE, OLD_PINS, Activation, ShortcutConfig, entry_token, menu_targets
+from ddtool.shell_shortcuts import (
+    MAX_MESSAGE, OLD_PINS, PIN_LABEL, SMART_LABEL, Activation, ShortcutConfig, entry_token, menu_targets, pin_targets,
+)
 from ddtool.windows_shortcuts import LOCATIONS, VERB, apply_registration as apply_windows, launch_command, plain_menu_label
 
 
@@ -79,21 +81,36 @@ class ShellShortcutTests(unittest.TestCase):
                 pinned = replace(config, mode="pinned", targets=("folder", "action:sample"))
                 labels = {"folder": "打开目录", "action:sample": "构建"}
                 apply_windows(pinned, executable, labels=labels)
+                cascades = []
                 for scope, parent in locations.items():
                     group = {"file": "image", "directory": "directory"}.get(scope, "background")
-                    cascade = rf"{parent}\{VERB}.{entry_token('menu:' + group)}"
-                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cascade) as key:
+                    if scope != "background" and scope != "desktop":
+                        smart = rf"{parent}\{VERB}.{entry_token('smart:' + group)}"
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, smart) as key:
+                            self.assertEqual(winreg.QueryValueEx(key, "MUIVerb")[0], SMART_LABEL)
+                            self.assertEqual(winreg.QueryValueEx(key, "SubCommands")[0], "")
+                            self.assertEqual(winreg.QueryValueEx(key, "Icon")[0], f'"{executable}",0')
+                            if scope == "file":
+                                self.assertIn(".jpg", winreg.QueryValueEx(key, "AppliesTo")[0])
+                        smart_keys = [key for key in menu_targets(pinned, group) if key.startswith("tool:")]
+                        for i, target in enumerate(smart_keys):
+                            child = rf"{smart}\shell\DDTool.{i:04d}"
+                            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, child + r"\command") as key:
+                                self.assertEqual(winreg.QueryValueEx(key, "")[0], launch_command(executable, scope, entry_token(target)))
+                        cascades.append(smart)
+                    pin_group = "directory" if scope == "directory" else "file" if scope == "file" else "background"
+                    pin = rf"{parent}\{VERB}.{entry_token('pin:' + pin_group)}"
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, pin) as key:
+                        self.assertEqual(winreg.QueryValueEx(key, "MUIVerb")[0], PIN_LABEL)
                         self.assertEqual(winreg.QueryValueEx(key, "SubCommands")[0], "")
-                        self.assertEqual(winreg.QueryValueEx(key, "Icon")[0], f'"{executable}",0')
-                        if scope == "file":
-                            self.assertIn(".jpg", winreg.QueryValueEx(key, "AppliesTo")[0])
-                    for i, target in enumerate(menu_targets(pinned, group)):
-                        child = rf"{cascade}\shell\DDTool.{i:04d}"
+                    for i, target in enumerate(pin_targets(pinned, pin_group)):
+                        child = rf"{pin}\shell\DDTool.{i:04d}"
                         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, child + r"\command") as key:
                             self.assertEqual(winreg.QueryValueEx(key, "")[0], launch_command(executable, scope, entry_token(target)))
+                    cascades.append(pin)
                 apply_windows(replace(pinned, targets=()), executable)
                 apply_windows(ShortcutConfig(), executable.with_name("other.exe"), only_matching=True)
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cascade):
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cascades[0]):
                     pass
                 apply_windows(ShortcutConfig(), executable, only_matching=True)
                 for parent in locations.values():
@@ -150,6 +167,9 @@ class ShellShortcutTests(unittest.TestCase):
         self.assertIn("tool:assembleDebug", menu_targets(config, "project"))
         self.assertNotIn("tool:assembleDebug", menu_targets(config, "directory"))
         self.assertFalse(any(key.startswith("tool:") for key in menu_targets(config, "background")))
+        self.assertEqual(pin_targets(config, "file"), ["power", "folder"])
+        self.assertIn("tools", pin_targets(config, "directory"))
+        self.assertTrue(all(key.startswith("tool:") for key in menu_targets(config, "image")[:-2]))
 
     def test_macos_switches_between_separate_and_single_services(self):
         with tempfile.TemporaryDirectory() as directory, patch("ddtool.macos_shortcuts._refresh_services"), \
@@ -160,9 +180,13 @@ class ShellShortcutTests(unittest.TestCase):
             apply_macos(ShortcutConfig(True), exe, services)
             apply_macos(config, exe, services)
             image = services / f"DDTool-{entry_token('tool:compress')}.workflow/Contents/Info.plist"
-            types = plistlib.loads(image.read_bytes())["NSServices"][0]["NSSendFileTypes"]
+            info = plistlib.loads(image.read_bytes())
+            types = info["NSServices"][0]["NSSendFileTypes"]
             self.assertIn("type.jpg", types)
             self.assertNotIn("type.mp4", types)
+            self.assertTrue(info["CFBundleName"].startswith(SMART_LABEL + " · "))
+            folder = services / f"DDTool-{entry_token('folder')}.workflow/Contents/Info.plist"
+            self.assertTrue(plistlib.loads(folder.read_bytes())["CFBundleName"].startswith(PIN_LABEL + " · "))
             for key in config.targets:
                 token = entry_token(key)
                 contents = services / f"DDTool-{token}.workflow" / "Contents"

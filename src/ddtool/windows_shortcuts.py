@@ -5,7 +5,9 @@ from pathlib import Path
 from subprocess import list2cmdline
 
 from ddtool.file_tools import FILE_GROUPS
-from ddtool.shell_shortcuts import TARGETS, ShortcutConfig, entry_token, menu_sections
+from ddtool.shell_shortcuts import (
+    PIN_LABEL, SMART_LABEL, TARGETS, ShortcutConfig, entry_token, pin_targets, smart_sections,
+)
 
 
 OWNER = "com.ddtool.app"
@@ -28,19 +30,24 @@ def plain_menu_label(label: str) -> str:
     return "＠" + label[1:] if label.startswith("@") else label
 
 
+def _named_items(sections, names):
+    items = []
+    for section in sections:
+        separate = bool(items)
+        for key in section:
+            if title := plain_menu_label(names.get(key, "")):
+                items.append((entry_token(key), title, separate))
+                separate = False
+    return items
+
+
 def menu_groups(config, labels):
     names = {key: value[0] for key, value in TARGETS.items()}
     names.update(labels or {})
     names["actions"] = "打开工作台"
     for group in (*FILE_GROUPS, "file", "directory", "project", "background"):
-        items = []
-        for section in menu_sections(config, group):
-            separate = bool(items)
-            for key in section:
-                if title := plain_menu_label(names.get(key, "")):
-                    items.append((entry_token(key), title, separate))
-                    separate = False
-        yield group, items
+        yield "smart", group, _named_items(smart_sections(group), names)
+        yield "pin", group, _named_items([pin_targets(config, group)], names)
 
 
 def file_condition(group):
@@ -77,17 +84,26 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
     root = winreg.HKEY_CURRENT_USER
     desired = {}
     existing = {}
-    groups = dict(menu_groups(config, labels)) if config.enabled and config.mode == "pinned" else {}
+    grouped = list(menu_groups(config, labels)) if config.enabled and config.mode == "pinned" else []
+    groups = {(kind, group): items for kind, group, items in grouped}
     icon = f'"{executable}",0'
     for scope, parent in LOCATIONS.items():
         if config.enabled:
             if groups:
-                for group in ((*FILE_GROUPS, "file") if scope == "file" else
-                              ("directory",) if scope == "directory" else ("background",)):
-                    token = entry_token("menu:" + group)
-                    desired[rf"{parent}\{VERB}.{token}"] = (scope, plain_menu_label(config.label), group)
+                if scope == "file":
+                    for group in (*FILE_GROUPS, "file"):
+                        if groups.get(("smart", group)):
+                            token = entry_token("smart:" + group)
+                            desired[rf"{parent}\{VERB}.{token}"] = (scope, SMART_LABEL, "smart", group)
+                elif scope == "directory" and groups.get(("smart", "directory")):
+                    token = entry_token("smart:directory")
+                    desired[rf"{parent}\{VERB}.{token}"] = (scope, SMART_LABEL, "smart", "directory")
+                pin_group = "directory" if scope == "directory" else "file" if scope == "file" else "background"
+                if groups.get(("pin", pin_group)):
+                    token = entry_token("pin:" + pin_group)
+                    desired[rf"{parent}\{VERB}.{token}"] = (scope, PIN_LABEL, "pin", pin_group)
             else:
-                desired[rf"{parent}\{VERB}"] = (scope, plain_menu_label(config.label), "")
+                desired[rf"{parent}\{VERB}"] = (scope, plain_menu_label(config.label), "", "")
         try:
             with winreg.OpenKey(root, parent) as parent_key:
                 names = [winreg.EnumKey(parent_key, index) for index in range(winreg.QueryInfoKey(parent_key)[0])]
@@ -109,22 +125,22 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
                     continue
             existing[key_path] = (scope, "" if name == VERB else token)
 
-    for key_path, (scope, label, group) in desired.items():
+    for key_path, (scope, label, kind, group) in desired.items():
         with winreg.CreateKey(root, key_path) as key:
             winreg.SetValueEx(key, "DDToolOwner", 0, winreg.REG_SZ, OWNER)
-            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, label)
+            winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, plain_menu_label(label))
             winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, icon)
             if scope in {"directory", "file"}:
                 winreg.SetValueEx(key, "MultiSelectModel", 0, winreg.REG_SZ, "Single")
             if group:
                 winreg.SetValueEx(key, "Executable", 0, winreg.REG_SZ, str(executable))
                 winreg.SetValueEx(key, "SubCommands", 0, winreg.REG_SZ, "")
-                if scope == "file":
+                if scope == "file" and kind == "smart":
                     winreg.SetValueEx(key, "AppliesTo", 0, winreg.REG_SZ, file_condition(group))
         if group:
             if key_path in existing:
                 _remove_children(winreg, root, key_path)
-            for index, (token, title, separate) in enumerate(groups[group]):
+            for index, (token, title, separate) in enumerate(groups[(kind, group)]):
                 child = rf"{key_path}\shell\DDTool.{index:04d}"
                 with winreg.CreateKey(root, child) as key:
                     winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, title)
@@ -166,13 +182,17 @@ def register_classic(config: ShortcutConfig, executable: Path, *, only_matching:
         from ddtool.windows_menu import KEY
         with winreg.CreateKey(root, KEY) as key:
             # The native handler selects one section, never a command line.
-            entries = []
-            for group, items in groups.items():
+            smart, pins = [], []
+            for kind, group, items in grouped:
+                if not items:
+                    continue
                 selector = "|".join(FILE_GROUPS[group][0]) if group in FILE_GROUPS else group
-                entries.append(":" + selector)
+                bucket = smart if kind == "smart" else pins
+                bucket.append(":" + selector)
                 # Tab after the fixed-width token marks the first item of a new section.
-                entries.extend(token + ("\t" if separate else "") + label for token, label, separate in items)
-            winreg.SetValueEx(key, "Entries", 0, winreg.REG_MULTI_SZ, entries)
+                bucket.extend(token + ("\t" if separate else "") + title for token, title, separate in items)
+            winreg.SetValueEx(key, "Entries", 0, winreg.REG_MULTI_SZ, smart)
+            winreg.SetValueEx(key, "PinEntries", 0, winreg.REG_MULTI_SZ, pins)
 
 
 def apply_registration(config: ShortcutConfig, executable: Path, *, only_matching: bool = False,

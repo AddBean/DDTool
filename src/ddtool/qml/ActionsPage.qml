@@ -47,6 +47,7 @@ ColumnLayout {
         objectName: "toolRunConfirm"
         property var target: null
         title: "确认运行工具？"
+        symbol: "terminal"
         message: target ? "将运行「" + target.name + "」" : ""
         confirmText: "确认运行"
         focus: true
@@ -108,17 +109,30 @@ ColumnLayout {
             }
         }
     }
-    Basic.Dialog {
+    WorkDialog {
         id: preview
-        modal: true
-        width: 460
-        anchors.centerIn: Basic.Overlay.overlay
-        padding: 20
-        background: FloatingPanel { radius: 12 }
+        width: Math.min(560, parent.width - 40)
+        title: view.selected?.name || "命令预览"
+        symbol: "terminal"
+        onOpened: { copied.stop(); commandText.reset() }
         contentItem: ColumnLayout {
-            Text { Layout.fillWidth: true; text: view.selected?.name || ""; textFormat: Text.PlainText; font.pixelSize: 18; color: Theme.ink; elide: Text.ElideRight }
-            Text { Layout.fillWidth: true; text: view.selected?.command || ""; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; color: Theme.muted; font.family: Theme.mono }
-            WorkButton { text: "关闭"; Layout.alignment: Qt.AlignRight; onClicked: preview.close() }
+            spacing: 16
+            DialogText {
+                id: commandText
+                text: view.selected?.command || ""
+                code: true
+                limit: Math.min(350, Math.max(80, preview.parent.height - 200))
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                WorkButton {
+                    text: copied.running ? "已复制" : "复制命令"
+                    iconName: copied.running ? "check" : "copy"
+                    onClicked: { workbench.copyToolResult(commandText.text); copied.restart() }
+                    Timer { id: copied; interval: 1400 }
+                }
+                WorkButton { text: "关闭"; primary: true; onClicked: preview.close() }
+            }
         }
     }
     function chooseRow(item) {
@@ -600,22 +614,22 @@ ColumnLayout {
         confirmText: "删除"
         onAccepted: workbench.deleteAction(actionKey)
     }
-    Basic.Dialog {
+    WorkDialog {
         id: groupDialog
         property string operation
         property string groupKey
-        anchors.centerIn: Basic.Overlay.overlay
-        modal: true
-        width: 340
-        background: FloatingPanel { radius: 10 }
+        title: operation === "rename" ? "重命名分组" : "新建分组"
+        symbol: "folder-plus"
+        width: Math.min(400, parent.width - 40)
         contentItem: ColumnLayout {
-            Text { text: groupDialog.operation === "rename" ? "重命名分组" : "新建分组"; color: Theme.ink; font.pixelSize: 18 }
-            Field { id: groupName; Layout.fillWidth: true; placeholderText: "分组名称"; onAccepted: saveGroup.clicked() }
+            spacing: 16
+            Field { id: groupName; Layout.fillWidth: true; placeholderText: "分组名称"; onAccepted: if (saveGroup.enabled) saveGroup.clicked() }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 WorkButton { text: "取消"; onClicked: groupDialog.close() }
                 WorkButton {
                     id: saveGroup
+                    enabled: !!groupName.text.trim()
                     text: "保存"
                     primary: true
                     onClicked: {
@@ -626,16 +640,15 @@ ColumnLayout {
             }
         }
     }
-    Basic.Dialog {
+    WorkDialog {
         id: moveDialog
         property string sourceKey
         property string parentKey
-        anchors.centerIn: Basic.Overlay.overlay
-        modal: true
-        width: 340
-        background: FloatingPanel { radius: 10 }
+        title: "移动到分组"
+        symbol: "folder"
+        width: Math.min(400, parent.width - 40)
         contentItem: ColumnLayout {
-            Text { text: "移动到分组"; color: Theme.ink; font.pixelSize: 18 }
+            spacing: 16
             Choice { id: destination; Layout.fillWidth: true; Accessible.name: "目标分组" }
             RowLayout {
                 Layout.alignment: Qt.AlignRight

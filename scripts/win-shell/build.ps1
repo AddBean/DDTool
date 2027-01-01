@@ -11,9 +11,11 @@ Copy-Item assets\tray_icon.png dist\DDTool\MenuLogo.png
 [xml]$xml = Get-Content -Raw "$PSScriptRoot\AppxManifest.xml"
 cmd.exe /d /c "call `"$dev`" -arch=x64 -host_arch=x64 && cl /nologo /std:c++17 /EHsc /MT scripts\win-shell\check.cpp /Fobuild\menu-check.obj /Febuild\menu-check.exe ole32.lib uuid.lib shell32.lib advapi32.lib"
 if ($LASTEXITCODE) { throw 'Menu smoke test build failed' }
-$clsid = $xml.SelectSingleNode("//*[local-name()='Class']").GetAttribute('Id')
-& .\build\menu-check.exe (Resolve-Path dist\DDTool\DDToolMenu.dll).Path "{$clsid}"
-if ($LASTEXITCODE) { throw "Menu COM smoke test failed at step $LASTEXITCODE" }
+foreach ($node in $xml.SelectNodes("//*[local-name()='Class']")) {
+    $clsid = $node.GetAttribute('Id')
+    & .\build\menu-check.exe (Resolve-Path dist\DDTool\DDToolMenu.dll).Path "{$clsid}"
+    if ($LASTEXITCODE) { throw "Menu COM smoke test failed at step $LASTEXITCODE for $clsid" }
+}
 if ($env:DDTOOL_MENU_PUBLISHER) { $xml.Package.Identity.Publisher = $env:DDTOOL_MENU_PUBLISHER }
 $xml.Save((Join-Path $PWD "$stage\AppxManifest.xml"))
 $bin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |

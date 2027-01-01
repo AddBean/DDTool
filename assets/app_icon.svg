@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#2C3138"/>
+      <stop offset="1" stop-color="#101216"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#A3A3A3"/>
+      <stop offset=".5" stop-color="#636363"/>
+      <stop offset="1" stop-color="#828282"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".52" stop-color="#E8E8E8"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="15.5" fill="url(#tile)"/>
+  <rect x="2.2" y="2.2" width="59.6" height="59.6" rx="14.8" fill="none" stroke="#FFFFFF" stroke-opacity=".1"/>
+  <g transform="translate(7.4 12.2) scale(2.08)">
+    <path fill="url(#back)" d="M8 3h5a9 9 0 0 1 0 18H8V17a5 5 0 0 0 0-10Z"/>
+    <path fill="url(#front)" stroke="#111111" stroke-opacity=".4" stroke-width=".38" stroke-linejoin="round"
+          d="M1 3h7a9 9 0 0 1 0 18H1l4-4h3a5 5 0 0 0 0-10H5Z"/>
+  </g>
+</svg>

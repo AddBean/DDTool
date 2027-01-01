@@ -16,10 +16,15 @@ subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
                 "--workpath", "build/helper/work", "--distpath", "build/helper/dist",
                 str(Path("src/ddtool/updater.py").resolve())], check=True)
 
+subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--paths", str(Path("src").resolve()),
+                "--name", "ddtool", "--specpath", "build/helper",
+                "--workpath", "build/helper/work", "--distpath", "build/helper/dist",
+                str(Path("src/ddtool/cli.py").resolve())], check=True)
+
 a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
-    binaries=[('build/helper/dist/DDToolUpdater.exe', '.')],
+    binaries=[('build/helper/dist/ddtool.exe', 'cli'), ('build/helper/dist/DDToolUpdater.exe', '.')],
     datas=([(airplay, "airplay")] if airplay else []) + [('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
            ('assets/app.ico', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
     hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl',

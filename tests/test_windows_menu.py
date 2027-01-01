@@ -82,8 +82,11 @@ class ModernMenuTests(unittest.TestCase):
         menu.synchronize(self.exe, "操作", only_matching=False)
         self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_REMOVE"], "0")
         self.assertEqual(self.values["Label"], "操作")
+        self.exe.with_name(menu.PACKAGE).write_bytes(b"updated-menu")
+        menu.synchronize(self.exe, "操作", only_matching=False)
+        self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_REMOVE"], "1")
         menu.synchronize(Path("other/DDTool.exe"), "", only_matching=True)
-        self.assertEqual(self.run_ps.call_count, 2)
+        self.assertEqual(self.run_ps.call_count, 3)
         menu.synchronize(self.exe, "", only_matching=True)
         self.assertEqual(self.run_ps.call_args.kwargs["env"]["DDTOOL_REMOVE"], "1")
         self.assertFalse(self.values)
@@ -109,12 +112,16 @@ class ModernMenuTests(unittest.TestCase):
 
     def test_manifest_routes_to_surrogate(self):
         xml = ElementTree.parse(Path(__file__).resolve().parents[1] / "scripts/win-shell/AppxManifest.xml")
-        server = xml.find(".//{*}SurrogateServer/{*}Class")
-        self.assertEqual(server.get("Path"), "DDToolMenu.dll")
+        servers = xml.findall(".//{*}SurrogateServer/{*}Class")
+        self.assertEqual({server.get("Path") for server in servers}, {"DDToolMenu.dll"})
+        self.assertEqual({server.get("Id") for server in servers},
+                         {"69BCE721-5597-44D2-AABD-17A25CB934FB", "8F3C2A11-6D47-4B9E-A215-9E70C4D81B56"})
         items = xml.findall(".//{*}FileExplorerContextMenus/{*}ItemType")
         self.assertEqual({item.get("Type") for item in items}, {"*", "Directory", r"Directory\Background"})
-        for item in items:
-            self.assertEqual(item.find("{*}Verb").get("Clsid"), server.get("Id"))
+        verbs = {item.get("Type"): [verb.get("Clsid") for verb in item.findall("{*}Verb")] for item in items}
+        self.assertEqual(set(verbs["*"]), {server.get("Id") for server in servers})
+        self.assertEqual(set(verbs["Directory"]), {server.get("Id") for server in servers})
+        self.assertEqual(verbs[r"Directory\Background"], ["8F3C2A11-6D47-4B9E-A215-9E70C4D81B56"])
 
     def test_com_exports_match_sdk_declarations(self):
         root = Path(__file__).resolve().parents[1] / "scripts/win-shell"

@@ -22,6 +22,7 @@ Window {
     readonly property bool failed: info.phase === "error"
     readonly property bool downloading: info.phase === "download"
     function mb(bytes) { return (bytes / 1048576).toFixed(1) + " MB" }
+    Shortcut { sequence: "Esc"; enabled: dialog.active && !info.busy; onActivated: dialog.hide() }
     onClosing: event => { event.accepted = !info.busy }
     Connections {
         target: workbench
@@ -35,35 +36,24 @@ Window {
         id: body
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 24 }
         spacing: 16
-        Text {
+        DialogHeading {
             Layout.fillWidth: true
-            text: dialog.offer ? "发现新版本 " + info.tag : dialog.failed ? "更新失败"
-                  : info.phase === "success" ? info.message : "正在更新至 " + info.tag
-            font.pixelSize: 21
-            font.weight: Font.DemiBold
-            color: dialog.failed ? Theme.error : Theme.ink
-            textFormat: Text.PlainText
+            label: dialog.offer ? "发现新版本 " + info.tag : dialog.failed ? "更新失败"
+                   : info.phase === "success" ? "更新完成" : "正在更新至 " + info.tag
+            symbol: dialog.failed ? "shield" : info.phase === "success" ? "check" : "download"
+            danger: dialog.failed
         }
         Text {
             visible: dialog.offer
             text: "当前版本 " + workbench.appVersion + "    ·    " + (info.total ? dialog.mb(info.total) : "下载时显示大小")
             color: Theme.muted
         }
-        Basic.ScrollView {
-            visible: dialog.offer && info.notes.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(160, notes.implicitHeight)
-            clip: true
-            contentWidth: availableWidth
-            Text {
-                id: notes
-                width: dialog.width - 62
-                text: info.notes
-                textFormat: Text.PlainText
-                color: Theme.ink
-                wrapMode: Text.Wrap
-                lineHeight: 1.3
-            }
+        DialogText {
+            id: notes
+            visible: dialog.offer && !!text
+            text: info.notes
+            limit: 200
+            onVisibleChanged: if (visible) reset()
         }
         Basic.ProgressBar {
             visible: dialog.downloading || info.phase === "prepare" || info.phase === "install"
@@ -83,20 +73,11 @@ Window {
                     + dialog.mb(info.received) + (info.total ? " / " + dialog.mb(info.total) : "")
                     + "    " + dialog.mb(info.speed) + "/s" : info.message
         }
-        Basic.ScrollView {
-            visible: dialog.failed
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(180, failure.implicitHeight)
-            clip: true
-            contentWidth: availableWidth
-            Text {
-                id: failure
-                width: dialog.width - 62
-                text: dialog.failed ? info.message : ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.muted
-            }
+        DialogText {
+            visible: dialog.failed || info.phase === "success"
+            text: visible ? info.message : ""
+            limit: 180
+            onVisibleChanged: if (visible) reset()
         }
         RowLayout {
             Layout.fillWidth: true

@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
+from ddtool import file_info
 from ddtool.video_tools import EXTENSIONS, VIDEOS, render
 from ddtool.platform import subprocess_creation_flags
 from ddtool.phone_forward import _find_adb
@@ -154,12 +155,15 @@ def install_apk(path, serial=""):
     return f"已安装 {path.name} 到 {args[2]}"
 
 
-def image_tool(path, key):
+def image_tool(path, key, details=None):
     from PIL import Image, ImageOps, ImageFilter, ImageEnhance, ImageDraw
 
     with Image.open(path) as source:
         if key == "dimensions":
-            return f"{source.format} · {source.width} × {source.height} · {source.mode} · {path.stat().st_size} 字节"
+            size = path.stat().st_size
+            if details is not None:
+                file_info.image_fields(source, details)
+            return f"{source.format} · {source.width} × {source.height} · {source.mode} · {file_info.size_text(size)}"
         if getattr(source, "is_animated", False):
             raise ValueError("不支持动图转换，避免丢帧")
         image = ImageOps.exif_transpose(source).convert("RGBA")
@@ -241,9 +245,11 @@ def save(path, key, suffix, write):
     raise FileExistsError("同名副本过多")
 
 
-def run(path: Path, key: str, serial="") -> str:
+def run(path: Path, key: str, serial="", *, details=None) -> str:
     if key not in available(path):
         raise ValueError("所选项目不可用，请重新右键选择")
+    if key == "vinfo" and details is not None:
+        return file_info.video_fields(path, command, details)
     if key in VIDEOS:
         suffix = {"webm": "webm", "audio": "mp3", "frame": "png", "gif": "gif"}.get(
             key, "mp4"
@@ -258,7 +264,7 @@ def run(path: Path, key: str, serial="") -> str:
             with output.open("rb") as stream:
                 return save(path, key, suffix, lambda f: shutil.copyfileobj(stream, f))
     if key in IMAGES:
-        return image_tool(path, key)
+        return image_tool(path, key, details)
     if key == "apk":
         return install_apk(path, serial)
     if key in GRADLE:
@@ -276,19 +282,34 @@ def run(path: Path, key: str, serial="") -> str:
             bad = archive.testzip()
             if bad:
                 raise ValueError("损坏条目：" + bad)
+            if details is not None:
+                entries = archive.infolist()
+                details["压缩包"] = {"CRC 校验": "通过", "文件数": sum(not e.is_dir() for e in entries),
+                                   "目录数": sum(e.is_dir() for e in entries),
+                                   "解压后大小": file_info.size_text(sum(e.file_size for e in entries)),
+                                   "注释": file_info.display(archive.comment) if archive.comment else "无"}
             return f"CRC 检查通过，共 {len(archive.infolist())} 项"
     if key == "sha256":
         with path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
+        if details is not None:
+            details["校验"] = {"SHA-256": digest}
         return save(
             path, key, "sha256", lambda f: f.write(f"{digest}  {path.name}\n".encode())
         )
     if key == "lines":
         with path.open(encoding="utf-8-sig") as f:
-            lines = chars = 0
+            lines = chars = blank = longest = 0
             for line in f:
                 lines += 1
                 chars += len(line)
+                blank += not line.strip()
+                longest = max(longest, len(line.rstrip("\n")))
+            endings = f.newlines
+        if details is not None:
+            details["文本统计"] = {"行数": lines, "字符数（含换行）": chars, "空行": blank,
+                                   "最长行字符数": longest, "编码": "UTF-8",
+                                   "换行符": repr(endings) if endings else "无"}
         return f"{lines} 行 · {chars} 字符"
     if key in {"pretty", "minify"}:
         data = json.loads(path.read_text(encoding="utf-8-sig"))

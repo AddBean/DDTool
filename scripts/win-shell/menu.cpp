@@ -9,7 +9,8 @@
 #include <atomic>
 
 // Hosted by the packaged COM surrogate. Never initialize Python or Qt here.
-static constexpr GUID commandId = {0x69bce721,0x5597,0x44d2,{0xaa,0xbd,0x17,0xa2,0x5c,0xb9,0x34,0xfb}};
+static constexpr GUID smartId = {0x69bce721,0x5597,0x44d2,{0xaa,0xbd,0x17,0xa2,0x5c,0xb9,0x34,0xfb}};
+static constexpr GUID pinId = {0x8f3c2a11,0x6d47,0x4b9e,{0xa2,0x15,0x9e,0x70,0xc4,0xd8,0x1b,0x56}};
 static LONG objects;
 static HMODULE module;
 
@@ -39,13 +40,13 @@ static HRESULT currentFolder(IUnknown* site, IShellItem** result) {
 using Entries = std::vector<std::wstring>;
 struct Section { std::wstring selector; Entries entries; };
 using Sections = std::vector<Section>;
-static Sections readEntries() {
+static Sections readEntries(const wchar_t* name) {
     constexpr auto key = L"Software\\AddBean\\DDTool\\Explorer";
     DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_MULTI_SZ,
                      nullptr, nullptr, &size) || !size || size > 1024 * 1024) return {};
     std::vector<WCHAR> data(size / sizeof(WCHAR) + 2, 0);
-    if (RegGetValueW(HKEY_CURRENT_USER, key, L"Entries", RRF_RT_REG_MULTI_SZ,
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_MULTI_SZ,
                      nullptr, data.data(), &size)) return {};
     Sections result;
     for (auto pos = data.data(); *pos; pos += wcslen(pos) + 1) {
@@ -59,6 +60,9 @@ static Sections readEntries() {
 class Command final : public IExplorerCommand, public IObjectWithSite {
     LONG refs = 1;
     IUnknown* site = nullptr;
+    const GUID id;
+    const wchar_t* valueName;
+    const wchar_t* title;
     const Sections sections;
     const std::wstring entry;
     std::atomic<const Entries*> selected{nullptr};
@@ -95,7 +99,7 @@ class Command final : public IExplorerCommand, public IObjectWithSite {
                         auto size = wcscspn(part, L"|");
                         if (length == size && !_wcsnicmp(part, ext, size)) {
                             CoTaskMemFree(raw);
-                            selected = &section.entries;
+                            selected = section.entries.empty() ? nullptr : &section.entries;
                             return;
                         }
                         if (!part[size]) break;
@@ -106,12 +110,19 @@ class Command final : public IExplorerCommand, public IObjectWithSite {
             CoTaskMemFree(raw);
         }
         for (const auto& section : sections)
-            if (section.selector == group) { selected = &section.entries; return; }
+            if (section.selector == group) {
+                selected = section.entries.empty() ? nullptr : &section.entries;
+                return;
+            }
         selected = nullptr;
     }
 public:
-    Command() : sections(readEntries()) { InterlockedIncrement(&objects); }
-    Command(const std::wstring& value, IUnknown* parent) : entry(value) {
+    Command(const GUID& commandId, const wchar_t* entriesName, const wchar_t* label)
+        : id(commandId), valueName(entriesName), title(label), sections(readEntries(entriesName)) {
+        InterlockedIncrement(&objects);
+    }
+    Command(const std::wstring& value, IUnknown* parent, const GUID& commandId)
+        : id(commandId), valueName(L""), title(L""), entry(value) {
         SetSite(parent);
         InterlockedIncrement(&objects);
     }
@@ -144,11 +155,7 @@ public:
         if (!entry.empty()) return SHStrDupW(entry.c_str() + (entry[24] == L'\t' ? 25 : 24), out);
         DWORD count = 0;
         if (items && SUCCEEDED(items->GetCount(&count)) && count <= 1) select(items, count);
-        WCHAR label[100] = {};
-        DWORD size = sizeof(label);
-        LSTATUS error = RegGetValueW(HKEY_CURRENT_USER, L"Software\\AddBean\\DDTool\\Explorer",
-                                     L"Label", RRF_RT_REG_SZ, nullptr, label, &size);
-        return SHStrDupW(error ? L"DDTool" : label, out);
+        return SHStrDupW(title, out);
     }
     HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray*, PWSTR* out) override {
         WCHAR path[MAX_PATH];
@@ -158,7 +165,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetToolTip(IShellItemArray*, PWSTR* out) override { *out = nullptr; return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* out) override {
-        *out = commandId;
+        *out = id;
         // Each child needs a stable identity distinct from its siblings.
         if (!entry.empty()) {
             auto bytes = reinterpret_cast<unsigned char*>(out);
@@ -181,6 +188,8 @@ public:
         if (*out == ECS_ENABLED && !sections.empty()) {
             select(items, count);
             if (!selected.load()) *out = ECS_HIDDEN;
+        } else if (*out == ECS_ENABLED && sections.empty() && entry.empty()) {
+            *out = ECS_HIDDEN;
         }
         return S_OK;
     }
@@ -257,7 +266,9 @@ public:
         ULONG n = 0;
         try {
             while (n < count && index + n < entries.size()) {
-                items[n] = new Command(entries[index + n], site);
+                GUID id = {};
+                parent->GetCanonicalName(&id);
+                items[n] = new Command(entries[index + n], site, id);
                 ++n;
             }
         } catch (...) {
@@ -292,7 +303,12 @@ HRESULT STDMETHODCALLTYPE Command::EnumSubCommands(IEnumExplorerCommand** out) {
 }
 
 class Factory final : public IClassFactory {
+    const GUID id;
+    const wchar_t* valueName;
+    const wchar_t* title;
 public:
+    Factory(const GUID& commandId, const wchar_t* entriesName, const wchar_t* label)
+        : id(commandId), valueName(entriesName), title(label) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         *out = nullptr;
         if (iid != IID_IUnknown && iid != IID_IClassFactory) return E_NOINTERFACE;
@@ -310,7 +326,7 @@ public:
         *out = nullptr;
         if (outer) return CLASS_E_NOAGGREGATION;
         Command* cmd;
-        try { cmd = new Command; } catch (...) { return E_OUTOFMEMORY; }
+        try { cmd = new Command(id, valueName, title); } catch (...) { return E_OUTOFMEMORY; }
         if (!cmd) return E_OUTOFMEMORY;
         HRESULT hr = cmd->QueryInterface(iid, out);
         cmd->Release();
@@ -319,9 +335,12 @@ public:
 };
 
 STDAPI DllGetClassObject(REFCLSID cls, REFIID iid, void** out) {
-    static Factory factory;
+    static Factory smart(smartId, L"Entries", L"豆荚智能");
+    static Factory pin(pinId, L"PinEntries", L"豆荚工具");
     *out = nullptr;
-    return cls == commandId ? factory.QueryInterface(iid, out) : CLASS_E_CLASSNOTAVAILABLE;
+    if (cls == smartId) return smart.QueryInterface(iid, out);
+    if (cls == pinId) return pin.QueryInterface(iid, out);
+    return CLASS_E_CLASSNOTAVAILABLE;
 }
 STDAPI DllCanUnloadNow() {
     return InterlockedCompareExchange(&objects, 0, 0) ? S_FALSE : S_OK;

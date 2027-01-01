@@ -83,12 +83,13 @@ Window {
         width: Math.min(360, win.width - 10); message: "尚未完成的标注会被删除。"; confirmText: "放弃"
         onAccepted: win.controller.finishDiscard()
     }
-    Basic.Popup {
-        id: projectDialog; anchors.centerIn: parent; modal: true; focus: true
-        width: Math.min(320, win.width - 8); background: FloatingPanel {}
+    WorkPopup {
+        id: projectDialog; anchors.centerIn: parent;
+        width: Math.min(320, win.width - 8)
         onOpened: { project.text = win.controller.marks.manualProject; project.forceActiveFocus() }
         contentItem: Column {
-            spacing: 6
+            spacing: 10
+            DialogHeading { width: parent.width; label: "标注项目"; symbol: "folder"; compact: true }
             Field { id: project; width: parent.width; placeholderText: win.controller.marks.projectHint; maximumLength: 80; onAccepted: saveProject.click() }
             WorkButton { id: saveProject; text: "保存项目"; primary: true; width: parent.width; onClicked: { win.controller.notes.setProject(project.text); projectDialog.close() } }
         }

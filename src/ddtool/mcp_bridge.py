@@ -45,6 +45,7 @@ class McpBridge(QObject):
             logs=[],
         )
         self.message = ""
+        self.cliStatus = ''
         self.status = "已关闭"
         self.transport = self.thread = self.prompt = None
         self.stopping = False
@@ -56,15 +57,50 @@ class McpBridge(QObject):
         self.online.connect(self._online)
         self.audited.connect(self._audit)
         wb.actionsChanged.connect(self.refresh)
+        self.configFailed = False
         if self.path.exists():
             try:
                 self.data.update(json.loads(self.path.read_text(encoding="utf8")))
             except (ValueError, OSError):
+                self.configFailed = True
                 self.message = "MCP 配置读取失败，服务已关闭"
                 self.data["enabled"] = False
 
         if not self.data["port"]:
             self.data["port"] = free_port()
+
+    @Slot()
+    def setupCli(self):
+        if self.data.get("cliEnabled", True):
+            self.configureCli(True)
+
+    @Slot(bool)
+    def configureCli(self, enabled):
+        from .cli_install import install
+        import sys
+
+        if self.configFailed or not getattr(sys, "frozen", False):
+            self.cliStatus = "需要已打包应用及有效 MCP 配置"
+            self.changed.emit()
+            return
+        previous = self.data.copy()
+        try:
+            self.cliStatus = install(enabled)
+            if enabled:
+                self.data.setdefault("cliToken", secrets.token_urlsafe(32))
+                if not self.path.exists():
+                    self.data.update(enabled=True, confirmSensitive=True)
+            else:
+                self.data.pop("cliToken", None)
+            self.data["cliEnabled"] = enabled
+            if previous != self.data:
+                self.save()
+                if self.thread:
+                    self.stop()
+        except (OSError, UnicodeError) as exc:
+            self.data = previous
+            self.cliStatus = str(exc)
+        self.changed.emit()
 
     def _connections(self, clients):
         self.connected = clients
@@ -152,6 +188,8 @@ class McpBridge(QObject):
             for t in catalog(self.wb, self).values()
         ]
         return dict(
+            cliStatus=self.cliStatus,
+            cliEnabled=bool(self.data.get("cliToken")),
             status=self.status,
             url=address(self.data["port"]),
             message=self.message,
@@ -286,7 +324,10 @@ class McpBridge(QObject):
         async def serve():
             from .mcp_transport import Transport
 
-            transport = self.transport = Transport(self, self.data["tokens"])
+            tokens = self.data["tokens"].copy()
+            if self.data.get("cliToken"):
+                tokens["CLI"] = self.data["cliToken"]
+            transport = self.transport = Transport(self, tokens)
             if self.stopping:
                 return
             task = asyncio.create_task(transport.server.serve())
@@ -411,10 +452,12 @@ class McpBridge(QObject):
             raise PermissionError("另一项请求正在等待确认")
         box = self.prompt = QMessageBox()
         box.setWindowTitle("豆荚工具 · MCP 授权")
+        box.setIcon(QMessageBox.Question)
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"{client} 请求调用 {label}\n{tool.description}")
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        box.setText(f"{client} 请求调用 {label}")
         box.setInformativeText(
-            "请展开详细信息核对参数和脚本。始终允许仅适用于相同客户端、参数和工具内容。"
+            f"{tool.description}\n\n请展开详细信息核对参数和脚本。\n“始终允许”仅适用于相同客户端、参数和工具内容。"
         )
         box.setDetailedText(details)
         once = box.addButton("允许本次", QMessageBox.AcceptRole)

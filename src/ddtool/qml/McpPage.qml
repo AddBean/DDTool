@@ -58,6 +58,23 @@ ColumnLayout {
         }
     }
     RowLayout {
+        visible: page.tab === 1
+        Section {
+            Layout.fillWidth: true
+            title: "CLI 与 Agent Skill  ·  ddtool list"
+            description: page.info.cliStatus || "首次启动自动配置，可与 MCP 客户端同时使用"
+        }
+        WorkButton {
+            text: page.info.cliEnabled ? "修复 CLI" : "安装 CLI"
+            onClicked: ddMcp.configureCli(true)
+        }
+        WorkButton {
+            visible: page.info.cliEnabled
+            text: "移除 CLI"
+            onClicked: ddMcp.configureCli(false)
+        }
+    }
+    RowLayout {
         visible: !page.tab
         Field {
             id: query; Layout.fillWidth: true

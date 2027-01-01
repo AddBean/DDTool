@@ -37,7 +37,7 @@ Basic.ScrollView {
         Section {
             Layout.fillWidth: true
             title: "系统右键"
-            description: "根据选中的文件自动显示适用工具。图片、视频和项目工具无需固定。"
+            description: "右键会分成「豆荚智能」和「豆荚工具」两个入口。智能入口按文件类型显示适用工具，工具入口只放固定操作。"
         }
         Rectangle {
             Layout.fillWidth: true
@@ -109,7 +109,7 @@ Basic.ScrollView {
                         ? "源码模式仅预览；请用打包版注册系统入口。"
                         : workbench.mac ? "开启后点“保存并应用”，再右键单个文件或文件夹，查看“服务”或“快速操作”。空白处不显示。若仍缺失，请在系统设置 → 键盘 → 键盘快捷键 → 服务中勾选此入口。"
                         : workbench.modernMenuAvailable
-                        ? "右键单个文件或文件夹，展开「豆荚工具」。也可以在「显示更多选项」中使用经典菜单。"
+                        ? "右键单个文件或文件夹，可展开「豆荚智能」和「豆荚工具」。也可以在「显示更多选项」中使用经典菜单。"
                         : "本机可用经典菜单。Windows 11 请右键点“显示更多选项”。正式版一级菜单需要受信任的签名扩展。"
                     color: Theme.muted; wrapMode: Text.Wrap; font.pixelSize: 13
                 }
@@ -149,7 +149,7 @@ Basic.ScrollView {
                 }
                 Text {
                     visible: !page.selected.length
-                    text: "未固定操作，仍会自动显示文件工具。"
+                    text: "未固定操作时，「豆荚工具」只保留工作台入口；文件工具仍在「豆荚智能」中自动显示。"
                     color: Theme.muted; font.pixelSize: 13
                 }
                 ListView {

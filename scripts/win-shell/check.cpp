@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <string>
 
+static constexpr GUID pinId = {0x8f3c2a11,0x6d47,0x4b9e,{0xa2,0x15,0x9e,0x70,0xc4,0xd8,0x1b,0x56}};
+
 // Redirect HKCU in this process only, without touching a user's real settings.
 static HRESULT createTestCommand(IClassFactory* factory, IExplorerCommand** command) {
     std::wstring path = L"Software\\DDToolMenuTest-" + std::to_wstring(GetCurrentProcessId());
@@ -18,8 +20,14 @@ static HRESULT createTestCommand(IClassFactory* factory, IExplorerCommand** comm
         constexpr WCHAR entries[] = L":.png|.jpg\0" L"0123456789abcdef01234567Compress\0"
                                     L":file\0" L"123456789abcdef012345678Checksum\0"
                                     L":background\0" L"23456789abcdef0123456789Open\0";
+        constexpr WCHAR pins[] = L":file\0" L"3456789abcdef0123456789aFolder\0"
+                                 L":directory\0" L"456789abcdef0123456789abProject\0"
+                                 L":background\0" L"23456789abcdef0123456789Open\0";
         if (!RegSetValueExW(key, L"Entries", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(entries),
-                            sizeof(entries)) && !RegOverridePredefKey(HKEY_CURRENT_USER, root)) {
+                            sizeof(entries))
+            && !RegSetValueExW(key, L"PinEntries", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(pins),
+                               sizeof(pins))
+            && !RegOverridePredefKey(HKEY_CURRENT_USER, root)) {
             result = factory->CreateInstance(nullptr, IID_PPV_ARGS(command));
             RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
         }
@@ -30,15 +38,18 @@ static HRESULT createTestCommand(IClassFactory* factory, IExplorerCommand** comm
     return result;
 }
 
-static bool checkSelection(IExplorerCommand* command, const wchar_t* path, const wchar_t* expected) {
+static IShellItemArray* selection(const wchar_t* path) {
+    if (!path) return nullptr;
+    IShellItem* item = nullptr;
+    if (FAILED(SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(&item)))) return nullptr;
     IShellItemArray* items = nullptr;
-    if (path) {
-        IShellItem* item = nullptr;
-        if (FAILED(SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(&item)))) return false;
-        HRESULT hr = SHCreateShellItemArrayFromShellItem(item, IID_PPV_ARGS(&items));
-        item->Release();
-        if (FAILED(hr)) return false;
-    }
+    HRESULT hr = SHCreateShellItemArrayFromShellItem(item, IID_PPV_ARGS(&items));
+    item->Release();
+    return SUCCEEDED(hr) ? items : nullptr;
+}
+
+static bool checkSelection(IExplorerCommand* command, const wchar_t* path, const wchar_t* expected) {
+    IShellItemArray* items = selection(path);
     EXPCMDSTATE state = ECS_HIDDEN;
     HRESULT hr = command->GetState(items, TRUE, &state);
     if (items) items->Release();
@@ -55,6 +66,14 @@ static bool checkSelection(IExplorerCommand* command, const wchar_t* path, const
     }
     children->Release();
     return ok;
+}
+
+static bool checkHidden(IExplorerCommand* command, const wchar_t* path) {
+    IShellItemArray* items = selection(path);
+    EXPCMDSTATE state = ECS_ENABLED;
+    HRESULT hr = command->GetState(items, TRUE, &state);
+    if (items) items->Release();
+    return SUCCEEDED(hr) && state == ECS_HIDDEN;
 }
 
 // Exercise the exact CLSID in AppxManifest.xml without installing anything.
@@ -76,6 +95,9 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(command->GetCanonicalName(&canonical)) || canonical != id) return 7;
     PWSTR label = nullptr;
     if (FAILED(command->GetTitle(nullptr, &label)) || !label || !*label) return 8;
+    const bool pin = id == pinId;
+    const wchar_t* expected = pin ? L"豆荚工具" : L"豆荚智能";
+    if (wcscmp(label, expected)) { CoTaskMemFree(label); return 8; }
     CoTaskMemFree(label);
     PWSTR icon = nullptr;
     if (FAILED(command->GetIcon(nullptr, &icon)) || GetFileAttributesW(icon) == INVALID_FILE_ATTRIBUTES) return 9;
@@ -86,9 +108,15 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring logo(argv[1]);
     logo.resize(logo.find_last_of(L"\\/") + 1);
     logo += L"MenuLogo.png";
-    if (!checkSelection(command, logo.c_str(), L"Compress")) return 12;
-    if (!checkSelection(command, argv[1], L"Checksum")) return 13;
-    if (!checkSelection(command, nullptr, L"Open")) return 14;
+    if (pin) {
+        if (!checkSelection(command, logo.c_str(), L"Folder")) return 12;
+        if (!checkSelection(command, argv[1], L"Folder")) return 13;
+        if (!checkSelection(command, nullptr, L"Open")) return 14;
+    } else {
+        if (!checkSelection(command, logo.c_str(), L"Compress")) return 12;
+        if (!checkSelection(command, argv[1], L"Checksum")) return 13;
+        if (!checkHidden(command, nullptr)) return 14;
+    }
     command->Release();
     if (canUnload() != S_OK) return 11;
     FreeLibrary(dll);

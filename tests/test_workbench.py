@@ -683,6 +683,134 @@ class WorkbenchTests(unittest.TestCase):
         self.bridge._receive_update("check", None, "")
         self.assertEqual(prompts, [True])
 
+    def test_device_result_collects_worker_reports_without_duplicate_toasts(self):
+        results, toasts, progress = [], [], []
+        self.bridge.toolResult.connect(results.append)
+        self.bridge.toastRequested.connect(lambda: toasts.append(True))
+        self.bridge.toolProgress.connect(lambda name, queued: progress.append(name))
+
+        def install():
+            self.bridge.forward.reporter.info("设备已连接")
+            self.bridge.forward.reporter.error("安装失败")
+
+        with patch.object(type(self.bridge.forward), "install", side_effect=install):
+            self.bridge.runDevice("mcp")
+            deadline = time.monotonic() + 3
+            while self.bridge.busy and time.monotonic() < deadline:
+                time.sleep(0.01)
+                self.app.processEvents()
+        self.assertEqual(progress, ["安装手机 MCP", ""])
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["error"])
+        self.assertEqual(results[0]["message"], "设备已连接\n安装失败")
+        self.assertFalse(toasts)
+
+    def test_quick_action_reports_launch_only(self):
+        key = self.bridge.saveAction("", "测试启动", "echo ok", "zsh", "auto", False)
+        results = []
+        self.bridge.toolResult.connect(results.append)
+        with patch("ddtool.workbench.actions.run_quick_action"):
+            self.bridge.runAction(key)
+            deadline = time.monotonic() + 3
+            while self.bridge.busy and time.monotonic() < deadline:
+                time.sleep(0.01)
+                self.app.processEvents()
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["brief"])
+        self.assertIn("已发起", results[0]["message"])
+
+    def test_tool_results_without_workbench_navigation(self):
+        from PIL import Image
+        from PySide6.QtCore import QObject
+        from ddtool.tray_app import build_window, _dispose_window
+
+        warnings, pages, results, toasts = [], [], [], []
+        engine, window = build_window(self.bridge, warnings)
+        self.addCleanup(_dispose_window, engine, window)
+        dialog = window.findChild(QObject, "toolResultWindow")
+        self.bridge.navigate.connect(pages.append)
+        self.bridge.toolResult.connect(results.append)
+        self.bridge.toastRequested.connect(lambda: toasts.append(True))
+        image = self.directory / "照片.png"
+        Image.new("RGB", (36, 24)).save(image)
+        broken = self.directory / "broken.png"
+        broken.write_bytes(b"broken")
+        with patch("ddtool.workbench.apply_integration", return_value=None):
+            config = ShortcutConfig(True, mode="pinned", targets=("tool:dimensions",))
+            self.assertEqual(self.bridge.saveShellConfig(config.values()), "")
+        toasts.clear()
+        scope = "finder" if self.bridge.mac else "file"
+        with self.assertLogs("ddtool.workbench", "ERROR"):
+            for path in (image, broken):
+                self.bridge.activate_shell(Activation(scope, str(path), entry_token("tool:dimensions")))
+            for _ in range(250):
+                time.sleep(0.015)
+                self.app.processEvents()
+                if not self.bridge.busy:
+                    break
+        self.assertEqual(pages, [])
+        self.assertEqual(toasts, [])
+        self.assertFalse(window.isVisible())
+        self.assertTrue(dialog.property("visible"))
+        self.assertEqual(dialog.property("index"), 1)
+        self.assertIn("36 × 24", results[0]["message"])
+        self.assertTrue(results[1]["error"])
+        self.assertEqual(self.bridge.activity[0]["level"], "error")
+        self.assertEqual(warnings, [])
+
+    def test_prompt_long_text_fits_small_windows_and_escape_rejects(self):
+        from PySide6.QtCore import QObject, Qt
+        from PySide6.QtQml import QQmlApplicationEngine
+        from PySide6.QtTest import QTest
+        from ddtool.tray_app import _dispose_window
+
+        engine = QQmlApplicationEngine()
+        url = Path(__file__).resolve().parents[1] / "src/ddtool/qml/Test.qml"
+        engine.loadData(b"""
+            import QtQuick
+            Window {
+                visible: true; width: 340; height: 320
+                property bool cancelled: false
+                Prompt {
+                    id: prompt; objectName: "testPrompt"; title: "Delete?"
+                    danger: true; message: "/long/path".repeat(200)
+                    onRejected: parent.Window.window.cancelled = true
+                }
+                Component.onCompleted: { Theme.dark = true; prompt.open() }
+            }
+        """, QUrl.fromLocalFile(str(url)))
+        window = engine.rootObjects()[0]
+        self.addCleanup(_dispose_window, engine, window)
+        QTest.qWait(60)
+        popup = window.findChild(QObject, "testPrompt")
+        self.assertTrue(popup.property("visible"))
+        self.assertLess(popup.property("height"), window.height())
+        self.assertLess(popup.property("width"), window.width())
+        QTest.keyClick(window, Qt.Key_Escape)
+        self.assertTrue(window.property("cancelled"))
+
+    def test_tool_progress_background_and_auto_dismiss(self):
+        from PySide6.QtCore import QObject
+        from PySide6.QtTest import QTest
+        from ddtool.tray_app import build_window, _dispose_window
+
+        warnings = []
+        engine, window = build_window(self.bridge, warnings)
+        self.addCleanup(_dispose_window, engine, window)
+        dialog = window.findChild(QObject, "toolResultWindow")
+        self.bridge.toolProgress.emit("压缩图片", 0)
+        QTest.qWait(750)
+        self.assertTrue(dialog.property("visible"))
+        dialog.dismiss()
+        self.assertFalse(dialog.property("visible"))
+        self.bridge.toolResult.emit(dict(title="压缩图片", message="已保存", brief=True))
+        self.bridge.toolProgress.emit("", 0)
+        self.assertTrue(dialog.property("visible"))
+        QTest.qWait(3250)
+        self.assertFalse(dialog.property("visible"))
+        self.assertFalse(window.isVisible())
+        self.assertEqual(warnings, [])
+
     def test_context_page_shows_matching_file_tools(self):
         from PySide6.QtQml import QQmlApplicationEngine
         from PySide6.QtTest import QTest
@@ -850,6 +978,7 @@ class WorkbenchTests(unittest.TestCase):
         with patch.object(Workbench, "shellCanInstall", new_callable=PropertyMock, return_value=True), \
                 patch("ddtool.windows_menu.needs_trust", return_value=True), \
                 patch("ddtool.windows_menu.trust_certificate") as install, \
+                patch("ddtool.windows_menu.restart_explorer") as restart, \
                 patch("ddtool.workbench.apply_integration", return_value=None) as register:
             self.bridge.offer_menu_trust()
             self.assertFalse(prompts)
@@ -866,6 +995,7 @@ class WorkbenchTests(unittest.TestCase):
             self.app.processEvents()
             install.assert_called_once()
             self.assertEqual(register.call_count, 2)
+            restart.assert_called_once()
 
     def test_windows_modern_failure_keeps_classic_registration(self):
         import sys
@@ -889,7 +1019,10 @@ class WorkbenchTests(unittest.TestCase):
                 self.assertEqual(rows[1][:24], entry_token("tool:compress"))
                 generic = rows[rows.index(":file") + 1:rows.index(":directory")]
                 self.assertEqual([row[:24] for row in generic],
-                                 [entry_token(key) for key in ("tool:sha256", "tool:zip", "folder")])
+                                 [entry_token(key) for key in ("tool:sha256", "tool:zip")])
+                pins = [c.args[4] for c in registry.SetValueEx.call_args_list if c.args[1] == "PinEntries"][-1]
+                self.assertIn(entry_token("folder"), "".join(pins))
+                self.assertNotIn(entry_token("tool:compress"), "".join(pins))
                 icons = [c.args[4] for c in registry.SetValueEx.call_args_list if c.args[1] == "Icon"]
                 self.assertGreater(len(icons), 20)
                 self.assertEqual(set(icons), {f'"{sys.executable}",0'})

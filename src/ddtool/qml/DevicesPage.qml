@@ -16,7 +16,7 @@ ColumnLayout {
             confirm.open()
         }
     }
-    Prompt { id: confirm; title: "安装到手机？"; confirmText: "安装"; onAccepted: workbench.installApk(apk.selectedFile) }
+    Prompt { id: confirm; symbol: "smartphone"; title: "安装到手机？"; confirmText: "安装"; onAccepted: workbench.installApk(apk.selectedFile) }
     Timer { interval: 6000; repeat: true; triggeredOnStart: true; running: view.visible && view.Window.window && view.Window.window.visible; onTriggered: workbench.checkPhone() }
     RowLayout {
         Icon { name: "smartphone"; size: 28; tint: Theme.accent }

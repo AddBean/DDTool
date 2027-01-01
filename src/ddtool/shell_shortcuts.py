@@ -24,6 +24,8 @@ TARGETS = {
 }
 OLD_PINS = ("tool:zip", "folder", "tools", "actions", "devices", "power")
 DEFAULT_LABEL = "豆荚工具"
+PIN_LABEL = DEFAULT_LABEL
+SMART_LABEL = "豆荚智能"
 SCOPES = {"desktop", "background", "directory", "finder", "file"}
 MAX_MESSAGE = 128 * 1024
 
@@ -97,8 +99,8 @@ class ShortcutConfig:
                 temporary.unlink(missing_ok=True)
 
 
-def menu_sections(config: ShortcutConfig, group: str, *, compact=False) -> list[list[str]]:
-    """Keep frequent tools and pins above the longer tail of media operations."""
+def smart_sections(group: str, *, compact=False) -> list[list[str]]:
+    """Keep frequent file tools above the longer tail of media operations."""
     extra = ()
     common = ()
     if group == "background":
@@ -111,14 +113,25 @@ def menu_sections(config: ShortcutConfig, group: str, *, compact=False) -> list[
         limit = {"image": len(IMAGE_FIRST), "video": 8}.get(group, len(keys))
         keys, extra = keys[:limit], keys[limit:]
         common = COMMON_FILES
+    sections = [[f"tool:{key}" for key in part] for part in (keys, common, () if compact else extra)]
+    return [section for section in sections if section]
+
+
+def pin_targets(config: ShortcutConfig, group: str) -> list[str]:
     pins = [key for key in config.targets if key != "tools" and not key.startswith("tool:")]
     if group == "background" and "actions" not in pins:
         pins.append("actions")
-    if group == "directory":
+    if group in {"directory", "project"}:
         pins.append("tools")
-    sections = [[f"tool:{key}" for key in part] for part in (keys, common, () if compact else extra)]
-    sections.insert(2, pins)
-    return [section for section in sections if section]
+    return pins
+
+
+def menu_sections(config: ShortcutConfig, group: str, *, compact=False) -> list[list[str]]:
+    sections = smart_sections(group, compact=compact)
+    pins = pin_targets(config, group)
+    if pins:
+        sections.append(pins)
+    return sections
 
 
 def menu_targets(config: ShortcutConfig, group: str, *, compact=False) -> list[str]:

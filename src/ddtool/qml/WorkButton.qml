@@ -33,8 +33,9 @@ Basic.Button {
     background: Rectangle {
         radius: 9
         color: control.primary ? (control.down ? Qt.darker(Theme.accent, 1.12) : Theme.accent)
+              : control.danger && !control.quiet ? Qt.tint(Theme.panel, Qt.alpha(Theme.error, control.hovered ? 0.19 : 0.09))
               : control.down || control.hovered ? Theme.hover : control.quiet ? "transparent" : Theme.panel
-        border.color: control.visualFocus ? Theme.accent : control.primary || control.quiet ? "transparent" : Theme.line
+        border.color: control.visualFocus ? Theme.accent : control.danger && !control.quiet ? Qt.alpha(Theme.error, 0.4) : control.primary || control.quiet ? "transparent" : Theme.line
         border.width: control.visualFocus ? 2 : 1
         Behavior on color { ColorAnimation { duration: 100 } }
     }

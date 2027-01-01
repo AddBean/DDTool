@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ddtool.file_tools import FILE_GROUPS
-from ddtool.shell_shortcuts import TARGETS, ShortcutConfig, entry_token, menu_targets
+from ddtool.shell_shortcuts import PIN_LABEL, SMART_LABEL, TARGETS, ShortcutConfig, entry_token, menu_targets
 
 
 WORKFLOW_NAME = "DDTool Folder Shortcuts.workflow"
@@ -145,13 +145,14 @@ def apply_registration(config: ShortcutConfig, executable: Path, services: Path 
         if config.mode == "pinned":
             names = {key: item[0] for key, item in TARGETS.items()}
             names.update(labels or {})
-            names["tools"] = "豆荚工具 · 全部适用操作"
+            names["tools"] = "全部适用操作"
             used = set()
             for key, types in finder_targets(config).items():
                 if key not in names:
                     continue
                 token = entry_token(key)
-                title = names[key].replace("/", "／")
+                prefix = SMART_LABEL if key == "tools" or key.startswith("tool:") else PIN_LABEL
+                title = f"{prefix} · {names[key].replace('/', '／')}"
                 label = title
                 index = 1
                 while label in used:

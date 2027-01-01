@@ -230,6 +230,7 @@ Item {
     Prompt {
         id: importPrompt
         title: "导入配置？"
+        symbol: "settings"
         message: "导入会覆盖文件中包含的配置或快捷操作。导入不会执行命令，请在运行前检查命令内容。"
         confirmText: "导入"
         onAccepted: workbench.importConfig(importFile.selectedFile)

@@ -71,21 +71,18 @@ ColumnLayout {
         }
         Text { anchors.centerIn: parent; visible: !rows.count; text: "没有匹配的快捷键"; color: Theme.muted }
     }
-    Basic.Dialog {
+    WorkDialog {
         id: dialog
         property string key
         property string label
-        anchors.centerIn: Basic.Overlay.overlay
-        width: 502
+        width: Math.min(502, parent.width - 40)
+        title: "设置快捷键 · " + label
+        symbol: "keyboard"
         padding: 20
-        modal: true
         focus: true
         onClosed: chord.stop()
-        background: FloatingPanel { radius: 14 }
-        Basic.Overlay.modal: Rectangle { color: "#80000000" }
         contentItem: ColumnLayout {
             spacing: 16
-            Text { Layout.fillWidth: true; text: dialog.label; textFormat: Text.PlainText; elide: Text.ElideRight; font.pixelSize: 18; color: Theme.ink }
             ChordInput { id: chord; prefix: "manager"; ownerKey: dialog.key; Layout.fillWidth: true }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
