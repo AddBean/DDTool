@@ -1,3 +1,4 @@
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
@@ -25,7 +26,7 @@ a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
     binaries=[('build/helper/dist/ddtool.exe', 'cli'), ('build/helper/dist/DDToolUpdater.exe', '.')],
-    datas=([(airplay, "airplay")] if airplay else []) + [('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
+    datas=collect_data_files("uiautomator2") + copy_metadata("uiautomator2") + copy_metadata("adbutils") + ([(airplay, "airplay")] if airplay else []) + [('src/ddtool/av_wheels.json', 'ddtool'), ('vendor/scrcpy-win64-v4.1', 'vendor/scrcpy-win64-v4.1'), ('assets/tray_icon.png', 'assets'),
            ('assets/app.ico', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
     hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl',
                    'winrt.windows.devices.bluetooth',

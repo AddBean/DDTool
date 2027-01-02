@@ -122,6 +122,21 @@ ColumnLayout {
         id: area
         MirrorSurface {
             id: screen
+            Rectangle {
+                id: spot
+                z: 30; width: 32; height: 32; radius: 16
+                color: "#3050adff"; border.color: Theme.accent; border.width: 2
+                visible: fade.running
+                Timer { id: fade; interval: 650 }
+                Connections {
+                    target: mirrorView.phone
+                    function onHighlight(x1,y1,x2,y2) {
+                        spot.x=x1*screen.width-16
+                        spot.y=y1*screen.height-16
+                        fade.restart()
+                    }
+                }
+            }
             objectName: "mirrorScreen"
             anchors.centerIn: parent
             width: Math.min(area.width, area.height * page.displayRatio)
@@ -247,6 +262,15 @@ ColumnLayout {
                  mode === "extras" ? page.extras : !page.marking && !page.macro && !page.extras && page.section === mode
         enabled: page.idle && !workbench.busy
         onClicked: page.selectPanel(mode)
+    }
+    RowLayout {
+        visible: mirrorView.phone.status.length>0
+        Hint { text: "Agent · "+mirrorView.phone.status }
+        WorkButton {
+            text: mirrorView.phone.status==="已暂停" ? "继续" : "暂停"
+            onClicked: mirrorView.phone.control(mirrorView.phone.status==="已暂停" ? "resume" : "pause")
+        }
+        WorkButton { text:"停止"; danger:true; onClicked: mirrorView.phone.control("stop") }
     }
     component Rule: Rectangle {
         width: parent.width - 12; x: 6; height: 1; color: Theme.line

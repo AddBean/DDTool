@@ -28,7 +28,14 @@ from ddtool.mobile_manager import command
 def collect(serial, x, y, landscape):
     focus = "dumpsys window | grep mCurrentFocus"
     # ADB without a PTY can report success while discarding /dev/tty XML.
-    raw = command(serial, "shell", "-tt", f"{focus}; wm size; wm density; uiautomator dump /dev/tty; {focus}")
+    from .phone_driver import driver
+    device = driver(serial)
+    with device.lock:
+        if device.ui:
+            info = command(serial, "shell", f"{focus}; wm size; wm density")
+            xml = device.dump()
+            return parse_screen(info + "\n" + xml + "\n" + command(serial, "shell", focus), x, y, landscape)
+        raw = command(serial, "shell", "-tt", f"{focus}; wm size; wm density; uiautomator dump /dev/tty; {focus}")
     return parse_screen(raw, x, y, landscape)
 
 

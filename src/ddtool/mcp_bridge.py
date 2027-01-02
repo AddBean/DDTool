@@ -16,7 +16,7 @@ from . import config
 from .mcp_clients import CLIENTS, address, free_port, configure, write_private
 from .mcp_schema import publication
 from .mcp_tools import catalog
-from .mcp_routes import Router, path_for, MODULES
+from .mcp_routes import Router, path_for, MODULES, DEVICE_GROUPS, DEVICE_SECTION
 
 
 class McpBridge(QObject):
@@ -179,6 +179,7 @@ class McpBridge(QObject):
             dict(
                 name=t.name,
                 module=path_for(t.name)[0],
+                section=DEVICE_SECTION.get(t.name, ""),
                 route=".".join(path_for(t.name)),
                 description=t.description,
                 group=t.group,
@@ -196,6 +197,10 @@ class McpBridge(QObject):
             clients=self.clients,
             connected=self.connected,
             tools=tools,
+            deviceGroups=[
+                dict(name=k, title=title, enabled=k not in self.data["disabledModules"])
+                for k, (title, _) in DEVICE_GROUPS.items()
+            ],
             legacy=self.data["legacy"],
             modules=[
                 dict(
@@ -236,7 +241,7 @@ class McpBridge(QObject):
 
     @Slot(str, bool)
     def enableModule(self, module, enabled):
-        if module not in MODULES:
+        if module not in MODULES and module not in DEVICE_GROUPS:
             return
         disabled = set(self.data["disabledModules"])
         if enabled:
@@ -395,6 +400,7 @@ class McpBridge(QObject):
             for k, v in catalog(self.wb, self).items()
             if k not in self.data["disabled"]
             and path_for(k)[0] not in self.data["disabledModules"]
+            and DEVICE_SECTION.get(k) not in self.data["disabledModules"]
             and not (
                 k == "get_annotation_context"
                 and "get_annotation_image" in self.data["disabled"]
@@ -408,6 +414,11 @@ class McpBridge(QObject):
 
         def start(live):
             if live.background:
+                if live.name in {"phone_act", "phone_snapshot", "phone_session"}:
+                    blocked = set(self.data["disabled"])
+                    blocked.update(name for name, section in DEVICE_SECTION.items()
+                                   if section in self.data["disabledModules"])
+                    return live.bind(dict(args, _client=client, _disabled=tuple(blocked))), None
                 return live.bind(args), None
             return None, live.handler(args)
 
@@ -535,6 +546,11 @@ class McpBridge(QObject):
                 if not isinstance(result, dict) or not result.get("exitCode")
                 else "非零退出"
             )
+            if tool.name == "phone_act" and isinstance(result, dict) and result.get("stoppedAt"):
+                index = result["stoppedAt"]
+                steps = args.get("steps", [args])
+                if isinstance(index, int) and 1 <= index <= len(steps):
+                    outcome = f"第 {index} 步 {steps[index - 1].get('action', '操作')} 未通过"
             return result
         except PermissionError:
             outcome = "拒绝"

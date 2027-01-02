@@ -6,17 +6,39 @@ ColumnLayout {
     id: page
     property var info: ddMcp.state
     property int tab: 0
-    property var expanded: []
+    objectName: "mcpManager"
+    property var expanded: ["device", "device.phone"]
+    readonly property var names: ({"phone_session":"连接与能力","phone_snapshot":"查看页面","phone_act":"执行操作"})
+    readonly property var descriptions: ({"phone_session":"连接、选择设备，查看可用操作和镜像状态","phone_snapshot":"读取控件、查看变化或按需截取局部画面","phone_act":"点击、滑动、输入、启动应用，批量执行并验证结果"})
     function toolRows() {
         const result = [], search = query.text.trim().toLowerCase()
-        for (const m of info.modules) {
-            const items = info.tools.filter(t => t.module === m.name &&
-                (t.group + t.name + t.route + t.description).toLowerCase().includes(search))
-            if (!items.length) continue
+        const sections = info.deviceGroups
+        function matches(t, title) {
+            return [title,t.group,t.name,t.route,names[t.name],descriptions[t.name],t.description].join(" ").toLowerCase().includes(search)
+        }
+        function header(m, title, items, depth, parentOn) {
             const open = !!search || expanded.includes(m.name)
-            result.push({header:true, name:m.name, group:items[0].group, enabled:m.enabled,
-                open:open, description:items.filter(t => t.enabled).length + "/" + items.length + " 项启用 · " + m.description})
-            if (open) result.push(...items)
+            const count = items.filter(t => t.enabled && !t.blocked).length
+            result.push({header:true, name:m.name, group:title, enabled:m.enabled,
+                depth:depth, blocked:!parentOn, open:open,
+                description: !parentOn ? "上级已停用" : !m.enabled ? "已停用 · 保留单项配置" :
+                    count+"/"+items.length+(search ? " 项匹配中启用" : " 项启用")})
+            return open
+        }
+        for (const m of info.modules.slice().sort((a,b)=>Number(b.name==="device")-Number(a.name==="device"))) {
+            const items = []
+            for (const t of info.tools) {
+                if (t.module !== m.name) continue
+                const section = sections.find(g=>g.name === t.section)
+                if (!matches(t,section ? section.title : "")) continue
+                items.push(Object.assign({},t,{depth:section ? 2 : 1,blocked:!m.enabled || (!!section && !section.enabled)}))
+            }
+            if (!items.length || !header(m,items[0].group,items,0,true)) continue
+            if (m.name !== "device") { result.push(...items); continue }
+            for (const section of sections) {
+                const group = items.filter(t=>t.section===section.name)
+                if (group.length && header(section,section.title,group,1,m.enabled)) result.push(...group)
+            }
         }
         return result
     }
@@ -78,7 +100,16 @@ ColumnLayout {
         visible: !page.tab
         Field {
             id: query; Layout.fillWidth: true
-            placeholderText: "搜索模块、子操作或描述"
+            placeholderText: "搜索分组、命令或功能"
+        }
+        WorkButton {
+            text: "手机控制"; quiet: true
+            onClicked: query.text = query.text === "手机控制" ? "" : "手机控制"
+        }
+        WorkButton {
+            text: page.expanded.length ? "收起全部" : "展开全部"
+            enabled: !query.text.trim()
+            onClicked: page.expanded = page.expanded.length ? [] : page.info.modules.concat(page.info.deviceGroups).map(m=>m.name)
         }
         Toggle {
             text: "旧版独立入口"; checked: page.info.legacy
@@ -110,10 +141,14 @@ ColumnLayout {
                 id: entry
                 required property var modelData
                 width: list.width - 10; height: row.implicitHeight + 18
-                color: Theme.panel; radius: 7
+                readonly property int depth: modelData.depth || 0
+                color: modelData.header && !depth ? Theme.accentWash : Theme.panel
+                radius: 7
+                opacity: modelData.blocked ? 0.65 : 1
                 RowLayout {
                     id: row
-                    anchors.centerIn: parent; width: parent.width - 24
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 10 + entry.depth*18 + (entry.depth===2 ? 28 : 0); width: parent.width - x - 10
                     WorkButton {
                         visible: !!entry.modelData.header
                         quiet: true; enabled: !query.text.trim()
@@ -126,23 +161,39 @@ ColumnLayout {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 4
+                        TapHandler {
+                            enabled: !!entry.modelData.header && !query.text.trim()
+                            onTapped: {
+                                const key=entry.modelData.name
+                                page.expanded=entry.modelData.open ? page.expanded.filter(v=>v!==key) : page.expanded.concat(key)
+                            }
+                        }
                         Text {
                             Layout.fillWidth: true; elide: Text.ElideRight
-                            text: entry.modelData.header ? entry.modelData.group + " · " + entry.modelData.name
-                                : (!page.info.legacy && entry.modelData.route ? entry.modelData.route : entry.modelData.name)
-                            color: Theme.ink
+                            text: entry.modelData.header ? entry.modelData.group + (entry.depth ? "" : " · " + entry.modelData.name)
+                                : (page.names[entry.modelData.name] ? page.names[entry.modelData.name]+" · " : "") + (!page.info.legacy && entry.modelData.route ? entry.modelData.route : entry.modelData.name)
+                            color: entry.modelData.header && !entry.depth ? Theme.accent : Theme.ink
                             textFormat: Text.PlainText; font.pixelSize: 14; font.weight: Font.DemiBold
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
                             color: Theme.muted; font.pixelSize: 12; textFormat: Text.PlainText
                             property var d: entry.modelData
-                            text: d.header ? d.description : d.group ? d.group + " · " + (page.info.confirmSensitive && d.sensitive ? "需授权" : "直接调用") + " · " + d.description
+                            visible: !d.header
+                            text: d.header ? d.description : d.group ? (d.blocked ? "上级已停用" : !d.enabled ? "已停用" : page.info.confirmSensitive && d.sensitive ? "需授权" : "直接调用") + " · " + (page.descriptions[d.name] || d.description)
                                 : d.note || (d.client + " · " + d.time + (d.result ? " · " + d.result + " · " + d.ms + " ms  " + d.params : ""))
                         }
                     }
+                    Text {
+                        visible: !!entry.modelData.header
+                        text: visible ? entry.modelData.description : ""
+                        font.pixelSize: 12; color: Theme.muted
+                        Layout.maximumWidth: list.width * .32; elide: Text.ElideRight
+                    }
                     WorkButton {
                         visible: page.tab !== 3
+                        enabled: !entry.modelData.blocked
+                        quiet: page.tab === 0 && entry.modelData.enabled
                         text: page.tab === 0 ? (entry.modelData.enabled ? "停用" : "启用")
                             : page.tab === 1 ? (entry.modelData.installed ? "移除配置" : "一键配置") : "撤销"
                         onClicked: {

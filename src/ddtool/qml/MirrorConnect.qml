@@ -39,6 +39,22 @@ Basic.ScrollView {
         width: root.availableWidth
         spacing: 14
         RowLayout {
+            visible: !root.apple
+            Heading { text: "Agent 控制" }
+            Choice {
+                Layout.preferredWidth: 126
+                model: [{label:"自动镜像", key:0},{label:"手动镜像",key:1},{label:"禁用镜像",key:2}]
+                currentIndex: mirrorView.phone.mirror
+                onActivated: i => mirrorView.phone.configure("mirror",i)
+            }
+            Choice {
+                Layout.preferredWidth: 126
+                model: [{label:"均衡",key:0},{label:"极速",key:1},{label:"随机测试",key:2}]
+                currentIndex: mirrorView.phone.profile
+                onActivated: i => mirrorView.phone.configure("profile",i)
+            }
+        }
+        RowLayout {
             spacing: 6
             Repeater {
                 model: ["安卓", "iPhone"]

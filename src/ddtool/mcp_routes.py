@@ -10,7 +10,7 @@ from .mcp_schema import schema
 
 MODULES = {
     "annotation": "投屏标注：查询、获取图文、更新与删除。",
-    "device": "Android 设备、应用、文件、截图、镜像与录屏。设备 key 即 serial。",
+    "device": "Android 设备、应用、文件、截图、镜像与录屏。手机控制单机免 serial。act 直接操作手机，params 传 action 和 target 或 steps 数组，snapshot 看页面，session 查能力。",
     "action": "管理、执行快捷指令，维护分组、热键和工具发布。",
     "automation": "设置已有指令的自动触发条件、启停和运行历史。",
     "custom": "执行已发布的自定义指令，action 为工具名。",
@@ -33,6 +33,9 @@ ROUTES = {
     },
     "device": {
         "list": "list_devices",
+        "act": "phone_act",
+        "snapshot": "phone_snapshot",
+        "session": "phone_session",
         "info": "get_device_info",
         "screenshot": "screenshot",
         "app.list": "list_apps",
@@ -72,6 +75,16 @@ for view, name in VIEWS.items():
         "annotation",
         "get." + ("image" if name == "get_annotation_image" else view),
     )
+
+
+DEVICE_GROUPS = {
+    "device.phone": ("手机控制", ("session", "snapshot", "act")),
+    "device.base": ("设备信息", ("list", "info")),
+    "device.app": ("应用管理", ("app.list", "app.launch", "app.stop", "app.install", "app.uninstall")),
+    "device.file": ("文件传输", ("file.list", "file.push", "file.pull")),
+    "device.media": ("镜像与录屏", ("screenshot", "mirror.start", "mirror.stop", "record.start", "record.stop")),
+}
+DEVICE_SECTION = {ROUTES["device"][op]: key for key, (_, ops) in DEVICE_GROUPS.items() for op in ops}
 
 
 def path_for(name):
@@ -167,6 +180,30 @@ class Router:
         fields = tool.schema["properties"].copy()
         required = list(tool.schema["required"])
         description = tool.description
+        if module == "device" and topic == "act":
+            # The batch items have the same fields as a single action.
+            return dict(
+                description=description,
+                params=schema(
+                    {
+                        **fields,
+                        "steps": {
+                            "type": "array",
+                            "description": "1–24 个操作对象，字段同单步，必须含 action",
+                        },
+                    },
+                    required,
+                ),
+                example={
+                    "action": "act",
+                    "params": {
+                        "steps": [
+                            {"action": "open", "target": "设置"},
+                            {"action": "scroll_to", "target": "显示"},
+                        ]
+                    },
+                },
+            )
         if module == "annotation" and topic == "list":
             description = "按项目、平台、截图组、包名、状态或 Unix 秒筛选，每组取任意 key 调 get 即可。"
         if module == "annotation" and topic == "get":

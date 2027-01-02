@@ -59,6 +59,9 @@ class MirrorView(QObject):
 
     def __init__(self, parent):
         super().__init__(parent)
+        from .phone_hub import PhoneHub
+        self._phone = PhoneHub(self)
+        self.frame_time = 0
         self._profile = parent._settings.value("mirror/profile", 1, type=int)
         if self._profile not in range(len(PROFILES)):
             self._profile = 1
@@ -82,6 +85,10 @@ class MirrorView(QObject):
         self._finished.connect(self._done)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._refresh)
+
+    @Property(QObject, constant=True)
+    def phone(self):
+        return self._phone
 
     @Slot(int, int, result=QRect)
     def desktopBounds(self, x, y):
@@ -351,6 +358,7 @@ class MirrorView(QObject):
             self._frames, self._fps = 0, -1
         self._frames += 1
         resized = image.size() != self.image.size()
+        self.frame_time = now
         self.image = image
         if resized:
             self.gestures.clear()
@@ -382,6 +390,7 @@ class MirrorView(QObject):
 
     @Slot()
     def stop(self):
+        self.phone.control("stop")
         self.gestures.stop()
         if self.session:
             self.session.cancel()
@@ -400,6 +409,7 @@ class MirrorView(QObject):
 
     @Slot(int, float, float)
     def pointer(self, action, x, y):
+        self.phone.control("pause")
         if self.ready and self.android:
             if self.gestures.state == "playing":
                 self.gestures.stop()
@@ -418,6 +428,7 @@ class MirrorView(QObject):
 
     @Slot(int)
     def key(self, code):
+        self.phone.control("pause")
         if self.ready and self.android:
             self.annotations.invalidate()
             self.session.commands.put(keypress(code))
@@ -432,6 +443,7 @@ class MirrorView(QObject):
 
     @Slot(str)
     def typeText(self, text):
+        self.phone.control("pause")
         if self.ready and self.controllable and text:
             self.annotations.invalidate()
             self._status(self.hid.type_text(text) or "")
@@ -464,6 +476,7 @@ class MirrorView(QObject):
 
     @Slot(str)
     def insert(self, text):
+        self.phone.control("pause")
         if self.ready and self.controllable:
             self.typeText(text)
             return

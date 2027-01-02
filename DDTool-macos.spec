@@ -1,3 +1,4 @@
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
@@ -28,11 +29,11 @@ a = Analysis(
     ['src/ddtool/__main__.py'],
     pathex=['src'],
     binaries=[('build/helper/dist/DDToolUpdater', '.'), ('build/iphone-usb', '.')],
-    datas=airplay_data + [('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
+    datas=collect_data_files("uiautomator2") + copy_metadata("uiautomator2") + copy_metadata("adbutils") + airplay_data + [('vendor/scrcpy-win64-v4.1/scrcpy-server', 'vendor/scrcpy-macos'),
            ('vendor/scrcpy-win64-v4.1/LICENSE.txt', 'vendor/scrcpy-macos'),
            ('src/ddtool/av_wheels.json', 'ddtool'),
            ('assets/tray_icon.png', 'assets'), ('src/ddtool/qml', 'ddtool/qml'), ('LICENSE', '.'), (str(version_file), '.')],
-    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl', 'CoreBluetooth'],
+    hiddenimports=['uvicorn.lifespan.on', 'uvicorn.protocols.http.h11_impl', 'CoreBluetooth', 'Vision'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

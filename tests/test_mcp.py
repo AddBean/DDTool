@@ -266,6 +266,18 @@ async def exercise(bridge):
                     )
                 ).isError
                 bridge.enableTool("get_annotation_image", True)
+                bridge.enableTool("phone_snapshot", False)
+                bridge.enableModule("device.phone", False)
+                actions = (await call("device", action="help"))["actions"]
+                assert "app.list" in actions and not {"session","act","snapshot"}.intersection(actions)
+                assert (await session.call_tool("device",{"action":"act","params":{"action":"home"}})).isError
+                bridge.setLegacy(True)
+                assert not {"phone_session","phone_act","phone_snapshot"}.intersection(t.name for t in (await session.list_tools()).tools)
+                bridge.setLegacy(False)
+                bridge.enableModule("device.phone", True)
+                actions = (await call("device", action="help"))["actions"]
+                assert "act" in actions and "snapshot" not in actions
+                bridge.enableTool("phone_snapshot", True)
                 bridge.enableModule("device", False)
                 assert "device" not in {
                     t.name for t in (await session.list_tools()).tools

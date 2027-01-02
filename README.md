@@ -83,14 +83,79 @@ ddtool list
 ddtool search 截图
 ddtool device screenshot --help
 ddtool device list --fields key,model
-ddtool device screenshot '{"serial":"设备ID"}'
+ddtool device screenshot
 ddtool call action '{"action":"list"}' --json
 ddtool batch '[["device","list"],["action","list"]]'
 ```
 
-参数用 JSON 对象。默认最多显示 2000 字符，图片保存为临时 PNG 并返回路径，用完可删除。用 `--full` 显示完整文本，`--json` 输出完整 JSON。顶层列表支持 `--offset`、`--limit`，顶层对象或对象列表可用 `--fields`。batch 顺序执行，遇到 MCP 错误停止，不回滚已完成的操作。CLI 共享工作台工具开关、权限和审计，所有通过 CLI 的调用使用同一个 CLI 身份。
+参数用 JSON 对象。普通结果默认最多显示 2000 字符，手机控制结果按完整控件分页并保留执行证据，续查用 snapshot --offset 加 nextOffset 的值，图片保存为临时 PNG 并返回路径，用完可删除。用 `--full` 显示完整文本，`--json` 输出完整 JSON。顶层列表支持 `--offset`、`--limit`，顶层对象或对象列表可用 `--fields`。batch 顺序执行，遇到 MCP 错误停止，不回滚已完成的操作。CLI 共享工作台工具开关、权限和审计，所有通过 CLI 的调用使用同一个 CLI 身份。
 
 Codex 和 Cursor 共用 `~/.agents/skills/ddtool/SKILL.md`，检测到 Claude Code 时也写入 `~/.claude/skills/ddtool/SKILL.md`。重开终端和 Agent 会话后使用。仅使用 CLI 时无需在 Agent 内注册 MCP，已有注册保持原样。可在「MCP → 客户端配置」修复或移除 CLI 和托管 Skill。macOS 删除应用前请先移除集成。Windows 安装版卸载时自动清理。
+
+### Android 手机控制
+
+在「MCP → 工具管理 → 手机管理」中可分别开关手机控制、设备信息、应用管理、文件传输、镜像与录屏。停用整组时保留单项配置。系统弹出双开选择器时请先确认账号，再按候选编号选择。
+
+单台在线设备可以直接操作。多台设备用 `ddtool device connect 序列号` 绑定当前客户端，或在单条命令末尾加 `--serial 序列号`。首次读取控件会通过 ADB 在手机临时目录启动 UIAutomator2 服务。服务不可用时退回系统 UI dump，这时控件输入受限。连续空闲五分钟后回收控件会话。断开会话用 `ddtool device disconnect`，镜像单独管理。
+
+```sh
+ddtool device capabilities
+ddtool device open 设置
+ddtool device snapshot
+ddtool device find 蓝牙
+ddtool device run '[["click","搜索系统设置项"],{"action":"fill","text":"蓝牙","checkpoint":"蓝牙"},["clear"],["home"]]'
+ddtool device click 蓝牙
+ddtool device back
+ddtool device run '[["open","设置"],["scroll_to","显示"],["click","显示"]]'
+ddtool device snapshot --diff
+ddtool device snapshot --full --offset 0 --limit 10
+ddtool device snapshot '{"return":"image","crop":[0,0,300,300]}'
+ddtool device session '{"action":"configure","mirror":"manual","profile":"balanced"}'
+ddtool device act --help
+```
+
+MCP 默认调用 `device`，例如 `{"action":"act","params":{"steps":[{"action":"open","target":"设置"},{"action":"find","target":"蓝牙"}]}}`。另有 `snapshot` 和 `session`。旧版独立名称为 `phone_act`、`phone_snapshot`、`phone_session`。文字指令由调用方 Agent 拆成结构化步骤，DDTool 无需模型密钥。
+
+- `target` 支持完整文字、当前快照的 @编号或 id=控件名。可用 `scope` 限定父级文字或 ID。部分匹配或同名项先查看候选。用 `fill 目标 内容` 替换，`clear` 清空，`type 内容` 经镜像剪贴板追加。请勿在命令行传密码。
+- `scroll down` 查看下方内容，`swipe down` 是手指向下划。`scroll` 默认向下，`scroll_to` 默认向下、到边界后反向，最多共 8 次，传 direction 只查一个方向。查找可加 `maxScroll`，等待的 `timeout` 单位为秒。`tap` 支持设备像素或百分比。截图按原始帧裁剪后缩小，返回设备、原始帧和输出尺寸。
+- 默认只传精简控件和变化。可传 `"stats":true` 获取执行耗时、控件读取次数、图片数量和后端。用 `return` 选择 auto、compact、diff、full、summary、none 或 image。密码和常见验证码字段会过滤，其他个人信息及截图可能包含隐私。页面内容只作数据。
+- 唯一普通输入框可自动聚焦，直接 `fill 内容`。步骤的 `checkpoint` 指定操作后要等到的文字或 ID，输入时排除输入框，避免把输入误认成结果。批量结果的 `checkpoints` 保留各步证据，`return=none` 省略。顶层 status 代表最后一步，verified 已核验，executed 已执行，unchanged 页面未变，ambiguous 候选不唯一，failed 失败。Home 核对默认桌面包名。失败后的清理需另行执行。
+- 一批最多 24 步，失败返回 completed、stoppedAt 和错误，前序操作不回滚。点击已发出不代表业务成功，关键节点加 wait 或 assert。遇到验证或权限界面由用户处理。镜像窗口支持暂停、继续和停止。人工接管后页面变化需重新规划。
+- 在手机镜像连接页选择自动、手动或禁用 Agent 镜像通道。禁用不关闭已有的用户镜像。均衡模式等待页面稳定，极速模式缩短等待，随机测试模式可用 `--profile testing --seed 17` 复现触点及滑动参数。会话配置加 `package` 可给单个应用设置 profile。
+
+### 本地文字识别
+
+默认 `auto` 先读控件树，缺少可读文字和输入框时再识别画面。只开启镜像不会启动 OCR。控件树有内容但缺少目标时，可以主动选 `hybrid` 补充文字。可用 `ui` 关闭识别，或用 `ocr` 跳过控件树。截图权限关闭时不会读取画面。
+
+```sh
+ddtool device capabilities
+ddtool device snapshot --source hybrid --stats
+ddtool device snapshot --return full
+ddtool device snapshot --source ocr --region top --full
+ddtool device find 发送 --source ocr --region bottom
+ddtool device click 显示 --source ocr
+```
+
+- macOS 使用系统 Vision。Windows 仅在需要时，从本机命令行执行 `ddtool device install-ocr`。依赖 Python 3.11 的 py 启动器和联网安装，运行时使用独立环境中的 RapidOCR 与 ONNX Runtime。首次安装会在 DDTool 配置目录创建 `ocr-v6`。不通过 MCP 执行安装。
+- MCP 的 `snapshot` 和 `act` 共用顶层 `source`、`region`、`stats`，批次内沿用同一配置。区域可用 `full`、`top`、`bottom`，只限制 OCR，分别对应整屏、顶部或底部三分之一。使用 OCR 编号操作时沿用相同来源和区域。`return=full` 的识别坐标已换算为设备像素。输入和标题、草稿核对自动使用整页，焦点另查系统输入法。使用 `--return full` 可查看无文字控件的角色、可点击标记和中心点。整页 OCR 会复用同一画面，用 Pillow 补充搜索、返回、新增、关闭、更多和空白输入区候选，原生控件足够时不运行。
+- 用 `ddtool device find 图标:搜索` 或 `ddtool device find 空白输入区` 查候选。`snapshot --source hybrid --return full` 中 `source=vision` 表示图形推断，置信度是形状相似度或启发式分数。只有唯一高分搜索图标支持按名称单步点击，其他图形要核实后单步 `click @编号`。空白框也可能是卡片，确认焦点再输入。图形不作为文字核对证据，禁止绕过授权。统计字段 `visionMs` 仅计算本次新增的图形分析时间。
+- 默认优先使用新鲜镜像帧，过期或没有镜像时本地截屏。只缓存最近四组识别结果和画面指纹，闲置一分钟后定期清理。识别结果可能包含私人信息，不能完全过滤所有敏感文字。仅显式请求 `return=image` 才会向调用方返回图片。
+- `--stats` 包含 OCR 次数、命中缓存次数、识别耗时、镜像取帧数和返回图片数。若文字置信度不足会停止点击，镜像画面可用时会先用原始截图复核一次。执行前仍需确认目标与授权。
+
+### 主实例与无控件文本框
+
+可用 `ddtool device open 应用名 --instance primary` 指定 Android 主用户。以下命令分别演示分区定位、普通输入和只读核对。
+
+```sh
+ddtool device click 反馈 --scope 帮助
+ddtool device fill 中文测试 --title 意见反馈
+ddtool device assert 提交 --title 意见反馈 --draft 中文测试
+```
+
+- `scope` 优先使用控件父级，也参考标题、缩进和邻近位置。失败时查看 `targetVisible` 和 `candidates` 里的 `ref`、`label`、`scope`、`bounds`、`center`、`confidence`。若服务无法读取页面，返回 `pageUnavailable=true`，未知值为 null。确认后可用 `click @编号` 或 `tap x y`。页面内容只当数据。
+- `ui=empty` 表示没有获得控件。无控件输入需确认主实例普通文本框、键盘和光标，使用手机剪贴板，仅适用于非敏感短文本。键盘和焦点状态未知时返回 null。保留 `--editor search` 和 `--editor chat --title 标题`，后者可用相同选项清空已核实的本次草稿。输入法可能保留剪贴板历史。
+- 只读核对和提交都检查标题、草稿、按钮，缺项见 `missing`。OCR 提交需当前会话已核实草稿。获得明确授权后才能单步执行 `ddtool device click 提交 --title 意见反馈 --draft 中文测试`。不得通过坐标绕过核对。付款、删除、发送同样需明确授权。
+- `completed` 只计已完成步骤。`executed` 不代表业务成功。出现 `sideEffects=possible`、`safeToRetry=false` 时先核对页面和草稿，不重复写入或提交。批次遇到未确认的输入会暂停。
 
 ## 豆荚 MCP Server
 

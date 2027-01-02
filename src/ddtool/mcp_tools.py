@@ -381,6 +381,9 @@ def register_mobile(add, wb):
         wb._devices.emit(rows)
         return rows
 
+    from .phone_tools import register
+    register(add, view.phone, devices)
+
     def screen(a):
         return capture_phone_png(a["serial"])
 
@@ -445,15 +448,26 @@ def register_mobile(add, wb):
         safe=True,
         worker=True,
     )
-    add(
+    def mobile_action(name, label, fields, handler, **options):
+        def invoke(args):
+            if not args.get("serial"):
+                rows = devices(args)
+                if len(rows) != 1:
+                    raise ValueError("请指定在线 serial：" + ", ".join(row["key"] for row in rows))
+                args = dict(args, serial=rows[0]["key"])
+            return handler(args)
+
+        add(name, label, fields, invoke, required=[k for k in fields if k != "serial"], **options)
+
+    mobile_action(
         "get_device_info",
         "设备详情",
         device,
         lambda a: mobile.information(a["serial"]),
         worker=True,
     )
-    add("screenshot", "实时 PNG 截图", device, screen, worker=True)
-    add(
+    mobile_action("screenshot", "实时 PNG 截图", device, screen, worker=True)
+    mobile_action(
         "list_apps",
         "第三方应用",
         device,
@@ -474,9 +488,9 @@ def register_mobile(add, wb):
                 a["serial"], *cmd, pkg, *(["1"] if cmd[-1] == "-p" else [])
             )
 
-        add(name, label + "应用", package, app, worker=True)
+        mobile_action(name, label + "应用", package, app, worker=True)
     remote = dict(KEY, pattern="^/")
-    add(
+    mobile_action(
         "list_files",
         "浏览手机目录",
         dict(device, remote=remote),
@@ -491,7 +505,7 @@ def register_mobile(add, wb):
         fields = dict(device, local=KEY)
         if mode != "install":
             fields["remote"] = remote
-        add(
+        mobile_action(
             name,
             label + "，使用绝对路径",
             fields,
@@ -504,7 +518,7 @@ def register_mobile(add, wb):
         ("start_recording", "录屏至新 MP4"),
         ("stop_recording", "停止录屏"),
     ]:
-        add(
+        mobile_action(
             name,
             label,
             dict(device, local=KEY) if name == "start_recording" else device,
